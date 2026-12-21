@@ -1,0 +1,6 @@
+{
+  "name": "TFT 3D Arena — 전략적 팀 전투",
+  "description": "Three.js PBR 3D 아레나와 7×4 헥스 보드, 공동 선택, 시너지, 아이템 조합, 3성 합성을 갖춘 전략적 팀 전투 오토배틀러 웹게임",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

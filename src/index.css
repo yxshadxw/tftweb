@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+:root {
+  --tft-obsidian: #09111a;
+  --tft-panel: rgba(9, 19, 30, 0.94);
+  --tft-panel-deep: rgba(5, 11, 18, 0.96);
+  --tft-gold: #c8aa6e;
+  --tft-gold-bright: #f0d797;
+  --tft-gold-dim: #7a6438;
+  --tft-teal: #0ac8b9;
+  --tft-teal-dark: #06736c;
+  --tft-crimson: #e05252;
+  --tft-ivory: #f0e6d2;
+  --tft-muted: #9aa8b8;
+  --font-display: 'Cinzel', 'Noto Sans KR', serif;
+  --font-sans: 'Noto Sans KR', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background-color: var(--tft-obsidian);
+  color: var(--tft-ivory);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tft-frame {
+  background: linear-gradient(180deg, rgba(13, 25, 39, 0.95) 0%, rgba(7, 14, 22, 0.97) 100%);
+  border: 1px solid rgba(200, 170, 110, 0.42);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(240, 215, 151, 0.14);
+}
+
+.tft-btn-primary {
+  background: linear-gradient(180deg, #0b8a82 0%, #075955 100%);
+  border: 1px solid #0ac8b9;
+  color: #f4fdfc;
+  box-shadow: 0 0 18px rgba(10, 200, 185, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease, box-shadow 140ms ease;
+}
+
+.tft-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+  box-shadow: 0 0 24px rgba(10, 200, 185, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.tft-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.tft-btn-gold {
+  background: linear-gradient(180deg, #4b3d20 0%, #2a2110 100%);
+  border: 1px solid #c8aa6e;
+  color: #f5e5be;
+  box-shadow: inset 0 1px 0 rgba(240, 215, 151, 0.28);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
+}
+
+.tft-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.16);
+}
+
+.tft-btn-gold:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@keyframes floatDmg {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.9);
+  }
+}
+
+.dmg-pop {
+  animation: floatDmg 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes bannerIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.banner-pop {
+  animation: bannerIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

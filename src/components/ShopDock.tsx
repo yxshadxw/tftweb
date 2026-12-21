@@ -1,5 +1,5 @@
 import { Lock, Unlock } from 'lucide-react';
-import { CHAMPIONS, TFT_ICON_REROLL, TFT_ICON_XP, TIER_COLORS, TRAITS } from '../game/data';
+import { CHAMPIONS, TIER_COLORS, TRAITS } from '../game/data';
 import { GameHudSnapshot } from '../game/types';
 import { ChampionPortrait } from './ChampionPortrait';
 
@@ -32,6 +32,30 @@ export function ShopDock({
       <div className="flex items-end justify-between gap-2 px-1">
         {/* Level, XP & Odds */}
         <div className="tft-frame flex items-center gap-1.5 sm:gap-3 px-2 sm:px-3 py-1.5 rounded-t-md border-b-0">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={!canXp}
+              onClick={onBuyXp}
+              title="XP 구매 (F) · 4 G"
+              aria-label="XP 구매, 4 골드"
+              className="h-7 px-1.5 sm:px-2 bg-[#171511] border border-[#6c5836] hover:brightness-125 disabled:opacity-45 disabled:cursor-not-allowed text-[10px] sm:text-xs text-[#e6d3a7] whitespace-nowrap cursor-pointer"
+            >
+              XP <span className="font-num text-[#ffd773]">4G</span>
+            </button>
+            <button
+              type="button"
+              disabled={!canRoll}
+              onClick={onReroll}
+              title="상점 새로고침 (D) · 2 G"
+              aria-label="상점 새로고침, 2 골드"
+              className="h-7 px-1.5 sm:px-2 bg-[#171511] border border-[#80683c] hover:brightness-125 disabled:opacity-45 disabled:cursor-not-allowed text-[10px] sm:text-xs text-[#f5e6c4] whitespace-nowrap cursor-pointer"
+            >
+              <span className="sm:hidden">리롤</span>
+              <span className="hidden sm:inline">새로고침</span>{' '}
+              <span className="font-num text-[#ffd773]">2G</span>
+            </button>
+          </div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-[#f0d797] whitespace-nowrap">{hud.level}레벨</span>
             <div className="hidden sm:flex flex-col gap-0.5 w-20">
@@ -88,60 +112,15 @@ export function ShopDock({
       </div>
 
       {/* Main Dock Row */}
-      <div className="tft-frame grid grid-cols-[88px_1fr] sm:grid-cols-[150px_1fr] gap-1 sm:gap-1.5 p-1 sm:p-1.5">
-        {/* Left: XP & Reroll Controls */}
-        <div className="flex flex-col gap-1.5">
-          <button
-            type="button"
-            disabled={!canXp}
-            onClick={onBuyXp}
-            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#29251d] to-[#11100e] border border-[#6c5836] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
-          >
-            <div>
-              <div className="flex items-center gap-1 text-xs font-bold text-[#e6f3ff] whitespace-nowrap">
-                <span className="text-[10px] sm:text-xs">XP 구매</span>
-                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#0a0908] text-[#c8aa6e] font-num">F</kbd>
-              </div>
-              <div className="text-[11px] font-num text-[#ffd773]">4 G</div>
-            </div>
-            <img
-              src={TFT_ICON_XP}
-              alt="XP"
-              referrerPolicy="no-referrer"
-              className="hidden sm:block w-6 h-6 object-contain shrink-0"
-            />
-          </button>
-
-          <button
-            type="button"
-            disabled={!canRoll}
-            onClick={onReroll}
-            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#332b1c] to-[#16130d] border border-[#80683c] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
-          >
-            <div>
-              <div className="flex items-center gap-1 text-xs font-bold text-[#f5e6c4] whitespace-nowrap">
-                <span className="text-[10px] sm:text-xs">새로고침</span>
-                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#0a0908] text-[#c8aa6e] font-num">D</kbd>
-              </div>
-              <div className="text-[11px] font-num text-[#ffd773]">2 G</div>
-            </div>
-            <img
-              src={TFT_ICON_REROLL}
-              alt="Reroll"
-              referrerPolicy="no-referrer"
-              className="hidden sm:block w-6 h-6 object-contain shrink-0"
-            />
-          </button>
-        </div>
-
+      <div className="tft-frame p-1 sm:p-1.5">
         {/* Center: 5 Champion Shop Cards */}
-        <div className="grid grid-cols-5 gap-1 sm:gap-1.5 h-[72px] sm:h-[112px]">
+        <div className="grid grid-cols-5 gap-1 sm:gap-1.5 h-[88px] sm:h-[104px]">
           {hud.shop.map((slot) => {
             if (!slot.champId || slot.purchased) {
               return (
                 <div
                   key={slot.slotIndex}
-                  className="h-[72px] sm:h-[112px] bg-[#100f0d] border border-[#29241a] flex items-center justify-center text-[11px] text-[#746a54]"
+                  className="h-[88px] sm:h-[104px] bg-[#100f0d] border border-[#29241a] flex items-center justify-center text-[11px] text-[#746a54]"
                 >
                   {slot.purchased ? '구매 완료' : ''}
                 </div>
@@ -160,13 +139,13 @@ export function ShopDock({
                 type="button"
                 disabled={!canBuy}
                 onClick={() => onBuySlot(slot.slotIndex)}
-                className="relative h-[72px] sm:h-[112px] overflow-hidden flex flex-col text-left bg-[#171511] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
+                className="relative h-[88px] sm:h-[104px] overflow-hidden flex flex-col text-left bg-[#171511] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   border: `2px solid ${isPair ? '#ffd452' : tierColor}`,
                   boxShadow: isPair ? '0 0 12px rgba(255,212,82,0.5)' : undefined,
                 }}
               >
-                <div className="relative h-[50px] sm:h-[86px] w-full overflow-hidden shrink-0">
+                <div className="relative h-[66px] sm:h-[80px] w-full overflow-hidden shrink-0">
                   <ChampionPortrait champId={def.id} variant="splash" className="w-full h-full" />
                   <div className="absolute inset-0 bg-gradient-to-b from-[#070f18]/70 via-transparent to-[#070f18]/10" />
 
@@ -212,7 +191,7 @@ export function ShopDock({
 
                 {/* Card Footer: Name + Cost */}
                 <div
-                  className="h-[20px] sm:h-[22px] flex items-center justify-between px-1 text-[10px] sm:text-[11px] font-bold shrink-0"
+                  className="h-[22px] sm:h-[24px] flex items-center justify-between px-1 text-[10px] sm:text-[11px] font-bold shrink-0"
                   style={{
                     background: `linear-gradient(90deg, #14120f 0%, ${tierColor}33 100%)`,
                   }}

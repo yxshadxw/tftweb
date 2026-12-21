@@ -146,7 +146,7 @@ export function calcStreakBonus(streak: number): number {
 }
 
 export function getShopOddsForLevel(level: number): [number, number, number, number, number] {
-  const clamped = Math.max(1, Math.min(9, Math.floor(level)));
+  const clamped = Math.max(1, Math.min(10, Math.floor(level)));
   return SHOP_ODDS[clamped];
 }
 
@@ -156,7 +156,7 @@ export function rollChampionForLevel(
 ): string {
   // Small special chance for real Set 19 7-cost units at levels 8-9
   if (SEVEN_COST_CHAMPION_IDS.length > 0 && level >= 8) {
-    const sevenChance = level >= 9 ? 0.04 : 0.015;
+    const sevenChance = level >= 10 ? 0.04 : 0.015;
     if (rng() < sevenChance) {
       return SEVEN_COST_CHAMPION_IDS[Math.floor(rng() * SEVEN_COST_CHAMPION_IDS.length) % SEVEN_COST_CHAMPION_IDS.length];
     }
@@ -191,13 +191,13 @@ export function rollShop(
 }
 
 export function applyXpGain(level: number, xp: number, gain: number): { level: number; xp: number } {
-  let lv = Math.max(1, Math.min(9, level));
+  let lv = Math.max(1, Math.min(10, level));
   let cur = xp + gain;
-  while (lv < 9 && cur >= XP_TO_NEXT[lv]) {
+  while (lv < 10 && cur >= XP_TO_NEXT[lv]) {
     cur -= XP_TO_NEXT[lv];
     lv += 1;
   }
-  if (lv === 9) cur = 0;
+  if (lv === 10) cur = 0;
   return { level: lv, xp: cur };
 }
 

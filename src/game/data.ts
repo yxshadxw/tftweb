@@ -223,6 +223,8 @@ function inferSpellKind(archetype: Archetype, desc: string, range: number): Spel
 // Build ALL 96 real Set 19 champions
 export const CHAMPIONS: Record<string, ChampionDef> = {};
 for (const c of SET19_RAW.champions) {
+  // Patch 19.2 mid-patch balance correction (Riot, 2026-12-18).
+  const baseAd = c.apiName === 'DA_Aphelios19' ? 65 : c.stats.damage;
   const traits = c.traits.filter((t) => Boolean(TRAITS[t]));
   const primaryTrait = traits[0] ?? '';
   const pal = PALETTE_PRESETS[primaryTrait] ?? PALETTE_PRESETS.default;
@@ -249,9 +251,9 @@ for (const c of SET19_RAW.champions) {
     Number(vars?.hpByStar?.[2]) || Math.round(c.stats.hp * 3.24),
   ];
   const adByStar: [number, number, number] = [
-    Number(vars?.adByStar?.[0]) || c.stats.damage,
-    Number(vars?.adByStar?.[1]) || Math.round(c.stats.damage * 1.5),
-    Number(vars?.adByStar?.[2]) || Math.round(c.stats.damage * 2.25),
+    c.apiName === 'DA_Aphelios19' ? baseAd : Number(vars?.adByStar?.[0]) || baseAd,
+    c.apiName === 'DA_Aphelios19' ? Math.round(baseAd * 1.5) : Number(vars?.adByStar?.[1]) || Math.round(baseAd * 1.5),
+    c.apiName === 'DA_Aphelios19' ? Math.round(baseAd * 2.25) : Number(vars?.adByStar?.[2]) || Math.round(baseAd * 2.25),
   ];
 
   CHAMPIONS[c.apiName] = {
@@ -268,7 +270,7 @@ for (const c of SET19_RAW.champions) {
     palette: pal,
     hp: c.stats.hp,
     hpByStar,
-    ad: c.stats.damage,
+    ad: baseAd,
     adByStar,
     ap: 100,
     armor: c.stats.armor,
@@ -537,9 +539,10 @@ export const XP_TO_NEXT: Record<number, number> = {
   4: 10,
   5: 20,
   6: 36,
-  7: 56,
-  8: 80,
-  9: 999,
+  7: 60,
+  8: 68,
+  9: 68,
+  10: 999,
 };
 
 // Standard TFT shop odds [1cost, 2cost, 3cost, 4cost, 5cost]
@@ -550,9 +553,10 @@ export const SHOP_ODDS: Record<number, [number, number, number, number, number]>
   4: [55, 30, 15, 0, 0],
   5: [45, 33, 20, 2, 0],
   6: [30, 40, 25, 5, 0],
-  7: [19, 30, 40, 10, 1],
-  8: [16, 20, 32, 28, 4],
-  9: [10, 15, 25, 35, 15],
+  7: [16, 30, 43, 10, 1],
+  8: [15, 20, 32, 30, 3],
+  9: [10, 17, 25, 33, 15],
+  10: [5, 10, 20, 40, 25],
 };
 
 export const AI_NAMES: Array<{ name: string; color: string; avatarUrl: string }> = [

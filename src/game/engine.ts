@@ -95,6 +95,7 @@ export interface EngineSceneBridge {
   onPhaseChange: (phase: RoundPhase, isTitle: boolean) => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   onSyncCombat: (units: CombatUnitSnapshot[]) => void;
+  onRemoveUnit: (uid: string) => void;
   onSyncCarousel: (offers: CarouselOffer[]) => void;
   onSyncOrbs: (orbs: LootOrb[]) => void;
   onInterestGold: (gold: number) => void;
@@ -660,7 +661,7 @@ export class TftGameEngine {
 
   public buyXp(): void {
     if (this.screen !== 'playing' || this.phase === 'carousel') return;
-    if (this.level >= 9) return;
+    if (this.level >= 10) return;
     if (this.gold < 4) {
       this.showToast('골드가 부족합니다 (4G 필요).');
       return;
@@ -735,6 +736,28 @@ export class TftGameEngine {
       this.showToast(`${CHAMPIONS[res.unit.champId].name}에게 ${ITEMS[itemId].name} 장착`);
     }
     this.bridge?.onSelection(this.selectedUnitUid, false);
+    this.syncHumanSummary();
+    this.pushScenePlanning();
+    this.emitHud(true);
+  }
+
+  public unequipItemFromUnit(uid: string, itemIndex: number): void {
+    if (this.phase !== 'planning') return;
+    const unitIndex = this.units.findIndex((u) => u.uid === uid);
+    if (unitIndex === -1) return;
+    const itemId = this.units[unitIndex].items[itemIndex];
+    if (!itemId) return;
+    if (this.itemBench.length >= 10) {
+      this.showToast('아이템 대기칸이 가득 찼습니다.');
+      return;
+    }
+    const items = [...this.units[unitIndex].items];
+    items.splice(itemIndex, 1);
+    this.units[unitIndex] = { ...this.units[unitIndex], items };
+    this.itemBench.push(itemId);
+    this.selectedItemIndex = this.itemBench.length - 1;
+    audio.equip();
+    this.showToast(`${ITEMS[itemId].name} 아이템을 대기칸으로 이동했습니다.`);
     this.syncHumanSummary();
     this.pushScenePlanning();
     this.emitHud(true);
@@ -816,10 +839,14 @@ export class TftGameEngine {
   }
 
   public sellSelectedUnit(): void {
-    if (!this.selectedUnitUid || this.phase !== 'planning') return;
+    if (!this.selectedUnitUid) return;
     const idx = this.units.findIndex((u) => u.uid === this.selectedUnitUid);
     if (idx === -1) return;
     const unit = this.units[idx];
+    if (this.phase !== 'planning' && unit.location !== 'bench') {
+      this.showToast('전투 중에는 대기석 챔피언만 판매할 수 있습니다.');
+      return;
+    }
     const value = getUnitSellValue(unit);
     this.gold += value;
     for (const it of unit.items) {
@@ -831,7 +858,8 @@ export class TftGameEngine {
     this.showToast(`${CHAMPIONS[unit.champId].name} 판매 (+${value}G)`);
     this.bridge?.onSelection(null, this.selectedItemIndex !== null);
     this.syncHumanSummary();
-    this.pushScenePlanning();
+    if (this.phase === 'planning') this.pushScenePlanning();
+    else this.bridge?.onRemoveUnit(unit.uid);
     this.emitHud(true);
   }
 
@@ -1411,7 +1439,7 @@ export class TftGameEngine {
       if (p.eliminated) return;
       const aiLoss = Math.random() < 0.45 ? 0 : calcRoundPlayerDamage(curStage, 1 + Math.floor(Math.random() * 2));
       p.hp = Math.max(0, p.hp - aiLoss);
-      p.level = Math.min(9, curStage + 2);
+      p.level = Math.min(10, curStage + 2);
       if (p.hp <= 0) p.eliminated = true;
       p.boardUnits = generateAiBoard(curStage);
     });

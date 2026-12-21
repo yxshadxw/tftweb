@@ -71,6 +71,8 @@ interface UnitVisualEntry {
   mana: number;
   maxMana: number;
   domBar?: HTMLDivElement;
+  domItemRow?: HTMLDivElement;
+  domItemSignature?: string;
   domHpFill?: HTMLDivElement;
   domShieldFill?: HTMLDivElement;
   domManaFill?: HTMLDivElement;
@@ -997,6 +999,7 @@ export class TftArenaScene {
         existing.rig.root.rotation.x = 0;
         existing.rig.root.rotation.z = 0;
         existing.rig.updateItems(u.items);
+        this.updateDomItems(existing, u.items);
         if (this.dragUid !== u.uid) {
           existing.rig.root.position.set(pos.x, 0.08, pos.z);
         }
@@ -1041,6 +1044,7 @@ export class TftArenaScene {
         maxMana: def.maxMana,
       };
       this.attachDomBar(entry);
+      this.updateDomItems(entry, u.items);
       this.unitVisuals.set(u.uid, entry);
     };
 
@@ -1089,6 +1093,7 @@ export class TftArenaScene {
           maxMana: u.maxMana,
         };
         this.attachDomBar(entry);
+        this.updateDomItems(entry, u.items);
         this.unitVisuals.set(u.uid, entry);
       }
       entry.location = 'board';
@@ -1101,6 +1106,8 @@ export class TftArenaScene {
       entry.mana = u.mana;
       entry.maxMana = u.maxMana;
       entry.alive = u.alive;
+      entry.rig.updateItems(u.items);
+      this.updateDomItems(entry, u.items);
     }
 
     // Hide bench units during combat check? Keep bench visible, only remove gone combat ghosts
@@ -1315,9 +1322,18 @@ export class TftArenaScene {
     const def = CHAMPIONS[entry.champId];
     const bar = document.createElement('div');
     bar.style.position = 'absolute';
-    bar.style.width = entry.star === 3 ? '64px' : '54px';
+    bar.style.width = entry.star === 3 ? '72px' : '64px';
     bar.style.transform = 'translate(-50%, -100%)';
     bar.style.pointerEvents = 'none';
+
+    const itemRow = document.createElement('div');
+    itemRow.style.display = 'none';
+    itemRow.style.justifyContent = 'center';
+    itemRow.style.alignItems = 'center';
+    itemRow.style.gap = '2px';
+    itemRow.style.marginBottom = '2px';
+    itemRow.style.minHeight = '17px';
+    bar.appendChild(itemRow);
 
     const stars = document.createElement('div');
     stars.style.fontSize = '9px';
@@ -1368,12 +1384,40 @@ export class TftArenaScene {
     this.hudOverlayEl.appendChild(bar);
 
     entry.domBar = bar;
+    entry.domItemRow = itemRow;
     entry.domHpFill = hpFill;
     entry.domShieldFill = shieldFill;
     entry.domManaFill = manaFill;
   }
 
-  private removeUnitVisual(uid: string): void {
+  private updateDomItems(entry: UnitVisualEntry, items: ItemId[]): void {
+    const row = entry.domItemRow;
+    if (!row) return;
+    const signature = items.join('|');
+    if (entry.domItemSignature === signature) return;
+    entry.domItemSignature = signature;
+    row.replaceChildren();
+    row.style.display = items.length > 0 ? 'flex' : 'none';
+    for (const itemId of items.slice(0, 3)) {
+      const item = ITEMS[itemId];
+      if (!item) continue;
+      const icon = document.createElement('img');
+      icon.width = 17;
+      icon.height = 17;
+      icon.alt = item.name;
+      icon.title = item.name;
+      icon.draggable = false;
+      icon.style.width = '17px';
+      icon.style.height = '17px';
+      icon.style.objectFit = 'cover';
+      icon.style.border = `1px solid ${item.color}`;
+      icon.style.background = 'rgba(5, 11, 18, 0.95)';
+      if (item.iconUrl) icon.src = item.iconUrl;
+      row.appendChild(icon);
+    }
+  }
+
+  public removeUnitVisual(uid: string): void {
     const entry = this.unitVisuals.get(uid);
     if (!entry) return;
     this.scene.remove(entry.rig.root);

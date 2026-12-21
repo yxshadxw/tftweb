@@ -105,6 +105,7 @@ export default function App() {
       onPhaseChange: (phase, isTitle) => scene.setPhaseState(phase, isTitle),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),
+      onRemoveUnit: (uid) => scene.removeUnitVisual(uid),
       onSyncCarousel: (offers) => scene.syncCarousel(offers),
       onSyncOrbs: (orbs) => scene.syncLootOrbs(orbs),
       onInterestGold: (g) => scene.setInterestGold(g),
@@ -261,6 +262,9 @@ export default function App() {
             onSelectItem={(idx) => engine.selectItem(idx)}
             onEquipOnSelected={() => {
               if (hud.selectedUnitUid) engine.equipSelectedItemOnUnit(hud.selectedUnitUid);
+            }}
+            onUnequipSelectedItem={(itemIndex) => {
+              if (hud.selectedUnitUid) engine.unequipItemFromUnit(hud.selectedUnitUid, itemIndex);
             }}
             onDragEquipItem={(itemIndex, targetUid) => engine.equipItemIndexOnUnit(itemIndex, targetUid)}
             getUnitAtScreenPoint={(x, y) => sceneRef.current?.getUnitAtScreenPoint(x, y) ?? null}

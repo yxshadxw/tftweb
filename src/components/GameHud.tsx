@@ -19,6 +19,7 @@ interface GameHudProps {
   onPause: () => void;
   onSelectItem: (index: number | null) => void;
   onEquipOnSelected: () => void;
+  onUnequipSelectedItem: (itemIndex: number) => void;
   onDragEquipItem: (itemIndex: number, targetUid: string) => void;
   getUnitAtScreenPoint: (clientX: number, clientY: number) => string | null;
   onItemDragHover: (uid: string | null) => void;
@@ -36,6 +37,7 @@ export function GameHud({
   onPause,
   onSelectItem,
   onEquipOnSelected,
+  onUnequipSelectedItem,
   onDragEquipItem,
   getUnitAtScreenPoint,
   onItemDragHover,
@@ -58,6 +60,7 @@ export function GameHud({
   dragRef.current = dragState;
   const hudRef = useRef(hud);
   hudRef.current = hud;
+  const traitTierRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (!dragState) return;
@@ -273,6 +276,9 @@ export function GameHud({
             <div className="text-[11px] text-[#9aa8b8] py-1">보드에 기물을 배치하세요.</div>
           ) : (
             hud.activeTraits.map((tr) => {
+              const previousTier = traitTierRef.current[tr.id] ?? tr.tier;
+              const justActivated = tr.tier > previousTier;
+              traitTierRef.current[tr.id] = tr.tier;
               const tierBg =
                 tr.tier >= 4
                   ? 'linear-gradient(135deg, #5af2e8, #e88cff, #ffe36e)'
@@ -286,7 +292,7 @@ export function GameHud({
               return (
                 <div
                   key={tr.id}
-                  className="flex items-center justify-between gap-2 px-1.5 py-1 bg-[#0c1a29]/90 border border-white/5"
+                  className={`flex items-center justify-between gap-2 px-1.5 py-1 bg-[#0c1a29]/90 border border-white/5 ${justActivated ? 'trait-tier-activated' : ''}`}
                   title={`${tr.name}: ${TRAITS[tr.id]?.shortDesc || tr.breakpoints.join('/')}`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -443,16 +449,26 @@ export function GameHud({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 text-[10px] font-num bg-[#091522] p-1.5 border border-[#1d2e42]">
-              <div>HP <span className="text-[#6de096]">{hud.selectedUnit.hp}</span></div>
-              <div>AD <span className="text-[#f2ae66]">{hud.selectedUnit.ad}</span></div>
-              <div>AP <span className="text-[#5cd6ff]">{hud.selectedUnit.ap}</span></div>
-              <div>방어 <span className="text-[#d2dce6]">{hud.selectedUnit.armor}</span></div>
-              <div>마저 <span className="text-[#9cc8ff]">{hud.selectedUnit.mr}</span></div>
-              <div>공속 <span className="text-[#e8d27d]">{hud.selectedUnit.as}</span></div>
-              <div>마나 <span className="text-[#38b6ff]">{hud.selectedUnit.mana}/{hud.selectedUnit.maxMana}</span></div>
-              <div>치명 <span className="text-[#ff85a2]">{hud.selectedUnit.critChance}%</span></div>
-              <div>사거리 <span className="text-[#c8d6e5]">{hud.selectedUnit.range}</span></div>
+            <div className="bg-[#091522] p-1.5 border border-[#1d2e42]">
+              <div className="text-[9px] tracking-[0.14em] uppercase text-[#8fa1b5] px-0.5 pb-1">전투 능력치 · ★{hud.selectedUnit.star}</div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  ['체력', hud.selectedUnit.hp, '#6de096'],
+                  ['공격력', hud.selectedUnit.ad, '#f2ae66'],
+                  ['주문력', `${hud.selectedUnit.ap}%`, '#5cd6ff'],
+                  ['방어력', hud.selectedUnit.armor, '#d2dce6'],
+                  ['마법 저항력', hud.selectedUnit.mr, '#9cc8ff'],
+                  ['공격 속도', hud.selectedUnit.as, '#e8d27d'],
+                  ['마나', `${hud.selectedUnit.mana}/${hud.selectedUnit.maxMana}`, '#38b6ff'],
+                  ['치명타 확률', `${hud.selectedUnit.critChance}%`, '#ff85a2'],
+                  ['공격 사거리', hud.selectedUnit.range, '#c8d6e5'],
+                ] as const).map(([label, value, color]) => (
+                  <div key={label} title={label} className="min-w-0 border border-white/[0.04] bg-white/[0.025] px-1.5 py-1">
+                    <div className="truncate text-[8px] text-[#8293a7]">{label}</div>
+                    <div className="font-num text-[11px] font-semibold leading-tight" style={{ color }}>{value}</div>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="text-[10px] leading-snug max-h-28 overflow-y-auto flex flex-col gap-1">
@@ -476,10 +492,12 @@ export function GameHud({
                   const itemDef = ITEMS[it];
                   if (!itemDef) return null;
                   return (
-                    <span
+                    <button
                       key={idx}
+                      type="button"
+                      onClick={() => onUnequipSelectedItem(idx)}
                       title={itemDef.name}
-                      className="flex items-center gap-1 px-1 py-0.5 text-[9px] font-bold"
+                      className="flex items-center gap-1 px-1 py-0.5 text-[9px] font-bold cursor-pointer hover:brightness-125"
                       style={{
                         background: `${itemDef.color}28`,
                         border: `1px solid ${itemDef.color}`,
@@ -490,7 +508,7 @@ export function GameHud({
                         <img src={itemDef.iconUrl} alt="" referrerPolicy="no-referrer" className="w-3.5 h-3.5 object-cover" />
                       )}
                       <span>{itemDef.name}</span>
-                    </span>
+                    </button>
                   );
                 })}
               </div>

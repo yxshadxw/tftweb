@@ -468,11 +468,11 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
   if (!eg) return null;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d16]/80">
-      <div className="tft-frame w-full max-w-md p-7 flex flex-col gap-5 text-center">
+    <div className={`fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d16]/80 ${eg.victory ? 'victory-backdrop' : ''}`}>
+      <div className={`tft-frame w-full max-w-md p-7 flex flex-col gap-5 text-center ${eg.victory ? 'victory-card' : ''}`}>
         <div className="flex flex-col items-center gap-2">
           {eg.victory ? (
-            <Crown className="w-12 h-12 text-[#ffd452]" />
+            <Crown className="w-12 h-12 text-[#ffd452] victory-crown" />
           ) : (
             <Trophy className="w-11 h-11 text-[#c8aa6e]" />
           )}

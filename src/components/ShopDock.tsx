@@ -22,8 +22,8 @@ export function ShopDock({
 }: ShopDockProps) {
   const isPlanning = hud.phase === 'planning';
   const isCarousel = hud.phase === 'carousel';
-  const xpPct = hud.level >= 9 ? 100 : Math.min(100, (hud.xp / Math.max(1, hud.xpNeeded)) * 100);
-  const canXp = hud.gold >= 4 && hud.level < 9 && !isCarousel;
+  const xpPct = hud.level >= 10 ? 100 : Math.min(100, (hud.xp / Math.max(1, hud.xpNeeded)) * 100);
+  const canXp = hud.gold >= 4 && hud.level < 10 && !isCarousel;
   const canRoll = hud.gold >= 2 && !isCarousel;
 
   return (
@@ -42,7 +42,7 @@ export function ShopDock({
                 <div className="h-full bg-[#38a4f2]" style={{ width: `${xpPct}%` }} />
               </div>
               <span className="text-[10px] font-num text-[#9aa8b8] leading-none">
-                {hud.level >= 9 ? 'MAX' : `${hud.xp}/${hud.xpNeeded}`}
+                {hud.level >= 10 ? 'MAX' : `${hud.xp}/${hud.xpNeeded}`}
               </span>
             </div>
           </div>

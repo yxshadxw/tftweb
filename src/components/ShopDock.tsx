@@ -1,4 +1,4 @@
-import { Lock, Swords, Unlock } from 'lucide-react';
+import { Lock, Unlock } from 'lucide-react';
 import { CHAMPIONS, TFT_ICON_REROLL, TFT_ICON_XP, TIER_COLORS, TRAITS } from '../game/data';
 import { GameHudSnapshot } from '../game/types';
 import { ChampionPortrait } from './ChampionPortrait';
@@ -9,7 +9,6 @@ interface ShopDockProps {
   onReroll: () => void;
   onBuySlot: (slotIndex: number) => void;
   onToggleLock: () => void;
-  onStartCombat: () => void;
 }
 
 export function ShopDock({
@@ -18,9 +17,7 @@ export function ShopDock({
   onReroll,
   onBuySlot,
   onToggleLock,
-  onStartCombat,
 }: ShopDockProps) {
-  const isPlanning = hud.phase === 'planning';
   const isCarousel = hud.phase === 'carousel';
   const xpPct = hud.level >= 10 ? 100 : Math.min(100, (hud.xp / Math.max(1, hud.xpNeeded)) * 100);
   const canXp = hud.gold >= 4 && hud.level < 10 && !isCarousel;
@@ -91,7 +88,7 @@ export function ShopDock({
       </div>
 
       {/* Main Dock Row */}
-      <div className="tft-frame grid grid-cols-[88px_1fr_70px] sm:grid-cols-[126px_1fr_104px] gap-1 sm:gap-1.5 p-1 sm:p-1.5">
+      <div className="tft-frame grid grid-cols-[88px_1fr] sm:grid-cols-[126px_1fr] gap-1 sm:gap-1.5 p-1 sm:p-1.5">
         {/* Left: XP & Reroll Controls */}
         <div className="flex flex-col gap-1.5">
           <button
@@ -228,23 +225,6 @@ export function ShopDock({
           })}
         </div>
 
-        {/* Right: Start Combat Button */}
-        <button
-          type="button"
-          disabled={!isPlanning}
-          onClick={onStartCombat}
-          data-testid="start-combat-btn"
-          className={`h-[72px] sm:h-[96px] flex flex-col items-center justify-center gap-1 font-bold text-[10px] sm:text-xs cursor-pointer ${
-            isPlanning
-              ? 'tft-btn-primary'
-              : 'bg-[#0f1c2b] border border-[#2c3f54] text-[#7c8c9e] cursor-not-allowed'
-          }`}
-        >
-          <Swords className="w-4 h-4 sm:w-5 sm:h-5" />
-          <span className="whitespace-nowrap">
-            {isPlanning ? '전투 시작!' : hud.phase === 'combat' ? '전투 중' : hud.phase === 'carousel' ? '공동 선택' : '대기 중'}
-          </span>
-        </button>
       </div>
     </div>
   );

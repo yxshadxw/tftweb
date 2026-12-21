@@ -307,7 +307,6 @@ export default function App() {
             onReroll={() => engine.rerollShop()}
             onBuySlot={(idx) => engine.buyShopSlot(idx)}
             onToggleLock={() => engine.toggleShopLock()}
-            onStartCombat={() => engine.startCombat()}
           />
         </>
       )}

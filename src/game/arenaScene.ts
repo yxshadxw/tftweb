@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CHAMPIONS, DEFAULT_CHAMPION_ID, ITEMS } from './data';
 import {
   BENCH_SIZE,
@@ -218,7 +219,7 @@ export class TftArenaScene {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -228,8 +229,8 @@ export class TftArenaScene {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#273b4f');
-    this.scene.fog = new THREE.FogExp2('#273b4f', 0.0095);
+    this.scene.background = new THREE.Color('#172230');
+    this.scene.fog = new THREE.FogExp2('#172230', 0.0065);
 
     // Studio PBR environment reflections (keeps bronze/silver/gold gleaming on every device)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -245,12 +246,12 @@ export class TftArenaScene {
 
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
 
-    // Bright daytime Sanctuary studio lighting matching tft.yxshadxw.dev
-    const hemi = new THREE.HemisphereLight('#d6ebff', '#7ea169', 1.24);
+    // Cool arena fill and warm key light give champions the familiar TFT client contrast.
+    const hemi = new THREE.HemisphereLight('#d6e2f2', '#3d4141', 0.92);
     hemi.position.set(0, 40, 0);
     this.scene.add(hemi);
 
-    this.dirLight = new THREE.DirectionalLight('#fff4d8', 2.35);
+    this.dirLight = new THREE.DirectionalLight('#fff0d2', 2.05);
     this.dirLight.position.set(14, 24, 14);
     this.dirLight.castShadow = !this.isSoftwareGl;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -264,7 +265,7 @@ export class TftArenaScene {
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    const rimLight = new THREE.DirectionalLight('#7cd4ff', 0.65);
+    const rimLight = new THREE.DirectionalLight('#91b9dc', 0.82);
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
@@ -459,303 +460,94 @@ export class TftArenaScene {
   }
 
   private buildArenaEnvironment(): void {
-    // 1. Floating Sanctuary Island Cliff Underside + Top Meadow Plateau
-    const islandTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(23.5, 21.8, 1.4, 24),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.groundAlbedo,
-        bumpMap: this.textures.groundBump,
-        bumpScale: 0.08,
-        roughness: 0.9,
-        metalness: 0.02,
-      }),
-    );
-    islandTop.position.y = -0.72;
-    islandTop.receiveShadow = true;
-    this.scene.add(islandTop);
-
-    const cliffUnder = new THREE.Mesh(
-      new THREE.CylinderGeometry(21.6, 8.5, 11, 14),
-      new THREE.MeshStandardMaterial({
-        color: '#4f4a43',
-        bumpMap: this.textures.stoneBump,
-        bumpScale: 0.14,
-        roughness: 0.92,
-        metalness: 0.04,
-      }),
-    );
-    cliffUnder.position.y = -6.8;
-    this.scene.add(cliffUnder);
-
-    // Subtle sunlit grass courtyard matching Sanctuary TFT arena
-    const courtyard = new THREE.Mesh(
-      new THREE.BoxGeometry(17.6, 0.16, 15.2),
-      new THREE.MeshStandardMaterial({
-        color: '#8ab875',
-        map: this.textures.groundAlbedo,
-        roughness: 0.88,
-        metalness: 0.02,
-      }),
-    );
-    courtyard.position.y = -0.09;
-    courtyard.receiveShadow = true;
-    this.scene.add(courtyard);
-
-    // Dashed golden center divider line (matching tft.yxshadxw.dev)
-    const dividerMat = new THREE.MeshStandardMaterial({
-      color: '#e6c56e',
-      roughness: 0.35,
-      metalness: 0.65,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const dashCount = 11;
-    const dashSpan = 13.8;
-    for (let i = 0; i < dashCount; i++) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.04, 0.11), dividerMat);
-      dash.position.set(-dashSpan * 0.5 + (i / (dashCount - 1)) * dashSpan, 0.015, 0);
-      this.scene.add(dash);
-    }
-
-    // 2. Carved stone side walls + corner pillars + glowing lanterns
-    const wallMat = new THREE.MeshStandardMaterial({
+    // Low-profile floating arena foundation around the standard 7x8 TFT board.
+    const foundationMat = new THREE.MeshPhysicalMaterial({
+      color: '#172536',
       map: this.textures.stoneAlbedo,
       bumpMap: this.textures.stoneBump,
-      bumpScale: 0.08,
-      roughness: 0.78,
-      metalness: 0.08,
+      bumpScale: 0.055,
+      roughness: 0.58,
+      metalness: 0.38,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.48,
     });
-    const trimGoldMat = new THREE.MeshStandardMaterial({
+    const foundation = new THREE.Mesh(
+      new RoundedBoxGeometry(20.2, 1.25, 17.8, 4, 0.55),
+      foundationMat,
+    );
+    foundation.position.y = -0.68;
+    foundation.castShadow = true;
+    foundation.receiveShadow = true;
+    this.scene.add(foundation);
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: '#65734d',
+      map: this.textures.groundAlbedo,
+      bumpMap: this.textures.groundBump,
+      bumpScale: 0.035,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
+    const floor = new THREE.Mesh(new RoundedBoxGeometry(19.25, 0.2, 16.85, 4, 0.38), floorMat);
+    floor.position.y = -0.06;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: '#827052',
       map: this.textures.goldAlbedo,
-      roughness: 0.25,
-      metalness: 0.86,
+      roughness: 0.34,
+      metalness: 0.68,
     });
-    const lanternMat = new THREE.MeshStandardMaterial({
-      color: '#ffdf88',
-      emissive: '#ffb845',
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-      metalness: 0.1,
-    });
-
-    const wallZPositions = [-9.3, 9.3];
-    for (const wz of wallZPositions) {
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.65, 0.85), wallMat);
-      cap.position.set(0, 0.3, wz);
-      cap.castShadow = true;
-      cap.receiveShadow = true;
-      this.scene.add(cap);
-    }
-
-    const wallXPositions = [-9.45, 9.45];
-    for (const wx of wallXPositions) {
-      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.05, 18.8), wallMat);
-      sideWall.position.set(wx, 0.45, 0);
-      sideWall.castShadow = true;
-      sideWall.receiveShadow = true;
-      this.scene.add(sideWall);
-
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.14, 19.0), trimGoldMat);
-      trim.position.set(wx, 1.02, 0);
+    const trimSpecs: Array<[number, number, number, number, number, number]> = [
+      [0, 0.075, -8.14, 18.1, 0.07, 0.08],
+      [0, 0.075, 8.14, 18.1, 0.07, 0.08],
+      [-9.08, 0.075, 0, 0.08, 0.07, 16.1],
+      [9.08, 0.075, 0, 0.08, 0.07, 16.1],
+    ];
+    for (const [x, y, z, w, h, d] of trimSpecs) {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trimMat);
+      trim.position.set(x, y, z);
       this.scene.add(trim);
     }
 
-    const cornerCoords = [
-      [-9.5, -9.3],
-      [9.5, -9.3],
-      [-9.5, 9.3],
-      [9.5, 9.3],
-    ];
-    for (const [cx, cz] of cornerCoords) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 1.6), wallMat);
-      pillar.position.set(cx, 1.0, cz);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      this.scene.add(pillar);
-
-      const pCap = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.24, 1.85), trimGoldMat);
-      pCap.position.set(cx, 2.15, cz);
-      this.scene.add(pCap);
-
-      const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), lanternMat);
-      lantern.position.set(cx, 2.65, cz);
-      this.scene.add(lantern);
+    // The familiar center divider remains visible without blocking units or the board.
+    const dividerMat = new THREE.MeshStandardMaterial({
+      color: '#b99b60',
+      emissive: '#493817',
+      emissiveIntensity: 0.16,
+      roughness: 0.5,
+      metalness: 0.5,
+    });
+    for (let i = 0; i < 11; i++) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.025, 0.055), dividerMat);
+      dash.position.set(-6.9 + i * 1.38, 0.055, 0);
+      this.scene.add(dash);
     }
 
-    // 3. Classic TFT Interest Orb Pedestals (5 left + 5 right = 10g..50g each!)
-    const pedGeo = new THREE.CylinderGeometry(0.46, 0.56, 0.42, 10);
-    const orbGeo = new THREE.SphereGeometry(0.34, 16, 14);
+    // Five subtle interest markers on each side, kept below champion silhouettes.
+    const markerMat = new THREE.MeshPhysicalMaterial({
+      color: '#384555',
+      roughness: 0.42,
+      metalness: 0.58,
+      clearcoat: 0.35,
+    });
+    const pedGeo = new THREE.CylinderGeometry(0.36, 0.43, 0.24, 10);
+    const orbGeo = new THREE.SphereGeometry(0.22, 14, 12);
     for (let i = 0; i < 5; i++) {
-      const z = 5.0 - i * 2.5;
-      // Left (player interest orbs)
-      const lp = new THREE.Mesh(pedGeo, wallMat);
-      lp.position.set(-9.45, 1.25, z);
-      this.scene.add(lp);
-      const lo = new THREE.Mesh(orbGeo, this.orbDimMat);
-      lo.position.set(-9.45, 1.82, z);
-      this.scene.add(lo);
-      this.interestOrbsLeft.push(lo);
-
-      // Right (mirror enemy/visual orbs)
-      const rp = new THREE.Mesh(pedGeo, wallMat);
-      rp.position.set(9.45, 1.25, z);
-      this.scene.add(rp);
-      const ro = new THREE.Mesh(orbGeo, this.orbDimMat);
-      ro.position.set(9.45, 1.82, z);
-      this.scene.add(ro);
-      this.interestOrbsRight.push(ro);
-    }
-
-    // 4. Landmark Arcane Trophy Pedestal (top-right vista matching ref)
-    const trophyBase = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.7, 0.9, 12), wallMat);
-    trophyBase.position.set(12.2, 0.4, -7.8);
-    trophyBase.castShadow = true;
-    this.scene.add(trophyBase);
-    const trophyGem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.86, 2.2, 14),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.goldAlbedo,
-        emissive: '#a66d00',
-        emissiveIntensity: 0.42,
-        roughness: 0.16,
-        metalness: 0.92,
-      }),
-    );
-    trophyGem.position.set(12.2, 1.9, -7.8);
-    trophyGem.castShadow = true;
-    this.scene.add(trophyGem);
-
-    // 5. Stylized multi-tier Pine Trees around the perimeter (InstancedMesh!)
-    const treePositions: Array<[number, number, number]> = [
-      [-13.5, -10.5, 1.15],
-      [-15.8, -5.2, 1.3],
-      [-14.2, 1.5, 1.05],
-      [-15.4, 7.6, 1.2],
-      [-11.8, 12.2, 0.95],
-      [14.8, -10.8, 1.25],
-      [15.8, -3.5, 1.1],
-      [14.2, 3.2, 1.32],
-      [15.5, 8.8, 1.0],
-      [11.4, 12.6, 0.92],
-      [-6.5, -13.2, 1.28],
-      [0.8, -14.2, 1.4],
-      [7.2, -13.0, 1.18],
-    ];
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.36, 1.6, 7);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4028', roughness: 0.9, metalness: 0.02 });
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
-
-    const cone1Geo = new THREE.ConeGeometry(1.75, 2.8, 8);
-    const cone2Geo = new THREE.ConeGeometry(1.3, 2.4, 8);
-    const foliageMat = new THREE.MeshStandardMaterial({ color: '#3b6b45', roughness: 0.84, metalness: 0.02 });
-    const foliage1 = new THREE.InstancedMesh(cone1Geo, foliageMat, treePositions.length);
-    const foliage2 = new THREE.InstancedMesh(cone2Geo, foliageMat, treePositions.length);
-
-    treePositions.forEach(([x, z, s], i) => {
-      this._dummy.position.set(x, 0.8 * s, z);
-      this._dummy.rotation.set(0, i * 1.1, 0);
-      this._dummy.scale.setScalar(s);
-      this._dummy.updateMatrix();
-      trunks.setMatrixAt(i, this._dummy.matrix);
-
-      this._dummy.position.set(x, 2.3 * s, z);
-      this._dummy.updateMatrix();
-      foliage1.setMatrixAt(i, this._dummy.matrix);
-
-      this._dummy.position.set(x, 3.6 * s, z);
-      this._dummy.updateMatrix();
-      foliage2.setMatrixAt(i, this._dummy.matrix);
-
-      const shade = 0.85 + (i % 4) * 0.09;
-      this._color.setRGB(0.23 * shade, 0.44 * shade, 0.27 * shade);
-      foliage1.setColorAt(i, this._color);
-      foliage2.setColorAt(i, this._color);
-    });
-    trunks.computeBoundingSphere();
-    foliage1.computeBoundingSphere();
-    foliage2.computeBoundingSphere();
-    if (foliage1.instanceColor) foliage1.instanceColor.needsUpdate = true;
-    if (foliage2.instanceColor) foliage2.instanceColor.needsUpdate = true;
-    this.scene.add(trunks, foliage1, foliage2);
-
-    // Scatter carved boulders around island edge
-    const rockGeo = new THREE.DodecahedronGeometry(0.9, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#6b7075', roughness: 0.86, metalness: 0.06 });
-    const rocks: Array<[number, number, number]> = [
-      [-12.2, -3.4, 1.0],
-      [-12.8, 5.2, 0.72],
-      [12.6, -2.2, 0.88],
-      [12.8, 5.8, 1.15],
-      [-4.2, -11.6, 0.75],
-      [5.5, -11.4, 0.82],
-    ];
-    rocks.forEach(([x, z, s], i) => {
-      const m = new THREE.Mesh(rockGeo, rockMat);
-      m.position.set(x, 0.35 * s, z);
-      m.scale.set(s * 1.2, s * 0.7, s);
-      m.rotation.set(i * 0.4, i * 0.9, 0);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.scene.add(m);
-    });
-
-    // 6. Build the 7×8 Interactive Hex Board
-    const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.94, HEX_RADIUS * 0.98, 0.14, 6);
-    hexGeo.rotateY(0);
-    for (let row = 0; row < BOARD_ROWS; row++) {
-      for (let col = 0; col < BOARD_COLS; col++) {
-        const isPlayer = isPlayerHex(col, row);
-        const pos = hexToWorld(col, row);
-        const baseMat = new THREE.MeshStandardMaterial({
-          map: isPlayer ? this.textures.hexAlbedoPlayer : this.textures.hexAlbedoEnemy,
-          bumpMap: this.textures.hexBump,
-          bumpScale: 0.04,
-          roughness: 0.62,
-          metalness: 0.14,
-          color: 0xffffff,
-        });
-        const mesh = new THREE.Mesh(hexGeo, baseMat);
-        mesh.position.set(pos.x, 0.01, pos.z);
-        mesh.receiveShadow = true;
-        mesh.userData = { kind: 'hex', col, row };
-        this.scene.add(mesh);
-        this.hexMeshes.push({ mesh, col, row, baseMat });
+      const z = 4.5 - i * 2.25;
+      for (const side of [-1, 1] as const) {
+        const x = side * 9.65;
+        const pedestal = new THREE.Mesh(pedGeo, markerMat);
+        pedestal.position.set(x, 0.03, z);
+        pedestal.receiveShadow = true;
+        this.scene.add(pedestal);
+        const orb = new THREE.Mesh(orbGeo, this.orbDimMat);
+        orb.position.set(x, 0.31, z);
+        this.scene.add(orb);
+        if (side < 0) this.interestOrbsLeft.push(orb);
+        else this.interestOrbsRight.push(orb);
       }
-    }
-
-    // 7. Build 9 Player & 9 Enemy Bench Slots
-    const benchGeo = new THREE.BoxGeometry(1.42, 0.16, 1.42);
-    const benchMatPlayer = new THREE.MeshStandardMaterial({
-      color: '#a89f8d',
-      bumpMap: this.textures.stoneBump,
-      bumpScale: 0.03,
-      roughness: 0.68,
-      metalness: 0.12,
-    });
-    const benchMatEnemy = new THREE.MeshStandardMaterial({
-      color: '#736c63',
-      bumpMap: this.textures.stoneBump,
-      bumpScale: 0.03,
-      roughness: 0.72,
-      metalness: 0.1,
-    });
-    for (let i = 0; i < BENCH_SIZE; i++) {
-      const pp = benchIndexToWorld(i, 'player');
-      const pm = new THREE.Mesh(benchGeo, benchMatPlayer);
-      pm.position.set(pp.x, 0.02, pp.z);
-      pm.receiveShadow = true;
-      pm.userData = { kind: 'bench', index: i, side: 'player' };
-      this.scene.add(pm);
-      this.benchMeshes.push({ mesh: pm, index: i, side: 'player' });
-
-      const ep = benchIndexToWorld(i, 'enemy');
-      const em = new THREE.Mesh(benchGeo, benchMatEnemy);
-      em.position.set(ep.x, 0.02, ep.z);
-      em.receiveShadow = true;
-      em.userData = { kind: 'bench', index: i, side: 'enemy' };
-      this.scene.add(em);
-      this.benchMeshes.push({ mesh: em, index: i, side: 'enemy' });
     }
   }
 

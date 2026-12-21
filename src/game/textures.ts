@@ -39,12 +39,12 @@ function finalizeTexture(
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
   const aniso = Math.max(1, Math.min(8, maxAnisotropy));
 
-  // 1. Bright sunlit sage-green Sanctuary meadow matching tft.yxshadxw.dev
+  // Muted grass and stone textures keep the board readable beneath champions and UI.
   const gCanvas = document.createElement('canvas');
   gCanvas.width = 512;
   gCanvas.height = 512;
   const gCtx = gCanvas.getContext('2d')!;
-  gCtx.fillStyle = '#85ae70';
+  gCtx.fillStyle = '#58664c';
   gCtx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 2600; i++) {
     const x = hash2d(i, 1) * 512;
@@ -162,8 +162,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return c;
   };
 
-  const hpCanvas = makeHexTex('#77a07f', '#5d8469', 'rgba(175, 240, 224, 0.3)');
-  const heCanvas = makeHexTex('#93907c', '#747261', 'rgba(246, 212, 152, 0.28)');
+  const hpCanvas = makeHexTex('#45636c', '#334d59', 'rgba(155, 204, 219, 0.25)');
+  const heCanvas = makeHexTex('#49515d', '#363e4b', 'rgba(202, 183, 142, 0.2)');
 
   const hbCanvas = document.createElement('canvas');
   hbCanvas.width = 256;

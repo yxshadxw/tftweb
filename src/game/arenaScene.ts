@@ -247,12 +247,12 @@ export class TftArenaScene {
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
 
     // Cool arena fill and warm key light give champions the familiar TFT client contrast.
-    const hemi = new THREE.HemisphereLight('#d6e2f2', '#3d4141', 0.92);
+    const hemi = new THREE.HemisphereLight('#f2e9d2', '#686946', 1.05);
     hemi.position.set(0, 40, 0);
     this.scene.add(hemi);
 
-    this.dirLight = new THREE.DirectionalLight('#fff0d2', 2.05);
-    this.dirLight.position.set(14, 24, 14);
+    this.dirLight = new THREE.DirectionalLight('#fff1cf', 2.25);
+    this.dirLight.position.set(-10, 23, 12);
     this.dirLight.castShadow = !this.isSoftwareGl;
     this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.camera.left = -16;
@@ -265,7 +265,7 @@ export class TftArenaScene {
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    const rimLight = new THREE.DirectionalLight('#91b9dc', 0.82);
+    const rimLight = new THREE.DirectionalLight('#d7c89a', 0.34);
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
@@ -462,14 +462,14 @@ export class TftArenaScene {
   private buildArenaEnvironment(): void {
     // Low-profile floating arena foundation around the standard 7x8 TFT board.
     const foundationMat = new THREE.MeshPhysicalMaterial({
-      color: '#655c48',
+      color: '#b4a88a',
       map: this.textures.stoneAlbedo,
       bumpMap: this.textures.stoneBump,
       bumpScale: 0.055,
       roughness: 0.58,
-      metalness: 0.38,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.48,
+      metalness: 0.08,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.72,
     });
     const foundation = new THREE.Mesh(
       new RoundedBoxGeometry(20.2, 1.25, 17.8, 4, 0.55),
@@ -481,12 +481,12 @@ export class TftArenaScene {
     this.scene.add(foundation);
 
     const floorMat = new THREE.MeshStandardMaterial({
-      color: '#a29b68',
+      color: '#ffffff',
       map: this.textures.groundAlbedo,
       bumpMap: this.textures.groundBump,
       bumpScale: 0.035,
       roughness: 0.88,
-      metalness: 0.02,
+      metalness: 0.01,
     });
     const floor = new THREE.Mesh(new RoundedBoxGeometry(19.25, 0.2, 16.85, 4, 0.38), floorMat);
     floor.position.y = -0.06;
@@ -548,6 +548,75 @@ export class TftArenaScene {
         if (side < 0) this.interestOrbsLeft.push(orb);
         else this.interestOrbsRight.push(orb);
       }
+    }
+
+    // The TFT field is an 8-row hex grid with a 9-slot bench behind each side.
+    // Keep the tiles low and quiet so the ground still reads as one classic arena.
+    const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.94, HEX_RADIUS * 0.98, 0.1, 6);
+    for (let row = 0; row < BOARD_ROWS; row++) {
+      for (let col = 0; col < BOARD_COLS; col++) {
+        const isPlayer = isPlayerHex(col, row);
+        const pos = hexToWorld(col, row);
+        const baseMat = new THREE.MeshStandardMaterial({
+          map: isPlayer ? this.textures.hexAlbedoPlayer : this.textures.hexAlbedoEnemy,
+          bumpMap: this.textures.hexBump,
+          bumpScale: 0.018,
+          roughness: 0.9,
+          metalness: 0.02,
+          color: 0xffffff,
+        });
+        const mesh = new THREE.Mesh(hexGeo, baseMat);
+        mesh.position.set(pos.x, 0.035, pos.z);
+        mesh.receiveShadow = true;
+        mesh.userData = { kind: 'hex', col, row };
+        this.scene.add(mesh);
+        this.hexMeshes.push({ mesh, col, row, baseMat });
+      }
+    }
+
+    const benchPadMat = new THREE.MeshStandardMaterial({
+      color: '#e5ddc8',
+      map: this.textures.stoneAlbedo,
+      bumpMap: this.textures.stoneBump,
+      bumpScale: 0.02,
+      roughness: 0.9,
+      metalness: 0.01,
+    });
+    const benchPadGeo = new RoundedBoxGeometry(18, 0.14, 1.72, 3, 0.12);
+    for (const side of [-1, 1] as const) {
+      const benchPad = new THREE.Mesh(benchPadGeo, benchPadMat);
+      benchPad.position.set(0, 0.005, side * 8.15);
+      benchPad.receiveShadow = true;
+      this.scene.add(benchPad);
+    }
+
+    const benchGeo = new RoundedBoxGeometry(1.48, 0.12, 1.44, 2, 0.08);
+    const benchMatPlayer = new THREE.MeshStandardMaterial({
+      color: '#eee5ce',
+      map: this.textures.stoneAlbedo,
+      bumpMap: this.textures.stoneBump,
+      bumpScale: 0.025,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
+    const benchMatEnemy = benchMatPlayer.clone();
+    benchMatEnemy.color.set('#d7c9a8');
+    for (let i = 0; i < BENCH_SIZE; i++) {
+      const playerPos = benchIndexToWorld(i, 'player');
+      const playerBench = new THREE.Mesh(benchGeo, benchMatPlayer);
+      playerBench.position.set(playerPos.x, 0.02, playerPos.z);
+      playerBench.receiveShadow = true;
+      playerBench.userData = { kind: 'bench', index: i, side: 'player' };
+      this.scene.add(playerBench);
+      this.benchMeshes.push({ mesh: playerBench, index: i, side: 'player' });
+
+      const enemyPos = benchIndexToWorld(i, 'enemy');
+      const enemyBench = new THREE.Mesh(benchGeo, benchMatEnemy);
+      enemyBench.position.set(enemyPos.x, 0.02, enemyPos.z);
+      enemyBench.receiveShadow = true;
+      enemyBench.userData = { kind: 'bench', index: i, side: 'enemy' };
+      this.scene.add(enemyBench);
+      this.benchMeshes.push({ mesh: enemyBench, index: i, side: 'enemy' });
     }
   }
 

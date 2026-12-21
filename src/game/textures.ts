@@ -44,24 +44,26 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   gCanvas.width = 512;
   gCanvas.height = 512;
   const gCtx = gCanvas.getContext('2d')!;
-  gCtx.fillStyle = '#58664c';
+  gCtx.fillStyle = '#85845a';
   gCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 2600; i++) {
+  // Broad worn patches break up the field like the old stone-and-grass arena.
+  for (let i = 0; i < 115; i++) {
     const x = hash2d(i, 1) * 512;
     const y = hash2d(i, 2) * 512;
-    const r = 6 + hash2d(i, 3) * 20;
+    const rx = 9 + hash2d(i, 3) * 30;
+    const ry = 5 + hash2d(i, 4) * 18;
     const tone = hash2d(i, 4);
-    if (tone < 0.35) gCtx.fillStyle = 'rgba(116, 158, 96, 0.22)';
-    else if (tone < 0.72) gCtx.fillStyle = 'rgba(146, 186, 120, 0.18)';
-    else gCtx.fillStyle = 'rgba(164, 198, 134, 0.14)';
+    if (tone < 0.34) gCtx.fillStyle = 'rgba(190, 177, 112, 0.28)';
+    else if (tone < 0.72) gCtx.fillStyle = 'rgba(104, 111, 65, 0.25)';
+    else gCtx.fillStyle = 'rgba(218, 200, 133, 0.2)';
     gCtx.beginPath();
-    gCtx.arc(x, y, r, 0, Math.PI * 2);
+    gCtx.ellipse(x, y, rx, ry, hash2d(i, 5) * Math.PI, 0, Math.PI * 2);
     gCtx.fill();
   }
-  // Subtle clean grass blade strokes
-  gCtx.strokeStyle = 'rgba(176, 210, 144, 0.24)';
+  // Fine low-contrast grain remains visible between the broad ground patches.
+  gCtx.strokeStyle = 'rgba(216, 205, 147, 0.13)';
   gCtx.lineWidth = 1.2;
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < 220; i++) {
     const x = hash2d(i, 11) * 512;
     const y = hash2d(i, 12) * 512;
     gCtx.beginPath();
@@ -162,8 +164,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return c;
   };
 
-  const hpCanvas = makeHexTex('#45636c', '#334d59', 'rgba(155, 204, 219, 0.25)');
-  const heCanvas = makeHexTex('#49515d', '#363e4b', 'rgba(202, 183, 142, 0.2)');
+  const hpCanvas = makeHexTex('#77794f', '#686b45', 'rgba(212, 197, 132, 0.1)');
+  const heCanvas = makeHexTex('#77714b', '#686341', 'rgba(221, 190, 125, 0.1)');
 
   const hbCanvas = document.createElement('canvas');
   hbCanvas.width = 256;

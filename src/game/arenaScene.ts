@@ -229,8 +229,8 @@ export class TftArenaScene {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#172230');
-    this.scene.fog = new THREE.FogExp2('#172230', 0.0065);
+    this.scene.background = new THREE.Color('#7f8667');
+    this.scene.fog = new THREE.FogExp2('#7f8667', 0.0065);
 
     // Studio PBR environment reflections (keeps bronze/silver/gold gleaming on every device)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -462,7 +462,7 @@ export class TftArenaScene {
   private buildArenaEnvironment(): void {
     // Low-profile floating arena foundation around the standard 7x8 TFT board.
     const foundationMat = new THREE.MeshPhysicalMaterial({
-      color: '#172536',
+      color: '#655c48',
       map: this.textures.stoneAlbedo,
       bumpMap: this.textures.stoneBump,
       bumpScale: 0.055,
@@ -481,7 +481,7 @@ export class TftArenaScene {
     this.scene.add(foundation);
 
     const floorMat = new THREE.MeshStandardMaterial({
-      color: '#65734d',
+      color: '#a29b68',
       map: this.textures.groundAlbedo,
       bumpMap: this.textures.groundBump,
       bumpScale: 0.035,
@@ -494,7 +494,7 @@ export class TftArenaScene {
     this.scene.add(floor);
 
     const trimMat = new THREE.MeshStandardMaterial({
-      color: '#827052',
+      color: '#b49a61',
       map: this.textures.goldAlbedo,
       roughness: 0.34,
       metalness: 0.68,
@@ -513,7 +513,7 @@ export class TftArenaScene {
 
     // The familiar center divider remains visible without blocking units or the board.
     const dividerMat = new THREE.MeshStandardMaterial({
-      color: '#b99b60',
+      color: '#d0b46d',
       emissive: '#493817',
       emissiveIntensity: 0.16,
       roughness: 0.5,

@@ -26,7 +26,7 @@ export function ShopDock({
   return (
     <div
       className="fixed bottom-0 left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
-      style={{ width: 'min(960px, 98vw)' }}
+      style={{ width: 'min(1240px, 98vw)' }}
     >
       {/* Top Status Strip above Shop Cards */}
       <div className="flex items-end justify-between gap-2 px-1">
@@ -88,7 +88,7 @@ export function ShopDock({
       </div>
 
       {/* Main Dock Row */}
-      <div className="tft-frame grid grid-cols-[88px_1fr] sm:grid-cols-[126px_1fr] gap-1 sm:gap-1.5 p-1 sm:p-1.5">
+      <div className="tft-frame grid grid-cols-[88px_1fr] sm:grid-cols-[150px_1fr] gap-1 sm:gap-1.5 p-1 sm:p-1.5">
         {/* Left: XP & Reroll Controls */}
         <div className="flex flex-col gap-1.5">
           <button
@@ -135,13 +135,13 @@ export function ShopDock({
         </div>
 
         {/* Center: 5 Champion Shop Cards */}
-        <div className="grid grid-cols-5 gap-1 sm:gap-1.5 h-[72px] sm:h-[96px]">
+        <div className="grid grid-cols-5 gap-1 sm:gap-1.5 h-[72px] sm:h-[112px]">
           {hud.shop.map((slot) => {
             if (!slot.champId || slot.purchased) {
               return (
                 <div
                   key={slot.slotIndex}
-                  className="h-[72px] sm:h-[96px] bg-[#070f18] border border-[#1d2a38] flex items-center justify-center text-[11px] text-[#4b5a6b]"
+                  className="h-[72px] sm:h-[112px] bg-[#070f18] border border-[#1d2a38] flex items-center justify-center text-[11px] text-[#4b5a6b]"
                 >
                   {slot.purchased ? '구매 완료' : ''}
                 </div>
@@ -160,13 +160,13 @@ export function ShopDock({
                 type="button"
                 disabled={!canBuy}
                 onClick={() => onBuySlot(slot.slotIndex)}
-                className="relative h-[72px] sm:h-[96px] overflow-hidden flex flex-col text-left bg-[#0d1926] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
+                className="relative h-[72px] sm:h-[112px] overflow-hidden flex flex-col text-left bg-[#0d1926] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   border: `2px solid ${isPair ? '#ffd452' : tierColor}`,
                   boxShadow: isPair ? '0 0 12px rgba(255,212,82,0.5)' : undefined,
                 }}
               >
-                <div className="relative h-[50px] sm:h-[70px] w-full overflow-hidden shrink-0">
+                <div className="relative h-[50px] sm:h-[86px] w-full overflow-hidden shrink-0">
                   <ChampionPortrait champId={def.id} variant="splash" className="w-full h-full" />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#070f18]/90 via-[#070f18]/15 to-transparent" />
 

@@ -168,7 +168,7 @@ export function ShopDock({
               >
                 <div className="relative h-[50px] sm:h-[86px] w-full overflow-hidden shrink-0">
                   <ChampionPortrait champId={def.id} variant="splash" className="w-full h-full" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#070f18]/90 via-[#070f18]/15 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-b from-[#070f18]/70 via-transparent to-[#070f18]/10" />
 
                   {owned > 0 && (
                     <span
@@ -184,12 +184,12 @@ export function ShopDock({
                   )}
 
                   {/* Real Set 19 Traits */}
-                  <div className="absolute bottom-1 left-1.5 right-1.5 flex flex-col gap-0.5">
+                  <div className="absolute top-1 left-1.5 right-1.5 flex flex-col gap-0.5">
                     {def.traits.map((tid) => {
                       const tr = TRAITS[tid];
                       if (!tr) return null;
                       return (
-                        <div key={tid} className="hidden sm:flex items-center gap-1 text-[10px] text-[#f0eadc] leading-tight drop-shadow">
+                        <div key={tid} className="hidden sm:flex items-center gap-1 text-[10px] text-[#f0eadc] leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                           {tr.iconUrl ? (
                             <img
                               src={tr.iconUrl}
@@ -218,7 +218,13 @@ export function ShopDock({
                   }}
                 >
                   <span className="truncate text-[#f3ead6]">{def.name}</span>
-                  <span className="font-num text-[#ffd773] shrink-0 ml-1">{def.cost}</span>
+                  <span className="flex items-center gap-0.5 font-num text-[#ffd773] shrink-0 ml-1">
+                    <svg viewBox="0 0 20 20" className="w-3 h-3" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8" fill="#f0c454" stroke="#7a5410" strokeWidth="1.5" />
+                      <circle cx="10" cy="10" r="4.5" fill="none" stroke="#fff3c4" strokeWidth="1.2" />
+                    </svg>
+                    {def.cost}
+                  </span>
                 </div>
               </button>
             );

@@ -62,7 +62,7 @@ export function TitleOverlay({
             />
           </div>
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0ac8b9] tracking-wide">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#c8aa6e] tracking-wide">
               <img src={TFT_ICON_COMBAT} alt="" className="w-4 h-4 object-contain" />
               <span>{SET_LABEL}</span>
             </div>
@@ -88,7 +88,7 @@ export function TitleOverlay({
             value={playerName}
             onChange={(e) => onNameChange(e.target.value)}
             placeholder="전략가"
-            className="w-full px-3.5 py-2 bg-[#08121d] border border-[#3a5068] focus:border-[#0ac8b9] focus:outline-none text-sm text-[#f4ebd8]"
+            className="w-full px-3.5 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm text-[#f4ebd8]"
           />
         </div>
 
@@ -127,9 +127,9 @@ export function TitleOverlay({
                   onRefreshRooms();
                   setMode('join');
                 }}
-                className="py-2.5 px-4 bg-[#102336] border border-[#4a6b8a] hover:border-[#0ac8b9] text-[#e6f0f8] flex items-center justify-center gap-1.5 text-sm font-bold cursor-pointer"
+                className="py-2.5 px-4 bg-[#29251d] border border-[#6c5836] hover:border-[#b69a61] text-[#e6f0f8] flex items-center justify-center gap-1.5 text-sm font-bold cursor-pointer"
               >
-                <Users className="w-4 h-4 text-[#0ac8b9]" />
+                <Users className="w-4 h-4 text-[#c8aa6e]" />
                 <span>방 참가하기</span>
               </button>
             </div>
@@ -137,7 +137,7 @@ export function TitleOverlay({
         )}
 
         {mode === 'create' && (
-          <div className="flex flex-col gap-3 p-3.5 bg-[#08131f] border border-[#2c4257]">
+          <div className="flex flex-col gap-3 p-3.5 bg-[#15130f] border border-[#4d432e]">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[#ffd452]">멀티플레이 방 생성</span>
               <button
@@ -160,7 +160,7 @@ export function TitleOverlay({
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
                 placeholder={`${playerName.trim() || '전략가'}의 방`}
-                className="px-3 py-2 bg-[#0d1c2c] border border-[#3a5068] focus:border-[#0ac8b9] focus:outline-none text-sm text-[#f4ebd8]"
+                className="px-3 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm text-[#f4ebd8]"
               />
             </div>
 
@@ -173,7 +173,7 @@ export function TitleOverlay({
                   id="mp-max-players"
                   value={maxPlayers}
                   onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                  className="px-2.5 py-2 bg-[#0d1c2c] border border-[#3a5068] text-sm text-[#f4ebd6]"
+                  className="px-2.5 py-2 bg-[#15130f] border border-[#4d432e] text-sm text-[#f4ebd6]"
                 >
                   {[2, 4, 6, 8].map((n) => (
                     <option key={n} value={n}>
@@ -187,9 +187,9 @@ export function TitleOverlay({
                 <button
                   type="button"
                   onClick={() => setIsPublic((v) => !v)}
-                  className="px-2.5 py-2 bg-[#0d1c2c] border text-sm font-semibold cursor-pointer"
+                  className="px-2.5 py-2 bg-[#15130f] border text-sm font-semibold cursor-pointer"
                   style={{
-                    borderColor: isPublic ? '#0ac8b9' : '#c8aa6e',
+                    borderColor: isPublic ? '#b69a61' : '#c8aa6e',
                     color: isPublic ? '#7df7ed' : '#ffd452',
                   }}
                 >
@@ -210,9 +210,9 @@ export function TitleOverlay({
         )}
 
         {mode === 'join' && (
-          <div className="flex flex-col gap-3 p-3.5 bg-[#08131f] border border-[#2c4257]">
+          <div className="flex flex-col gap-3 p-3.5 bg-[#15130f] border border-[#4d432e]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#0ac8b9]">방 코드로 참가</span>
+              <span className="text-xs font-bold text-[#c8aa6e]">방 코드로 참가</span>
               <button
                 type="button"
                 onClick={() => setMode('menu')}
@@ -229,7 +229,7 @@ export function TitleOverlay({
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
                 placeholder="6자리 코드"
-                className="flex-1 px-3 py-2 bg-[#0d1c2c] border border-[#3a5068] focus:border-[#0ac8b9] focus:outline-none text-sm font-num tracking-[0.18em] text-[#ffd452] uppercase"
+                className="flex-1 px-3 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm font-num tracking-[0.18em] text-[#ffd452] uppercase"
               />
               <button
                 type="button"
@@ -241,14 +241,14 @@ export function TitleOverlay({
               </button>
             </div>
 
-            <div className="h-px bg-[#24364a]" />
+            <div className="h-px bg-[#403725]" />
 
             <div className="flex items-center justify-between text-[11px] text-[#b4c4d4]">
               <span className="font-bold">공개 대기방 ({publicRooms.length})</span>
               <button
                 type="button"
                 onClick={onRefreshRooms}
-                className="flex items-center gap-1 hover:text-[#0ac8b9] cursor-pointer"
+                className="flex items-center gap-1 hover:text-[#c8aa6e] cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>새로고침</span>
@@ -264,7 +264,7 @@ export function TitleOverlay({
                 publicRooms.map((r) => (
                   <div
                     key={r.code}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#0d1c2c] border border-[#2c4257]"
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#15130f] border border-[#4d432e]"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-[#f4ebd6] truncate">{r.name}</div>
@@ -276,7 +276,7 @@ export function TitleOverlay({
                     <button
                       type="button"
                       onClick={() => onJoinRoom(r.code)}
-                      className="px-3 py-1 bg-[#0d3b42] border border-[#0ac8b9] text-[11px] font-bold text-[#d1fffb] hover:brightness-115 shrink-0 cursor-pointer"
+                      className="px-3 py-1 bg-[#30291b] border border-[#b69a61] text-[11px] font-bold text-[#f2e5c5] hover:brightness-115 shrink-0 cursor-pointer"
                     >
                       참가
                     </button>
@@ -370,7 +370,7 @@ export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
     <div className="fixed inset-0 z-[60] overflow-y-auto flex items-start sm:items-center justify-center p-2 sm:p-4 bg-[#070f18]/80 pointer-events-auto">
       <div className="max-w-3xl w-full flex flex-col gap-4 sm:gap-5 items-center py-3">
         <div className="text-center">
-          <div className="text-xs font-bold text-[#0ac8b9]">{hud.stageLabel} 증강 선택</div>
+          <div className="text-xs font-bold text-[#c8aa6e]">{hud.stageLabel} 증강 선택</div>
           <h2 className="text-2xl font-bold text-[#f4e8ce] mt-1">원하는 증강체 1개를 선택하세요</h2>
         </div>
 
@@ -455,7 +455,7 @@ export function PauseModal({
   onTitle,
 }: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d16]/75">
+    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070706]/75">
       <div className="tft-frame w-full max-w-sm p-6 flex flex-col gap-3 text-center">
         <h2 className="text-xl font-bold text-[#f4e8ce]">일시정지</h2>
         <div className="grid grid-cols-3 gap-1.5">
@@ -500,7 +500,7 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
   if (!eg) return null;
 
   return (
-    <div className={`fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d16]/80 ${eg.victory ? 'victory-backdrop' : ''}`}>
+    <div className={`fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070706]/80 ${eg.victory ? 'victory-backdrop' : ''}`}>
       <div className={`tft-frame w-full max-w-md p-7 flex flex-col gap-5 text-center ${eg.victory ? 'victory-card' : ''}`}>
         <div className="flex flex-col items-center gap-2">
           {eg.victory ? (
@@ -508,24 +508,24 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
           ) : (
             <Trophy className="w-11 h-11 text-[#c8aa6e]" />
           )}
-          <div className="text-xs font-bold text-[#0ac8b9]">최종 순위 #{eg.placement}</div>
+          <div className="text-xs font-bold text-[#c8aa6e]">최종 순위 #{eg.placement}</div>
           <h2 className="text-2xl font-bold text-[#f5ebd6]">
             {eg.victory ? '최종 우승!' : '대전 종료'}
           </h2>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
-          <div className="bg-[#08131f] border border-[#24364a] p-2.5">
+          <div className="bg-[#15130f] border border-[#403725] p-2.5">
             <div className="text-[10px] text-[#8fa1b5]">도달 스테이지</div>
             <div className="font-num text-base font-bold text-[#f0d797] mt-0.5">{eg.stageLabel}</div>
           </div>
-          <div className="bg-[#08131f] border border-[#24364a] p-2.5">
+          <div className="bg-[#15130f] border border-[#403725] p-2.5">
             <div className="text-[10px] text-[#8fa1b5]">승리 라운드</div>
-            <div className="font-num text-base font-bold text-[#0ac8b9] mt-0.5">
+            <div className="font-num text-base font-bold text-[#c8aa6e] mt-0.5">
               {eg.roundsWon}/{eg.roundsPlayed}
             </div>
           </div>
-          <div className="bg-[#08131f] border border-[#24364a] p-2.5">
+          <div className="bg-[#15130f] border border-[#403725] p-2.5">
             <div className="text-[10px] text-[#8fa1b5]">3성 기물</div>
             <div className="font-num text-base font-bold text-[#ffd452] mt-0.5">{eg.threeStarCount}</div>
           </div>

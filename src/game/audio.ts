@@ -3,6 +3,11 @@
 class TftAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private musicTimer: number | null = null;
+  private musicVoices: OscillatorNode[] = [];
+  private musicGains: GainNode[] = [];
+  private musicBar = 0;
+  private musicBeat = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -20,10 +25,68 @@ class TftAudioEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.stopMusic();
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  // Original ambient loop composed for this project; no game audio assets are bundled.
+  public startMusic(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || this.musicTimer !== null) return;
+    const pad = [
+      [146.83, 220, 293.66],
+      [116.54, 174.61, 233.08],
+      [174.61, 261.63, 349.23],
+      [130.81, 196, 261.63],
+    ];
+    this.musicVoices = [];
+    this.musicGains = [];
+    for (let i = 0; i < 3; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 1 ? 'triangle' : 'sine';
+      osc.frequency.value = pad[0][i];
+      gain.gain.value = 0.0001;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      gain.gain.setTargetAtTime(i === 1 ? 0.012 : 0.018, ctx.currentTime, 1.4);
+      this.musicVoices.push(osc);
+      this.musicGains.push(gain);
+    }
+    this.musicBar = 0;
+    this.musicBeat = 0;
+    this.musicTimer = window.setInterval(() => {
+      if (!this.ctx || this.muted) return;
+      const chord = pad[this.musicBar % pad.length];
+      if (this.musicBeat === 0) {
+        chord.forEach((freq, i) => {
+          this.musicVoices[i]?.frequency.setTargetAtTime(freq, this.ctx!.currentTime, 0.7);
+        });
+        this.playTone(chord[0] / 2, chord[0] / 2, 1.1, 'sine', 0.014);
+        this.musicBar++;
+      }
+      if (this.musicBeat % 2 === 0) {
+        const note = chord[(this.musicBeat / 2 + this.musicBar) % chord.length] * 2;
+        this.playTone(note, note * 1.004, 0.42, 'sine', 0.012);
+      }
+      this.musicBeat = (this.musicBeat + 1) % 8;
+    }, 620);
+  }
+
+  public stopMusic(): void {
+    if (this.musicTimer !== null) window.clearInterval(this.musicTimer);
+    this.musicTimer = null;
+    const now = this.ctx?.currentTime ?? 0;
+    this.musicGains.forEach((gain) => gain.gain.setTargetAtTime(0.0001, now, 0.12));
+    this.musicVoices.forEach((osc) => {
+      try { osc.stop(now + 0.6); } catch { /* already stopped */ }
+    });
+    this.musicVoices = [];
+    this.musicGains = [];
   }
 
   private playTone(

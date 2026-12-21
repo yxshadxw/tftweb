@@ -345,6 +345,7 @@ export class TftGameEngine {
     this.mpSelfId = null;
     this.mpHumanIds.clear();
     this.mpHooks = null;
+    audio.startMusic();
     audio.roundStart();
     this.syncBodyState();
     this.pushSceneAll();
@@ -393,6 +394,7 @@ export class TftGameEngine {
     this.rollShopSlots();
     this.roundBanner = null;
     this.bannerTimer = 0;
+    audio.startMusic();
     audio.roundStart();
     this.syncBodyState();
     this.pushSceneAll();
@@ -517,6 +519,7 @@ export class TftGameEngine {
 
   public returnToTitle(): void {
     this.screen = 'title';
+    audio.stopMusic();
     this.syncBodyState();
     this.bridge?.onPhaseChange(this.phase, true);
     this.emitHud(true);
@@ -525,8 +528,10 @@ export class TftGameEngine {
   public togglePause(): void {
     if (this.screen === 'playing') {
       this.screen = 'paused';
+      audio.stopMusic();
     } else if (this.screen === 'paused') {
       this.screen = 'playing';
+      audio.startMusic();
     }
     this.syncBodyState();
     this.emitHud(true);
@@ -535,6 +540,7 @@ export class TftGameEngine {
   public toggleMute(): void {
     this.muted = !this.muted;
     audio.setMuted(this.muted);
+    if (!this.muted && this.screen === 'playing') audio.startMusic();
     this.emitHud(true);
   }
 

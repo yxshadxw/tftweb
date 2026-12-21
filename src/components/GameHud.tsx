@@ -188,7 +188,7 @@ export function GameHud({
             onToggleMute();
           }}
           className="tft-frame w-9 h-9 flex items-center justify-center hover:border-[#0ac8b9] cursor-pointer"
-          aria-label={hud.muted ? '효과음 켜기' : '효과음 끄기'}
+          aria-label={hud.muted ? '음악과 효과음 켜기' : '음악과 효과음 끄기'}
         >
           {hud.muted ? <VolumeX className="w-4 h-4 text-[#e06b6b]" /> : <Volume2 className="w-4 h-4 text-[#0ac8b9]" />}
         </button>

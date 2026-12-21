@@ -367,8 +367,8 @@ interface AugmentModalProps {
 
 export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070f18]/72">
-      <div className="max-w-3xl w-full flex flex-col gap-5 items-center">
+    <div className="fixed inset-0 z-[60] overflow-y-auto flex items-start sm:items-center justify-center p-2 sm:p-4 bg-[#070f18]/80 pointer-events-auto">
+      <div className="max-w-3xl w-full flex flex-col gap-4 sm:gap-5 items-center py-3">
         <div className="text-center">
           <div className="text-xs font-bold text-[#0ac8b9]">{hud.stageLabel} 증강 선택</div>
           <h2 className="text-2xl font-bold text-[#f4e8ce] mt-1">원하는 증강체 1개를 선택하세요</h2>
@@ -387,7 +387,8 @@ export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
                 key={aug.id}
                 type="button"
                 onClick={() => onChooseAugment(aug.id)}
-                className="tft-frame p-5 flex flex-col items-center text-center gap-3 hover:-translate-y-1 transition-transform cursor-pointer"
+                aria-label={`${aug.name} 증강 선택`}
+                className="tft-frame p-4 sm:p-5 min-h-[220px] flex flex-col items-center text-center gap-3 hover:-translate-y-1 transition-transform cursor-pointer touch-manipulation"
                 style={{
                   borderColor: aug.color,
                   boxShadow: frameGlow,
@@ -417,6 +418,7 @@ export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
                 </div>
                 <div className="text-base font-bold text-[#f5ecd6]">{aug.name}</div>
                 <div className="text-xs text-[#aebfd1] leading-relaxed">{aug.desc}</div>
+                <div className="text-[11px] font-bold text-[#f0d797] mt-auto">선택하기</div>
                 <div className="text-[11px] font-bold mt-auto pt-2" style={{ color: aug.color }}>
                   {isPrismatic ? '프리즘 등급' : aug.tier === 'gold' ? '골드 등급' : '실버 등급'}
                 </div>

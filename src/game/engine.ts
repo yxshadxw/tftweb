@@ -926,6 +926,7 @@ export class TftGameEngine {
   }
 
   public chooseAugment(augId: string): void {
+    if (this.screen !== 'playing' || this.phase !== 'augment') return;
     const aug = this.augmentChoices.find((a) => a.id === augId);
     if (!aug) return;
     this.augments.push(aug);
@@ -1526,11 +1527,20 @@ export class TftGameEngine {
       const tier = entry.augmentBefore;
       const ownedIds = new Set(this.augments.map((a) => a.id));
       const pool = AUGMENTS.filter((a) => a.tier === tier && !ownedIds.has(a.id));
-      const shuffled = [...pool].sort(() => Math.random() - 0.5);
+      const shuffled = [...pool];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
       this.augmentChoices = shuffled.slice(0, 3);
-      this.phase = 'augment';
       this.timerSec = entry.durationSec;
       this.timerTotalSec = entry.durationSec;
+      if (this.augmentChoices.length > 0) {
+        this.phase = 'augment';
+      } else {
+        this.phase = 'planning';
+        this.showToast('선택 가능한 증강이 없어 준비 단계로 넘어갑니다.');
+      }
       this.pushSceneAll();
       this.emitHud(true);
       return;

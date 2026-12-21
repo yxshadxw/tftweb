@@ -127,7 +127,7 @@ export class TftArenaScene {
   private elapsed = 0;
   private trauma = 0;
 
-  private hexMeshes: Array<{ mesh: THREE.Mesh; col: number; row: number; baseMat: THREE.MeshStandardMaterial }> = [];
+  private hexMeshes: Array<{ mesh: THREE.Mesh; col: number; row: number }> = [];
   private benchMeshes: Array<{ mesh: THREE.Mesh; index: number; side: 'player' | 'enemy' }> = [];
   private hoverHexMesh: THREE.Mesh;
   private selectedHexMesh: THREE.Mesh;
@@ -216,7 +216,7 @@ export class TftArenaScene {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.9;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -226,8 +226,8 @@ export class TftArenaScene {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#7f8667');
-    this.scene.fog = new THREE.FogExp2('#7f8667', 0.0065);
+    this.scene.background = new THREE.Color('#596247');
+    this.scene.fog = new THREE.FogExp2('#596247', 0.0045);
 
     // Studio PBR environment reflections (keeps bronze/silver/gold gleaming on every device)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -244,11 +244,11 @@ export class TftArenaScene {
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
 
     // Cool arena fill and warm key light give champions the familiar TFT client contrast.
-    const hemi = new THREE.HemisphereLight('#f2e9d2', '#686946', 1.05);
+    const hemi = new THREE.HemisphereLight('#e7e2c8', '#4c5638', 0.82);
     hemi.position.set(0, 40, 0);
     this.scene.add(hemi);
 
-    this.dirLight = new THREE.DirectionalLight('#fff1cf', 2.25);
+    this.dirLight = new THREE.DirectionalLight('#fff0cf', 1.7);
     this.dirLight.position.set(-10, 23, 12);
     this.dirLight.castShadow = !this.isSoftwareGl;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -262,7 +262,7 @@ export class TftArenaScene {
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    const rimLight = new THREE.DirectionalLight('#d7c89a', 0.34);
+    const rimLight = new THREE.DirectionalLight('#c8c99c', 0.22);
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
@@ -509,26 +509,67 @@ export class TftArenaScene {
       this.scene.add(trim);
     }
 
+    // The footage frames the field with a pair of small gold and teal arena lamps.
+    const lampGold = new THREE.MeshStandardMaterial({
+      map: this.textures.goldAlbedo,
+      color: '#9b7b3f',
+      metalness: 0.68,
+      roughness: 0.34,
+    });
+    const lampGlow = new THREE.MeshStandardMaterial({
+      color: '#42d6cb',
+      emissive: '#1c9d95',
+      emissiveIntensity: 0.8,
+      roughness: 0.28,
+    });
+    for (const side of [-1, 1] as const) {
+      const lamp = new THREE.Group();
+      lamp.position.set(side * 8.65, 0.05, 0.3);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 0.2, 8), lampGold);
+      base.position.y = 0.12;
+      lamp.add(base);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.95, 8), lampGold);
+      shaft.position.y = 0.68;
+      lamp.add(shaft);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.2, 0.22, 8), lampGold);
+      crown.position.y = 1.24;
+      lamp.add(crown);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), lampGlow);
+      orb.position.y = 1.51;
+      lamp.add(orb);
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.29, 0.035, 6, 20),
+        new THREE.MeshBasicMaterial({ color: '#d7b65f', transparent: true, opacity: 0.78 }),
+      );
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 1.52;
+      lamp.add(halo);
+      lamp.traverse((part) => {
+        if (part instanceof THREE.Mesh) {
+          part.castShadow = !this.isSoftwareGl;
+          part.receiveShadow = true;
+        }
+      });
+      this.scene.add(lamp);
+    }
+
     // The TFT field is an 8-row hex grid with a 9-slot bench behind each side.
     // Keep the tiles low and quiet so the ground still reads as one classic arena.
-    const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.94, HEX_RADIUS * 0.98, 0.1, 6);
+    const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.94, HEX_RADIUS * 0.98, 0.08, 6);
+    const hexPickMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
     for (let row = 0; row < BOARD_ROWS; row++) {
       for (let col = 0; col < BOARD_COLS; col++) {
         const pos = hexToWorld(col, row);
-        const baseMat = new THREE.MeshStandardMaterial({
-          map: this.textures.hexAlbedoPlayer,
-          bumpMap: this.textures.hexBump,
-          bumpScale: 0.018,
-          roughness: 0.9,
-          metalness: 0.02,
-          color: 0xffffff,
-        });
-        const mesh = new THREE.Mesh(hexGeo, baseMat);
+        const mesh = new THREE.Mesh(hexGeo, hexPickMat);
         mesh.position.set(pos.x, 0.035, pos.z);
         mesh.receiveShadow = true;
         mesh.userData = { kind: 'hex', col, row };
         this.scene.add(mesh);
-        this.hexMeshes.push({ mesh, col, row, baseMat });
+        this.hexMeshes.push({ mesh, col, row });
       }
     }
 
@@ -632,10 +673,7 @@ export class TftArenaScene {
     this.carouselActive = phase === 'carousel' && !isTitle;
     const showCarousel = this.carouselActive || isTitle;
     this.carouselGroup.visible = showCarousel;
-    // Hide hex tiles under Carousel dais for a clean circular arena matching tft.yxshadxw.dev
-    for (const h of this.hexMeshes) {
-      h.mesh.visible = !showCarousel;
-    }
+    // Keep invisible hit targets active in every phase; the reference arena has no visible hex grid.
   }
 
   public setTacticianLabel(name: string, hp: number): void {
@@ -1438,7 +1476,7 @@ export class TftArenaScene {
       this._camLook.set(0, 0.2, 0.8);
     } else {
       // Raise the board in the viewport so the player bench clears the bottom shop dock.
-      this._camPos.set(0, 18.4, 19.6);
+      this._camPos.set(0, 15.8, 16.8);
       this._camLook.set(0, 0, 3.35);
     }
 

@@ -39,36 +39,40 @@ function finalizeTexture(
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
   const aniso = Math.max(1, Math.min(8, maxAnisotropy));
 
-  // Muted grass and stone textures keep the board readable beneath champions and UI.
+  // Worn green turf with exposed warm soil patches, matching the classic arena footage.
   const gCanvas = document.createElement('canvas');
   gCanvas.width = 512;
   gCanvas.height = 512;
   const gCtx = gCanvas.getContext('2d')!;
-  gCtx.fillStyle = '#85845a';
+  gCtx.fillStyle = '#68724b';
   gCtx.fillRect(0, 0, 512, 512);
-  // Broad worn patches break up the field like the old stone-and-grass arena.
-  for (let i = 0; i < 42; i++) {
+  // Broad worn patches break up the field without introducing a visible placement grid.
+  gCtx.save();
+  gCtx.filter = 'blur(5px)';
+  for (let i = 0; i < 40; i++) {
     const x = hash2d(i, 1) * 512;
     const y = hash2d(i, 2) * 512;
-    const rx = 11 + hash2d(i, 3) * 42;
-    const ry = 7 + hash2d(i, 4) * 24;
+    const rx = 10 + hash2d(i, 3) * 40;
+    const ry = 6 + hash2d(i, 4) * 22;
     const tone = hash2d(i, 4);
-    if (tone < 0.34) gCtx.fillStyle = 'rgba(190, 177, 112, 0.28)';
-    else if (tone < 0.72) gCtx.fillStyle = 'rgba(104, 111, 65, 0.25)';
-    else gCtx.fillStyle = 'rgba(218, 200, 133, 0.2)';
+    if (tone < 0.3) gCtx.fillStyle = 'rgba(159, 137, 82, 0.17)';
+    else if (tone < 0.72) gCtx.fillStyle = 'rgba(35, 64, 40, 0.15)';
+    else gCtx.fillStyle = 'rgba(180, 163, 99, 0.12)';
     gCtx.beginPath();
     gCtx.ellipse(x, y, rx, ry, hash2d(i, 5) * Math.PI, 0, Math.PI * 2);
     gCtx.fill();
   }
-  // Fine low-contrast grain remains visible between the broad ground patches.
-  gCtx.strokeStyle = 'rgba(216, 205, 147, 0.13)';
-  gCtx.lineWidth = 1.2;
-  for (let i = 0; i < 180; i++) {
+  gCtx.restore();
+  // Fine grass blades and grain give the field detail at the in-game camera distance.
+  for (let i = 0; i < 1250; i++) {
     const x = hash2d(i, 11) * 512;
     const y = hash2d(i, 12) * 512;
+    const light = hash2d(i, 15) > 0.52;
+    gCtx.strokeStyle = light ? 'rgba(211, 199, 137, 0.22)' : 'rgba(27, 52, 34, 0.28)';
+    gCtx.lineWidth = 0.7 + hash2d(i, 16) * 0.8;
     gCtx.beginPath();
     gCtx.moveTo(x, y);
-    gCtx.lineTo(x + (hash2d(i, 13) - 0.5) * 5, y - 3 - hash2d(i, 14) * 4);
+    gCtx.lineTo(x + (hash2d(i, 13) - 0.5) * 3, y - 1 - hash2d(i, 14) * 3);
     gCtx.stroke();
   }
 

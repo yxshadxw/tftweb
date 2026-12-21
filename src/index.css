@@ -34,6 +34,17 @@ body,
   color: var(--tft-ivory);
 }
 
+@media (orientation: portrait) {
+  .tft-game-viewport {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 100vw;
+    height: 100vw;
+    transform: translate(-50%, -50%);
+  }
+}
+
 .font-display {
   font-family: var(--font-display);
 }

@@ -195,7 +195,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#09111a]">
+    <div className="tft-game-viewport relative w-full h-full overflow-hidden bg-[#09111a]">
       {/* Isolated WebGL 3D Arena Canvas Mount */}
       <div
         ref={mountRef}

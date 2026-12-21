@@ -239,6 +239,7 @@ export class TftArenaScene {
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 180);
     this.camera.position.set(0, 17.5, 19.5);
     this.camera.lookAt(0, 0, 0.8);
+    this.fitCameraProjection(width, height);
     this.renderer.setSize(width, height);
 
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
@@ -1413,9 +1414,13 @@ export class TftArenaScene {
   private handleResize(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
+    this.fitCameraProjection(width, height);
+    this.renderer.setSize(width, height);
+  }
+
+  private fitCameraProjection(width: number, height: number): void {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
   }
 
   private afterDraw(cb: () => void): void {
@@ -1475,7 +1480,6 @@ export class TftArenaScene {
       this._camPos.set(Math.sin(a) * 19.5, 14.8, Math.cos(a) * 18.8);
       this._camLook.set(0, 0.2, 0.8);
     } else {
-      // Raise the board in the viewport so the player bench clears the bottom shop dock.
       this._camPos.set(0, 15.8, 16.8);
       this._camLook.set(0, 0, 3.35);
     }

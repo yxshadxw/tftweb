@@ -108,7 +108,6 @@ export default function App() {
       onRemoveUnit: (uid) => scene.removeUnitVisual(uid),
       onSyncCarousel: (offers) => scene.syncCarousel(offers),
       onSyncOrbs: (orbs) => scene.syncLootOrbs(orbs),
-      onInterestGold: (g) => scene.setInterestGold(g),
       onSelection: (uid, hasItem) => scene.setSelectionState(uid, hasItem),
       onVfx: (ev) => scene.emitCombatEvent(ev),
       onSwing: (uid) => scene.triggerUnitSwing(uid),
@@ -256,8 +255,6 @@ export default function App() {
           <GameHud
             hud={hud}
             onToggleMute={() => engine.toggleMute()}
-            onToggleQuality={() => engine.toggleQuality()}
-            onCycleCamera={() => engine.cycleCamera()}
             onPause={() => engine.togglePause()}
             onSelectItem={(idx) => engine.selectItem(idx)}
             onEquipOnSelected={() => {
@@ -313,6 +310,12 @@ export default function App() {
 
       {hud && hud.screen === 'paused' && engine && (
         <PauseModal
+          muted={hud.muted}
+          highQuality={hud.highQuality}
+          cameraLabel={hud.cameraLabel}
+          onToggleMute={() => engine.toggleMute()}
+          onToggleQuality={() => engine.toggleQuality()}
+          onCycleCamera={() => engine.cycleCamera()}
           onResume={() => engine.togglePause()}
           onRestart={() => engine.startMatch()}
           onTitle={() => {

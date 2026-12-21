@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { CHAMPIONS, DEFAULT_CHAMPION_ID, ITEMS } from './data';
+import { CHAMPIONS, DEFAULT_CHAMPION_ID } from './data';
 import { loadChampionModelGroup } from './sknLoader';
-import { ItemId } from './types';
 
 export interface ChampionRig {
   root: THREE.Group;
@@ -9,12 +8,10 @@ export interface ChampionRig {
   weaponPivot: THREE.Group;
   leftArm: THREE.Group;
   haloMesh?: THREE.Object3D;
-  itemOrbGroup: THREE.Group;
   baseRingMat: THREE.MeshStandardMaterial;
   hitFlashMats: THREE.MeshStandardMaterial[];
   baseScale: number;
   hasRealModel: boolean;
-  updateItems: (items: ItemId[]) => void;
   setFlash: (amount: number) => void;
 }
 
@@ -51,7 +48,6 @@ export function buildChampionRig(
   star: 1 | 2 | 3,
   team: 'player' | 'enemy',
   contactShadowTex: THREE.Texture,
-  items: ItemId[] = [],
 ): ChampionRig {
   const def = CHAMPIONS[champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
   const pal = def.palette;
@@ -81,24 +77,7 @@ export function buildChampionRig(
   shadowDisc.position.y = 0.02;
   root.add(shadowDisc);
 
-  // Team ground ring (Player Teal / Enemy Crimson)
-  const teamColor = team === 'player' ? 0x0ac8b9 : 0xe05252;
-  const teamRingMat = new THREE.MeshStandardMaterial({
-    color: teamColor,
-    emissive: teamColor,
-    emissiveIntensity: 0.55,
-    roughness: 0.3,
-    metalness: 0.4,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const teamRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.045, 8, 28), teamRingMat);
-  teamRing.rotation.x = Math.PI / 2;
-  teamRing.position.y = 0.05;
-  root.add(teamRing);
-
-  // Star-tier beveled metallic pedestal disc
+  // Star color is reserved for the three-star crown and selection feedback.
   const sr = STAR_RING_COLORS[star];
   const baseRingMat = new THREE.MeshStandardMaterial({
     color: sr.color,
@@ -107,17 +86,9 @@ export function buildChampionRig(
     emissive: sr.emissive,
     emissiveIntensity: star === 3 ? 0.65 : star === 2 ? 0.3 : 0,
   });
-  const pedestal = addShadow(
-    new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.64, 0.14, 18), baseRingMat),
-    true,
-    true,
-  );
-  pedestal.position.y = 0.07;
-  root.add(pedestal);
-
-  // Articulated character body container anchored on top of pedestal
+  // Character feet sit directly on the board hex, as in TFT.
   const body = new THREE.Group();
-  body.position.y = 0.14;
+  body.position.y = 0;
   root.add(body);
 
   const primaryMat = makeMat(pal.primary, 0.68, 0.18);
@@ -477,38 +448,6 @@ export function buildChampionRig(
     if (!haloMesh) haloMesh = starCrown;
   }
 
-  // Equipped item indicator gems orbiting near base
-  const itemOrbGroup = new THREE.Group();
-  itemOrbGroup.position.y = 0.22;
-  root.add(itemOrbGroup);
-
-  const updateItems = (nextItems: ItemId[]) => {
-    while (itemOrbGroup.children.length > 0) {
-      const ch = itemOrbGroup.children.pop() as THREE.Mesh;
-      ch.geometry.dispose();
-      (ch.material as THREE.Material).dispose();
-    }
-    nextItems.slice(0, 3).forEach((itemId, idx) => {
-      const it = ITEMS[itemId];
-      if (!it) return;
-      const mat = new THREE.MeshStandardMaterial({
-        color: it.color,
-        emissive: it.color,
-        emissiveIntensity: 0.6,
-        roughness: 0.2,
-        metalness: 0.8,
-      });
-      const gem = new THREE.Mesh(
-        it.isComponent ? new THREE.BoxGeometry(0.16, 0.16, 0.16) : new THREE.OctahedronGeometry(0.13, 0),
-        mat,
-      );
-      const angle = -Math.PI * 0.32 + idx * 0.42;
-      gem.position.set(Math.sin(angle) * 0.72, 0.08, Math.cos(angle) * 0.72);
-      itemOrbGroup.add(gem);
-    });
-  };
-  updateItems(items);
-
   root.scale.setScalar(baseScale);
 
   const realHitMats: THREE.MeshStandardMaterial[] = [];
@@ -523,12 +462,10 @@ export function buildChampionRig(
     weaponPivot,
     leftArm,
     haloMesh,
-    itemOrbGroup,
     baseRingMat,
     hitFlashMats,
     baseScale,
     hasRealModel: false,
-    updateItems,
     setFlash: (amount: number) => {
       const list = rig.hasRealModel ? realHitMats : hitFlashMats;
       for (const m of list) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Crown, Plus, RefreshCw, RotateCcw, Swords, Trophy, Users } from 'lucide-react';
+import { Camera, Crown, Plus, RefreshCw, RotateCcw, Sparkles, Swords, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { CHAMPIONS, ITEMS, SET_LABEL, TACTICIAN_AVATAR, TFT_ICON_COMBAT, TIER_COLORS } from '../game/data';
 import { GameHudSnapshot, MultiplayerRoomSummary } from '../game/types';
 import { ChampionPortrait } from './ChampionPortrait';
@@ -432,16 +432,46 @@ export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
 }
 
 interface PauseModalProps {
+  muted: boolean;
+  highQuality: boolean;
+  cameraLabel: string;
+  onToggleMute: () => void;
+  onToggleQuality: () => void;
+  onCycleCamera: () => void;
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
 }
 
-export function PauseModal({ onResume, onRestart, onTitle }: PauseModalProps) {
+export function PauseModal({
+  muted,
+  highQuality,
+  cameraLabel,
+  onToggleMute,
+  onToggleQuality,
+  onCycleCamera,
+  onResume,
+  onRestart,
+  onTitle,
+}: PauseModalProps) {
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d16]/75">
       <div className="tft-frame w-full max-w-sm p-6 flex flex-col gap-3 text-center">
         <h2 className="text-xl font-bold text-[#f4e8ce]">일시정지</h2>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button type="button" onClick={onToggleMute} className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer">
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? '음소거 해제' : '음소거'}
+          </button>
+          <button type="button" onClick={onToggleQuality} className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer">
+            <Sparkles className="w-4 h-4" />
+            그래픽 {highQuality ? '높음' : '낮음'}
+          </button>
+          <button type="button" onClick={onCycleCamera} className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer">
+            <Camera className="w-4 h-4" />
+            시점 {cameraLabel}
+          </button>
+        </div>
         <button type="button" onClick={onResume} className="tft-btn-primary py-2.5 text-sm font-bold cursor-pointer">
           계속하기
         </button>

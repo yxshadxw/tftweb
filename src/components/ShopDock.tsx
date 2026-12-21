@@ -35,15 +35,15 @@ export function ShopDock({
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-[#f0d797] whitespace-nowrap">{hud.level}레벨</span>
             <div className="hidden sm:flex flex-col gap-0.5 w-20">
-              <div className="h-1.5 bg-[#091522] overflow-hidden border border-[#2d3e52]">
-                <div className="h-full bg-[#38a4f2]" style={{ width: `${xpPct}%` }} />
+              <div className="h-1.5 bg-[#0a0908] overflow-hidden border border-[#54462e]">
+                <div className="h-full bg-[#b99b5f]" style={{ width: `${xpPct}%` }} />
               </div>
               <span className="text-[10px] font-num text-[#9aa8b8] leading-none">
                 {hud.level >= 10 ? 'MAX' : `${hud.xp}/${hud.xpNeeded}`}
               </span>
             </div>
           </div>
-          <span className="text-[10px] sm:text-xs text-[#0ac8b9] font-semibold font-num whitespace-nowrap">
+          <span className="text-[10px] sm:text-xs text-[#c8aa6e] font-semibold font-num whitespace-nowrap">
             전장 {hud.boardCount}/{hud.boardCap}
           </span>
           <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-num">
@@ -95,12 +95,12 @@ export function ShopDock({
             type="button"
             disabled={!canXp}
             onClick={onBuyXp}
-            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#16334c] to-[#0e2030] border border-[#3a6b96] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
+            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#29251d] to-[#11100e] border border-[#6c5836] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
           >
             <div>
               <div className="flex items-center gap-1 text-xs font-bold text-[#e6f3ff] whitespace-nowrap">
                 <span className="text-[10px] sm:text-xs">XP 구매</span>
-                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#0a1622] text-[#7cc4ff] font-num">F</kbd>
+                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#0a0908] text-[#c8aa6e] font-num">F</kbd>
               </div>
               <div className="text-[11px] font-num text-[#ffd773]">4 G</div>
             </div>
@@ -116,12 +116,12 @@ export function ShopDock({
             type="button"
             disabled={!canRoll}
             onClick={onReroll}
-            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#3b2f17] to-[#211a0c] border border-[#b08d47] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
+            className="flex-1 flex items-center justify-between px-1.5 sm:px-2.5 py-1.5 sm:py-2 bg-gradient-to-b from-[#332b1c] to-[#16130d] border border-[#80683c] hover:brightness-115 disabled:opacity-45 disabled:cursor-not-allowed text-left cursor-pointer"
           >
             <div>
               <div className="flex items-center gap-1 text-xs font-bold text-[#f5e6c4] whitespace-nowrap">
                 <span className="text-[10px] sm:text-xs">새로고침</span>
-                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#140f06] text-[#f0d797] font-num">D</kbd>
+                <kbd className="hidden sm:inline text-[10px] px-1 bg-[#0a0908] text-[#c8aa6e] font-num">D</kbd>
               </div>
               <div className="text-[11px] font-num text-[#ffd773]">2 G</div>
             </div>
@@ -141,7 +141,7 @@ export function ShopDock({
               return (
                 <div
                   key={slot.slotIndex}
-                  className="h-[72px] sm:h-[112px] bg-[#070f18] border border-[#1d2a38] flex items-center justify-center text-[11px] text-[#4b5a6b]"
+                  className="h-[72px] sm:h-[112px] bg-[#100f0d] border border-[#29241a] flex items-center justify-center text-[11px] text-[#746a54]"
                 >
                   {slot.purchased ? '구매 완료' : ''}
                 </div>
@@ -160,7 +160,7 @@ export function ShopDock({
                 type="button"
                 disabled={!canBuy}
                 onClick={() => onBuySlot(slot.slotIndex)}
-                className="relative h-[72px] sm:h-[112px] overflow-hidden flex flex-col text-left bg-[#0d1926] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
+                className="relative h-[72px] sm:h-[112px] overflow-hidden flex flex-col text-left bg-[#171511] hover:brightness-115 disabled:opacity-80 disabled:cursor-not-allowed transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   border: `2px solid ${isPair ? '#ffd452' : tierColor}`,
                   boxShadow: isPair ? '0 0 12px rgba(255,212,82,0.5)' : undefined,
@@ -174,9 +174,9 @@ export function ShopDock({
                     <span
                       className="absolute top-1 right-1 px-1.5 py-0.5 text-[10px] font-bold font-num"
                       style={{
-                        background: isPair ? '#b88514' : 'rgba(9,19,30,0.9)',
-                        color: isPair ? '#fff8df' : '#0ac8b9',
-                        border: `1px solid ${isPair ? '#ffd452' : '#0ac8b9'}`,
+                        background: isPair ? '#8d6d2c' : 'rgba(15,13,10,0.92)',
+                        color: isPair ? '#fff8df' : '#d6bd82',
+                        border: `1px solid ${isPair ? '#d1ad59' : '#ad9460'}`,
                       }}
                     >
                       보유 {owned}
@@ -214,7 +214,7 @@ export function ShopDock({
                 <div
                   className="h-[20px] sm:h-[22px] flex items-center justify-between px-1 text-[10px] sm:text-[11px] font-bold shrink-0"
                   style={{
-                    background: `linear-gradient(90deg, #0b1622 0%, ${tierColor}33 100%)`,
+                    background: `linear-gradient(90deg, #14120f 0%, ${tierColor}33 100%)`,
                   }}
                 >
                   <span className="truncate text-[#f3ead6]">{def.name}</span>

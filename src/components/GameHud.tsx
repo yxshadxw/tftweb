@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Pause, Sparkles, Volume2, VolumeX, X, ArrowUpDown, Trash2 } from 'lucide-react';
+import { Pause, Volume2, VolumeX, X, ArrowUpDown, Trash2 } from 'lucide-react';
 import {
   CHAMPIONS,
   ITEMS,
@@ -14,8 +14,6 @@ import { GameHudSnapshot, ItemId } from '../game/types';
 interface GameHudProps {
   hud: GameHudSnapshot;
   onToggleMute: () => void;
-  onToggleQuality: () => void;
-  onCycleCamera: () => void;
   onPause: () => void;
   onSelectItem: (index: number | null) => void;
   onEquipOnSelected: () => void;
@@ -32,8 +30,6 @@ interface GameHudProps {
 export function GameHud({
   hud,
   onToggleMute,
-  onToggleQuality,
-  onCycleCamera,
   onPause,
   onSelectItem,
   onEquipOnSelected,
@@ -139,7 +135,7 @@ export function GameHud({
                       ? 'rgba(200, 170, 110, 0.22)'
                       : 'rgba(20, 32, 46, 0.85)',
                   border: r.current
-                    ? '1px solid #0ac8b9'
+                    ? '1px solid #c8aa6e'
                     : r.done
                       ? '1px solid #c8aa6e'
                       : '1px solid #2b3c50',
@@ -165,13 +161,13 @@ export function GameHud({
               {Math.max(0, Math.ceil(hud.timerSec))}
             </span>
           </div>
-          {/* Live teal countdown bar along bottom edge */}
-          <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0a141f]">
+          {/* Live round countdown along the panel edge */}
+          <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#11100d]">
             <div
               className="h-full transition-[width] duration-150 ease-linear"
               style={{
                 width: `${Math.max(0, Math.min(100, (hud.timerSec / Math.max(1, hud.timerTotalSec)) * 100))}%`,
-                background: hud.timerSec <= 5 ? '#e05252' : '#0ac8b9',
+                background: hud.timerSec <= 5 ? '#e05252' : '#b69a61',
               }}
             />
           </div>
@@ -187,37 +183,10 @@ export function GameHud({
             e.currentTarget.blur();
             onToggleMute();
           }}
-          className="tft-frame w-9 h-9 flex items-center justify-center hover:border-[#0ac8b9] cursor-pointer"
+          className="tft-frame w-9 h-9 flex items-center justify-center hover:border-[#c8aa6e] cursor-pointer"
           aria-label={hud.muted ? '음악과 효과음 켜기' : '음악과 효과음 끄기'}
         >
-          {hud.muted ? <VolumeX className="w-4 h-4 text-[#e06b6b]" /> : <Volume2 className="w-4 h-4 text-[#0ac8b9]" />}
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onToggleQuality();
-          }}
-          className="tft-frame h-9 px-2.5 flex items-center gap-1 text-[11px] font-bold text-[#f0d797] hover:border-[#0ac8b9] cursor-pointer"
-          aria-label="그래픽 품질 전환"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>{hud.highQuality ? 'PBR' : 'LITE'}</span>
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onCycleCamera();
-          }}
-          className="tft-frame h-9 px-2.5 flex items-center gap-1 text-[11px] font-semibold text-[#d7e2ec] hover:border-[#0ac8b9] cursor-pointer"
-          aria-label="카메라 시점 전환"
-        >
-          <Camera className="w-3.5 h-3.5 text-[#0ac8b9]" />
-          <span className="hidden sm:inline">{hud.cameraLabel}</span>
-          <kbd className="text-[10px] text-[#9aa8b8] font-num">R</kbd>
+          {hud.muted ? <VolumeX className="w-4 h-4 text-[#e06b6b]" /> : <Volume2 className="w-4 h-4 text-[#c8aa6e]" />}
         </button>
         <button
           type="button"
@@ -226,7 +195,7 @@ export function GameHud({
             e.currentTarget.blur();
             onPause();
           }}
-          className="tft-frame w-9 h-9 flex items-center justify-center hover:border-[#0ac8b9] cursor-pointer"
+          className="tft-frame w-9 h-9 flex items-center justify-center hover:border-[#c8aa6e] cursor-pointer"
           aria-label="일시정지"
         >
           <Pause className="w-4 h-4 text-[#f0e6d2]" />
@@ -292,7 +261,7 @@ export function GameHud({
               return (
                 <div
                   key={tr.id}
-                  className={`flex items-center justify-between gap-2 px-1.5 py-1 bg-[#0c1a29]/90 border border-white/5 ${justActivated ? 'trait-tier-activated' : ''}`}
+                  className={`flex items-center justify-between gap-2 px-1.5 py-1 bg-[#1a1814]/90 border border-white/5 ${justActivated ? 'trait-tier-activated' : ''}`}
                   title={`${tr.name}: ${TRAITS[tr.id]?.shortDesc || tr.breakpoints.join('/')}`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -375,9 +344,9 @@ export function GameHud({
                   title={def ? `${def.name} (${def.shortStat}) — 챔피언으로 드래그` : '빈 슬롯'}
                   className="aspect-square flex items-center justify-center text-[10px] font-bold transition-transform cursor-grab active:cursor-grabbing disabled:cursor-default overflow-hidden p-0.5 touch-none select-none"
                   style={{
-                    background: def ? `${def.color}2b` : '#0a141f',
+                    background: def ? `${def.color}2b` : '#11100d',
                     border: isSelected
-                      ? '2px solid #0ac8b9'
+                      ? '2px solid #c8aa6e'
                       : `1px solid ${def ? def.color : '#223244'}`,
                     color: def ? def.color : 'transparent',
                     opacity: isDragging ? 0.35 : 1,
@@ -401,7 +370,7 @@ export function GameHud({
             })}
           </div>
           {hud.selectedItemIndex !== null && hud.itemBench[hud.selectedItemIndex] && (
-            <div className="mt-1.5 pt-1.5 border-t border-[#24364a] text-[10px] text-[#d6e4f2]">
+            <div className="mt-1.5 pt-1.5 border-t border-[#403725] text-[10px] text-[#d6cdbb]">
               <div className="font-bold text-[#f0d797]">
                 {ITEMS[hud.itemBench[hud.selectedItemIndex]].name}
               </div>
@@ -449,7 +418,7 @@ export function GameHud({
               </button>
             </div>
 
-            <div className="bg-[#091522] p-1.5 border border-[#1d2e42]">
+            <div className="bg-[#12110e] p-1.5 border border-[#403725]">
               <div className="text-[9px] tracking-[0.14em] uppercase text-[#8fa1b5] px-0.5 pb-1">전투 능력치 · ★{hud.selectedUnit.star}</div>
               <div className="grid grid-cols-3 gap-1">
                 {([
@@ -478,10 +447,10 @@ export function GameHud({
                     src={hud.selectedUnit.spellIconUrl}
                     alt={hud.selectedUnit.spellName}
                     referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-sm border border-[#0ac8b9]/50 object-cover shrink-0"
+                    className="w-6 h-6 rounded-sm border border-[#b69a61]/50 object-cover shrink-0"
                   />
                 )}
-                <div className="font-bold text-[#0ac8b9] truncate">{hud.selectedUnit.spellName}</div>
+                <div className="font-bold text-[#c8aa6e] truncate">{hud.selectedUnit.spellName}</div>
               </div>
               <div className="text-[#9cb0c4]">{hud.selectedUnit.spellDesc}</div>
             </div>
@@ -527,7 +496,7 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onToggleSelectedLocation}
-                className="flex-1 py-1 px-1.5 text-[11px] font-semibold bg-[#13293f] border border-[#3a6285] hover:brightness-115 flex items-center justify-center gap-1 cursor-pointer"
+                className="flex-1 py-1 px-1.5 text-[11px] font-semibold bg-[#302a1f] border border-[#76613b] hover:brightness-115 flex items-center justify-center gap-1 cursor-pointer"
               >
                 <ArrowUpDown className="w-3 h-3" />
                 <span>{hud.selectedUnit.location === 'board' ? '대기석' : '배치'}</span>
@@ -561,7 +530,7 @@ export function GameHud({
                 borderColor: isScouting
                   ? '#f0c75e'
                   : p.isHuman
-                    ? '#0ac8b9'
+                    ? '#c8aa6e'
                     : 'rgba(200,170,110,0.28)',
               }}
             >
@@ -609,7 +578,7 @@ export function GameHud({
                     <span style={{ color: p.avatarColor }}>{p.name.slice(0, 1)}</span>
                   )}
                 </div>
-                <span className="font-num absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#091522] border border-[#c8aa6e] text-[8px] font-bold text-[#f7e7be] flex items-center justify-center leading-none">
+                <span className="font-num absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#12110e] border border-[#c8aa6e] text-[8px] font-bold text-[#f7e7be] flex items-center justify-center leading-none">
                   {p.level}
                 </span>
               </div>
@@ -634,7 +603,7 @@ export function GameHud({
           style={{
             borderColor:
               hud.roundBanner.tone === 'teal'
-                ? '#0ac8b9'
+                ? '#c8aa6e'
                 : hud.roundBanner.tone === 'crimson'
                   ? '#e05252'
                   : '#f0c75e',
@@ -667,8 +636,8 @@ export function GameHud({
           <div
             className="w-11 h-11 p-0.5 flex items-center justify-center shadow-2xl"
             style={{
-              background: '#0a141f',
-              border: `2px solid ${hoverCraftPreview?.craftedName ? '#ffd452' : '#0ac8b9'}`,
+              background: '#11100d',
+              border: `2px solid ${hoverCraftPreview?.craftedName ? '#ffd452' : '#c8aa6e'}`,
             }}
           >
             {ITEMS[dragState.itemId].iconUrl ? (
@@ -691,7 +660,7 @@ export function GameHud({
                   : `${hoverCraftPreview.targetName} 장착`}
             </div>
           ) : (
-            <div className="px-1.5 py-0.5 bg-[#091522]/90 border border-[#2c445c] text-[9px] font-semibold text-[#d7e5f2] whitespace-nowrap">
+            <div className="px-1.5 py-0.5 bg-[#12110e]/90 border border-[#4d432e] text-[9px] font-semibold text-[#ded2b5] whitespace-nowrap">
               {ITEMS[dragState.itemId].name}
             </div>
           )}
@@ -700,7 +669,7 @@ export function GameHud({
 
       {/* Toast Feedback */}
       {hud.toast && (
-        <div className="absolute bottom-[174px] left-1/2 -translate-x-1/2 px-4 py-1.5 bg-[#091522]/95 border border-[#0ac8b9] text-xs font-semibold text-[#e6fcf9]">
+        <div className="absolute bottom-[174px] left-1/2 -translate-x-1/2 px-4 py-1.5 bg-[#12110e]/95 border border-[#b69a61] text-xs font-semibold text-[#f2e5c5]">
           {hud.toast}
         </div>
       )}

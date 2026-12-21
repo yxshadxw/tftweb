@@ -47,11 +47,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   gCtx.fillStyle = '#85845a';
   gCtx.fillRect(0, 0, 512, 512);
   // Broad worn patches break up the field like the old stone-and-grass arena.
-  for (let i = 0; i < 115; i++) {
+  for (let i = 0; i < 42; i++) {
     const x = hash2d(i, 1) * 512;
     const y = hash2d(i, 2) * 512;
-    const rx = 9 + hash2d(i, 3) * 30;
-    const ry = 5 + hash2d(i, 4) * 18;
+    const rx = 11 + hash2d(i, 3) * 42;
+    const ry = 7 + hash2d(i, 4) * 24;
     const tone = hash2d(i, 4);
     if (tone < 0.34) gCtx.fillStyle = 'rgba(190, 177, 112, 0.28)';
     else if (tone < 0.72) gCtx.fillStyle = 'rgba(104, 111, 65, 0.25)';
@@ -63,7 +63,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   // Fine low-contrast grain remains visible between the broad ground patches.
   gCtx.strokeStyle = 'rgba(216, 205, 147, 0.13)';
   gCtx.lineWidth = 1.2;
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 180; i++) {
     const x = hash2d(i, 11) * 512;
     const y = hash2d(i, 12) * 512;
     gCtx.beginPath();
@@ -137,16 +137,15 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     }
   }
 
-  // 3. Clean beveled Hex Tile Albedo (sunlit sage-teal player vs warm sandstone enemy)
-  const makeHexTex = (baseHex: string, edgeHex: string, runeHex: string) => {
+  // 3. Shared field tile texture. The world board uses one surface across both sides.
+  const makeHexTex = (baseHex: string, edgeHex: string) => {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d')!;
-    const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 130);
+    const grad = ctx.createLinearGradient(0, 0, 256, 256);
     grad.addColorStop(0, baseHex);
-    grad.addColorStop(0.78, edgeHex);
-    grad.addColorStop(1, '#3b4a3f');
+    grad.addColorStop(1, edgeHex);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
     // Subtle grain speckles
@@ -155,17 +154,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       ctx.fillStyle = a;
       ctx.fillRect(hash2d(i, 42) * 256, hash2d(i, 43) * 256, 3, 3);
     }
-    // Crisp engraved bevel line
-    ctx.strokeStyle = runeHex;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(128, 128, 88, 0, Math.PI * 2);
-    ctx.stroke();
     return c;
   };
 
-  const hpCanvas = makeHexTex('#77794f', '#686b45', 'rgba(212, 197, 132, 0.1)');
-  const heCanvas = makeHexTex('#77714b', '#686341', 'rgba(221, 190, 125, 0.1)');
+  const hpCanvas = makeHexTex('#85845a', '#77764f');
+  const heCanvas = makeHexTex('#85845a', '#77764f');
 
   const hbCanvas = document.createElement('canvas');
   hbCanvas.width = 256;
@@ -244,8 +237,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     rrCtx.stroke();
   }
 
-  const groundAlbedo = finalizeTexture(gCanvas, true, aniso, 5, 5);
-  const groundBump = finalizeTexture(gbCanvas, false, aniso, 5, 5);
+  const groundAlbedo = finalizeTexture(gCanvas, true, aniso, 1.5, 1.5);
+  const groundBump = finalizeTexture(gbCanvas, false, aniso, 1.5, 1.5);
   const stoneAlbedo = finalizeTexture(sCanvas, true, aniso, 2, 1);
   const stoneBump = finalizeTexture(sbCanvas, false, aniso, 2, 1);
   const hexAlbedoPlayer = finalizeTexture(hpCanvas, true, aniso);

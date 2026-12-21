@@ -98,7 +98,6 @@ export interface EngineSceneBridge {
   onRemoveUnit: (uid: string) => void;
   onSyncCarousel: (offers: CarouselOffer[]) => void;
   onSyncOrbs: (orbs: LootOrb[]) => void;
-  onInterestGold: (gold: number) => void;
   onSelection: (uid: string | null, hasItem: boolean) => void;
   onVfx: (ev: CombatEventVfx) => void;
   onSwing: (uid: string) => void;
@@ -1595,7 +1594,6 @@ export class TftGameEngine {
 
   private pushScenePlanning(): void {
     this.bridge?.onSyncPlanning(this.units, this.currentEnemyUnits);
-    this.bridge?.onInterestGold(this.gold);
   }
 
   private pushSceneAll(): void {

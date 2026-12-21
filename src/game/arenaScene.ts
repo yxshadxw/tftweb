@@ -130,10 +130,7 @@ export class TftArenaScene {
   private hexMeshes: Array<{ mesh: THREE.Mesh; col: number; row: number; baseMat: THREE.MeshStandardMaterial }> = [];
   private benchMeshes: Array<{ mesh: THREE.Mesh; index: number; side: 'player' | 'enemy' }> = [];
   private hoverHexMesh: THREE.Mesh;
-  private interestOrbsLeft: THREE.Mesh[] = [];
-  private interestOrbsRight: THREE.Mesh[] = [];
-  private orbGlowMat: THREE.MeshStandardMaterial;
-  private orbDimMat: THREE.MeshStandardMaterial;
+  private selectedHexMesh: THREE.Mesh;
   private dirLight: THREE.DirectionalLight;
 
   private carouselGroup: THREE.Group;
@@ -269,23 +266,7 @@ export class TftArenaScene {
     rimLight.position.set(-14, 12, -16);
     this.scene.add(rimLight);
 
-    // Shared orb materials
-    this.orbGlowMat = new THREE.MeshStandardMaterial({
-      color: '#ffd666',
-      emissive: '#ffb020',
-      emissiveIntensity: 1.5,
-      roughness: 0.14,
-      metalness: 0.92,
-    });
-    this.orbDimMat = new THREE.MeshStandardMaterial({
-      color: '#1b2636',
-      emissive: '#0a1929',
-      emissiveIntensity: 0.25,
-      roughness: 0.22,
-      metalness: 0.72,
-    });
-
-    // Build Sanctuary Sky Island Arena
+    // Build the classic low-profile TFT board and surrounding benches.
     this.buildArenaEnvironment();
 
     // Hover hex highlight ring
@@ -305,6 +286,23 @@ export class TftArenaScene {
     this.hoverHexMesh.position.y = 0.09;
     this.hoverHexMesh.visible = false;
     this.scene.add(this.hoverHexMesh);
+
+    const selectedGeo = new THREE.RingGeometry(HEX_RADIUS * 0.78, HEX_RADIUS * 0.96, 6);
+    selectedGeo.rotateX(-Math.PI / 2);
+    selectedGeo.rotateY(Math.PI / 6);
+    this.selectedHexMesh = new THREE.Mesh(
+      selectedGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#dfc47a',
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.selectedHexMesh.position.y = 0.095;
+    this.selectedHexMesh.visible = false;
+    this.scene.add(this.selectedHexMesh);
 
     // Golden Carousel Dais
     this.carouselGroup = this.buildCarouselDais();
@@ -494,10 +492,10 @@ export class TftArenaScene {
     this.scene.add(floor);
 
     const trimMat = new THREE.MeshStandardMaterial({
-      color: '#b49a61',
-      map: this.textures.goldAlbedo,
-      roughness: 0.34,
-      metalness: 0.68,
+      color: '#e2d8bf',
+      map: this.textures.stoneAlbedo,
+      roughness: 0.88,
+      metalness: 0.01,
     });
     const trimSpecs: Array<[number, number, number, number, number, number]> = [
       [0, 0.075, -8.14, 18.1, 0.07, 0.08],
@@ -511,54 +509,14 @@ export class TftArenaScene {
       this.scene.add(trim);
     }
 
-    // The familiar center divider remains visible without blocking units or the board.
-    const dividerMat = new THREE.MeshStandardMaterial({
-      color: '#d0b46d',
-      emissive: '#493817',
-      emissiveIntensity: 0.16,
-      roughness: 0.5,
-      metalness: 0.5,
-    });
-    for (let i = 0; i < 11; i++) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.025, 0.055), dividerMat);
-      dash.position.set(-6.9 + i * 1.38, 0.055, 0);
-      this.scene.add(dash);
-    }
-
-    // Five subtle interest markers on each side, kept below champion silhouettes.
-    const markerMat = new THREE.MeshPhysicalMaterial({
-      color: '#384555',
-      roughness: 0.42,
-      metalness: 0.58,
-      clearcoat: 0.35,
-    });
-    const pedGeo = new THREE.CylinderGeometry(0.36, 0.43, 0.24, 10);
-    const orbGeo = new THREE.SphereGeometry(0.22, 14, 12);
-    for (let i = 0; i < 5; i++) {
-      const z = 4.5 - i * 2.25;
-      for (const side of [-1, 1] as const) {
-        const x = side * 9.65;
-        const pedestal = new THREE.Mesh(pedGeo, markerMat);
-        pedestal.position.set(x, 0.03, z);
-        pedestal.receiveShadow = true;
-        this.scene.add(pedestal);
-        const orb = new THREE.Mesh(orbGeo, this.orbDimMat);
-        orb.position.set(x, 0.31, z);
-        this.scene.add(orb);
-        if (side < 0) this.interestOrbsLeft.push(orb);
-        else this.interestOrbsRight.push(orb);
-      }
-    }
-
     // The TFT field is an 8-row hex grid with a 9-slot bench behind each side.
     // Keep the tiles low and quiet so the ground still reads as one classic arena.
     const hexGeo = new THREE.CylinderGeometry(HEX_RADIUS * 0.94, HEX_RADIUS * 0.98, 0.1, 6);
     for (let row = 0; row < BOARD_ROWS; row++) {
       for (let col = 0; col < BOARD_COLS; col++) {
-        const isPlayer = isPlayerHex(col, row);
         const pos = hexToWorld(col, row);
         const baseMat = new THREE.MeshStandardMaterial({
-          map: isPlayer ? this.textures.hexAlbedoPlayer : this.textures.hexAlbedoEnemy,
+          map: this.textures.hexAlbedoPlayer,
           bumpMap: this.textures.hexBump,
           bumpScale: 0.018,
           roughness: 0.9,
@@ -736,16 +694,6 @@ export class TftArenaScene {
     this.cameraPreset = preset;
   }
 
-  public setInterestGold(gold: number): void {
-    const lit = Math.min(5, Math.floor(gold / 10));
-    this.interestOrbsLeft.forEach((orb, idx) => {
-      orb.material = idx < lit ? this.orbGlowMat : this.orbDimMat;
-    });
-    this.interestOrbsRight.forEach((orb, idx) => {
-      orb.material = idx < lit ? this.orbGlowMat : this.orbDimMat;
-    });
-  }
-
   public setSelectionState(selectedUid: string | null, hasSelectedItem: boolean): void {
     this.selectedUid = selectedUid;
     this.hasSelectedItem = hasSelectedItem;
@@ -762,7 +710,7 @@ export class TftArenaScene {
     offers.forEach((offer, i) => {
       if (offer.taken) return;
       const angle = (i / offers.length) * Math.PI * 2;
-      const rig = buildChampionRig(offer.champId, 1, 'player', this.textures.contactShadow, []);
+      const rig = buildChampionRig(offer.champId, 1, 'player', this.textures.contactShadow);
       rig.root.userData = { kind: 'carousel', offerId: offer.id };
       rig.root.traverse((ch) => {
         ch.userData = { kind: 'carousel', offerId: offer.id };
@@ -859,7 +807,6 @@ export class TftArenaScene {
         existing.rig.root.visible = true;
         existing.rig.root.rotation.x = 0;
         existing.rig.root.rotation.z = 0;
-        existing.rig.updateItems(u.items);
         this.updateDomItems(existing, u.items);
         if (this.dragUid !== u.uid) {
           existing.rig.root.position.set(pos.x, 0.08, pos.z);
@@ -872,7 +819,7 @@ export class TftArenaScene {
       }
 
       const def = CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
-      const rig = buildChampionRig(u.champId, u.star, team, this.textures.contactShadow, u.items);
+      const rig = buildChampionRig(u.champId, u.star, team, this.textures.contactShadow);
       rig.root.position.set(pos.x, 0.08, pos.z);
       rig.root.rotation.y = facing;
       rig.root.traverse((ch) => {
@@ -925,7 +872,7 @@ export class TftArenaScene {
       seen.add(u.uid);
       let entry = this.unitVisuals.get(u.uid);
       if (!entry) {
-        const rig = buildChampionRig(u.champId, u.star, u.team, this.textures.contactShadow, u.items);
+      const rig = buildChampionRig(u.champId, u.star, u.team, this.textures.contactShadow);
         rig.root.position.set(u.x, 0.08, u.z);
         rig.root.rotation.y = u.facing;
         this.scene.add(rig.root);
@@ -967,7 +914,6 @@ export class TftArenaScene {
       entry.mana = u.mana;
       entry.maxMana = u.maxMana;
       entry.alive = u.alive;
-      entry.rig.updateItems(u.items);
       this.updateDomItems(entry, u.items);
     }
 
@@ -1590,8 +1536,6 @@ export class TftArenaScene {
       if (u.rig.haloMesh) {
         u.rig.haloMesh.rotation.z += dt * 1.4;
       }
-      u.rig.itemOrbGroup.rotation.y += dt * 0.85;
-
       // Distinct, upright spell cast & attack motion (never tipping whole .skn body over!)
       if (u.castTimer > 0) {
         u.castTimer = Math.max(0, u.castTimer - dt);
@@ -1599,16 +1543,16 @@ export class TftArenaScene {
         const arch = Math.sin(p * Math.PI);
         const tilt = u.rig.hasRealModel ? 0.14 : 0.35;
         if (u.castKind === 'meteor_crash' || u.castKind === 'fire_pillar') {
-          u.rig.body.position.y = 0.08 + arch * 0.85;
+          u.rig.body.position.y = arch * 0.85;
           u.rig.body.rotation.x = p < 0.45 ? -tilt * (p / 0.45) : tilt * Math.sin(((p - 0.45) / 0.55) * Math.PI);
           if (!u.rig.hasRealModel) u.rig.weaponPivot.rotation.x = -arch * 1.1;
         } else if (u.castKind === 'shadow_strike') {
           u.rig.body.position.z = arch * 0.45;
-          u.rig.body.position.y = 0.08 + arch * 0.25;
+          u.rig.body.position.y = arch * 0.25;
           u.rig.body.rotation.x = arch * tilt;
           u.rig.body.rotation.y = Math.sin(p * Math.PI * 2) * 0.35;
         } else if (u.castKind === 'arcane_nova' || u.castKind === 'heal_bloom') {
-          u.rig.body.position.y = 0.08 + arch * 0.38;
+          u.rig.body.position.y = arch * 0.38;
           const pulse = 1 + arch * 0.1;
           u.rig.body.scale.set(pulse, 1 + arch * 0.06, pulse);
           u.rig.body.rotation.x = -arch * 0.08;
@@ -1619,7 +1563,7 @@ export class TftArenaScene {
         } else {
           // shield_slam / sun_spear
           u.rig.body.position.z = arch * 0.28;
-          u.rig.body.position.y = 0.08 + arch * 0.2;
+          u.rig.body.position.y = arch * 0.2;
           if (!u.rig.hasRealModel) u.rig.weaponPivot.rotation.x = -arch * 0.85;
         }
       } else if (u.attackTimer > 0) {
@@ -1640,8 +1584,8 @@ export class TftArenaScene {
       } else {
         const breath = Math.sin(this.elapsed * 2.8 + idx * 1.13);
         const targetY = isMoving
-          ? 0.08 + Math.abs(Math.sin(u.walkPhase)) * 0.14
-          : 0.08 + (breath * 0.5 + 0.5) * 0.02;
+          ? Math.abs(Math.sin(u.walkPhase)) * 0.12
+          : 0.006 + (breath * 0.5 + 0.5) * 0.01;
         if (isMoving) u.walkPhase += dt * 11.5;
         u.rig.body.position.y = THREE.MathUtils.lerp(u.rig.body.position.y, targetY, dt * 12);
         u.rig.body.position.z = THREE.MathUtils.lerp(u.rig.body.position.z, 0, dt * 12);
@@ -1665,6 +1609,14 @@ export class TftArenaScene {
       } else {
         u.rig.setFlash(0);
       }
+    }
+
+    const selected = this.selectedUid ? this.unitVisuals.get(this.selectedUid) : undefined;
+    if (selected && selected.alive && selected.location === 'board') {
+      this.selectedHexMesh.position.set(selected.rig.root.position.x, 0.095, selected.rig.root.position.z);
+      this.selectedHexMesh.visible = true;
+    } else {
+      this.selectedHexMesh.visible = false;
     }
 
     // 5. Float loot orbs gently + shimmer prismatic orbs across cyan -> magenta -> gold

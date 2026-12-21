@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --tft-obsidian: #09111a;
-  --tft-panel: rgba(9, 19, 30, 0.94);
-  --tft-panel-deep: rgba(5, 11, 18, 0.96);
-  --tft-gold: #c8aa6e;
-  --tft-gold-bright: #f0d797;
-  --tft-gold-dim: #7a6438;
-  --tft-teal: #0ac8b9;
-  --tft-teal-dark: #06736c;
+  --tft-obsidian: #10100e;
+  --tft-panel: rgba(18, 17, 15, 0.95);
+  --tft-panel-deep: rgba(11, 10, 9, 0.97);
+  --tft-gold: #ad9460;
+  --tft-gold-bright: #e5d29f;
+  --tft-gold-dim: #695936;
+  --tft-teal: #8b9b55;
+  --tft-teal-dark: #586437;
   --tft-crimson: #e05252;
-  --tft-ivory: #f0e6d2;
-  --tft-muted: #9aa8b8;
+  --tft-ivory: #eee6d4;
+  --tft-muted: #aaa18f;
   --font-display: 'Cinzel', 'Noto Sans KR', serif;
   --font-sans: 'Noto Sans KR', sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
@@ -44,22 +44,22 @@ body,
 }
 
 .tft-frame {
-  background: linear-gradient(180deg, rgba(17, 29, 43, 0.97) 0%, rgba(8, 15, 24, 0.98) 100%);
-  border: 1px solid rgba(113, 135, 158, 0.52);
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(207, 220, 233, 0.1);
+  background: linear-gradient(180deg, rgba(27, 25, 21, 0.96) 0%, rgba(12, 11, 10, 0.97) 100%);
+  border: 1px solid rgba(151, 128, 82, 0.58);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(231, 213, 166, 0.08);
 }
 
 .tft-btn-primary {
-  background: linear-gradient(180deg, #0b8a82 0%, #075955 100%);
-  border: 1px solid #0ac8b9;
-  color: #f4fdfc;
-  box-shadow: 0 0 18px rgba(10, 200, 185, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, #6d7742 0%, #3f4829 100%);
+  border: 1px solid #9d985e;
+  color: #f4f0df;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease, box-shadow 140ms ease;
 }
 
 .tft-btn-primary:hover:not(:disabled) {
   filter: brightness(1.12);
-  box-shadow: 0 0 24px rgba(10, 200, 185, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .tft-btn-primary:active:not(:disabled) {
@@ -67,10 +67,10 @@ body,
 }
 
 .tft-btn-gold {
-  background: linear-gradient(180deg, #4b3d20 0%, #2a2110 100%);
-  border: 1px solid #c8aa6e;
-  color: #f5e5be;
-  box-shadow: inset 0 1px 0 rgba(240, 215, 151, 0.28);
+  background: linear-gradient(180deg, #453a24 0%, #211b10 100%);
+  border: 1px solid #ad9460;
+  color: #eee2c2;
+  box-shadow: inset 0 1px 0 rgba(229, 210, 159, 0.18);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 140ms ease;
 }
 
@@ -120,8 +120,8 @@ body,
 }
 
 @keyframes traitTierActivate {
-  0% { transform: scale(0.96); box-shadow: 0 0 0 rgba(10, 200, 185, 0); }
-  38% { transform: scale(1.035); border-color: rgba(10, 200, 185, 0.9); box-shadow: 0 0 18px rgba(10, 200, 185, 0.4); }
+  0% { transform: scale(0.96); box-shadow: 0 0 0 rgba(196, 162, 89, 0); }
+  38% { transform: scale(1.035); border-color: rgba(196, 162, 89, 0.9); box-shadow: 0 0 14px rgba(196, 162, 89, 0.32); }
   100% { transform: scale(1); box-shadow: 0 0 0 rgba(10, 200, 185, 0); }
 }
 

@@ -1953,3 +1953,17 @@ export function generateRandomCarouselOffers(rng: () => number = Math.random, st
     taken: false,
   }));
 }
+
+/** Patch 19.1b/19.2 ability values for skills that read these tuples (3★ is the third entry). */
+const PATCHED_ABILITY: Record<string, { baseDamage?: [number, number, number]; secondaryDamage?: [number, number, number]; abilityShield?: [number, number, number] }> = {
+  DA_Seraphine19_Indie: { baseDamage: [520, 780, 1150] },
+  DA_Nidalee19: { baseDamage: [150, 225, 8000], secondaryDamage: [360, 540, 4000] },
+  DA_Ziggs19: { baseDamage: [33, 50, 75] },
+  DA_Annie19: { abilityShield: [300, 350, 475] },
+  DA_Smeech19: { abilityShield: [250, 325, 40000] },
+  DA_Leona19: { abilityShield: [625, 775, 1500] },
+  DA_KSante19: { abilityShield: [600, 700, 850] },
+};
+for (const [id, patch] of Object.entries(PATCHED_ABILITY)) {
+  if (CHAMPIONS[id]) Object.assign(CHAMPIONS[id], patch);
+}

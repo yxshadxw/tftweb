@@ -4899,7 +4899,7 @@ export class TftGameEngine {
       // Twisted Fate active: the next 5 attacks are cards (magic damage to target + 2 nearby enemies).
       attacker.tfCardsLeft -= 1;
       const apScale = attacker.ap / 100;
-      const cardDmg = Math.max(1, Math.round([110, 165, 2000][starIdx] * apScale));
+      const cardDmg = Math.max(1, Math.round([125, 190, 2000][starIdx] * apScale));
       const sideDmg = Math.max(1, Math.round([30, 45, 1000][starIdx] * apScale));
       dmg = this.applyDamage(attacker, target, cardDmg, 'magic', { isSkill: true });
       this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `${dmg} (카드)`, spellKind: 'arrow_volley' });
@@ -5224,7 +5224,7 @@ export class TftGameEngine {
     // Disco: after 6 team casts, all allies gain +125% attack speed.
     if (caster.traits.includes('디스코') && traitCount('디스코') >= 1) {
       this.teamDiscoCasts[caster.team] += 1;
-      if (this.teamDiscoCasts[caster.team] === 6) {
+      if (this.teamDiscoCasts[caster.team] === 5) {
         for (const a of this.combatActors) {
           if (a.alive && a.team === caster.team) a.discoBuff = true;
         }
@@ -5685,7 +5685,7 @@ export class TftGameEngine {
         seq(2, 0.4, (i) => strikeFocus(i, 2, hitDmg, 'physical', '#ff5f87'), { channel: true });
       } else if (caster.champId === 'DA_Jinx19') {
         // Set 19 Jinx: rapidly fires missiles at nearby enemies for 49/74/380 physical damage each.
-        const missileDmg = Math.max(1, Math.round([49, 74, 380][starIdx] * scale));
+        const missileDmg = Math.max(1, Math.round([45, 68, 380][starIdx] * scale));
         const missileCount = [5, 6, 10][starIdx];
         seq(missileCount, channelTime, (i) => {
           const pool = enemiesByDistance(caster);
@@ -5715,7 +5715,7 @@ export class TftGameEngine {
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd978', text: `${jd} (바이올린)` });
         }
       } else if (caster.champId === 'DA_Aphelios19') {
-        const mainDmg = Math.max(1, Math.round([375, 565, 3300][starIdx] * scale));
+        const mainDmg = Math.max(1, Math.round([375, 565, 8000][starIdx] * scale));
         const shardDmg = Math.max(1, Math.round([56, 85, 3300][starIdx] * scale));
         const close3 = enemiesByDistance(caster).slice(0, 3);
         for (const f of close3) {
@@ -5771,14 +5771,14 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_LeeSin19') {
         const step = (caster.spellCastCount - 1) % 3;
         if (step === 0) {
-          const dmg = Math.max(1, Math.round([215, 340, 10560][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([200, 320, 10560][starIdx] * scale));
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
           for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 3.6)) {
             totalDealt += this.applyDamage(caster, f, Math.round(dmg * 0.4), 'physical', { isSkill: true });
           }
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffe066', text: '용의 강타!' });
         } else if (step === 1) {
-          const dmg = Math.max(1, Math.round([290, 459, 14256][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([270, 432, 14256][starIdx] * scale));
           this.applyStun(caster, target, starIdx >= 2 ? 10 : 1);
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
           for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
@@ -5786,7 +5786,7 @@ export class TftGameEngine {
           }
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd24c', part: 'spin' });
         } else {
-          const dmg = Math.max(1, Math.round([484, 765, 23760][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([450, 720, 23760][starIdx] * scale));
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true, crit: true });
           if (caster.spellCastCount >= 6) {
             totalDealt += this.applyDamage(caster, target, dmg * 4, 'true', { isSkill: true, crit: true });
@@ -5842,8 +5842,8 @@ export class TftGameEngine {
         const plen = Math.hypot(pdx, pdz) || 1;
         caster.x = Math.max(-6.4, Math.min(6.4, target.x + (pdx / plen) * 0.9));
         caster.z = Math.max(-6.2, Math.min(6.2, target.z + (pdz / plen) * 0.9));
-        const main = Math.max(1, Math.round([300, 470, 4000][starIdx] * scale));
-        const side = Math.max(1, Math.round([90, 135, 800][starIdx] * scale));
+        const main = Math.max(1, Math.round([300, 470, 8000][starIdx] * scale));
+        const side = Math.max(1, Math.round([90, 135, 1000][starIdx] * scale));
         const execThreshold = [0.1, 0.1, 0.93][starIdx];
         totalDealt += this.applyDamage(caster, target, main, 'physical', { isSkill: true });
         for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 3.4)) {
@@ -5891,11 +5891,10 @@ export class TftGameEngine {
           totalDealt += hurtAll(splitPool, splitDmg, 'magic');
         }
       } else if (caster.champId === 'DA_Smeech19') {
-        caster.shield += Math.round([200, 300, 40000][starIdx] * scale);
         const aoe = Math.max(1, Math.round([225, 350, 6600][starIdx] * scale));
         fx(caster, '#f2b84b', { part: 'nova' });
         totalDealt += hurtAll(enemiesNear(caster, 3.8), aoe, 'physical');
-        const hit = Math.max(1, Math.round([200, 300, 2600][starIdx] * scale));
+        const hit = Math.max(1, Math.round([215, 330, 2600][starIdx] * scale));
         seq(4, channelTime - 0.12, (i) => strikeFocus(i, 4, hit, 'physical', '#f2b84b'), { start: 0.12, channel: true });
       } else if (caster.champId === 'DA_Taliyah19') {
         const surfEvery = starIdx >= 2 ? 1 : 3;
@@ -5926,12 +5925,11 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '버섯!' });
       } else if (caster.champId === 'DA_Vi19') {
-        caster.shield += Math.round([300, 400, 2500][starIdx] * scale);
         const allies = this.combatActors.filter((a) => a.alive && a.team === caster.team && a.uid !== caster.uid).slice(0, starIdx >= 2 ? 10 : 2);
         const aShield = Math.round([125, 165, 215][starIdx] * scale);
         for (const al of allies) al.shield += aShield;
         const punches = starIdx >= 2 ? 12 : 5;
-        const pDmg = Math.max(1, Math.round([130, 200, 1500][starIdx] * scale));
+        const pDmg = Math.max(1, Math.round([130, 200, 8000][starIdx] * scale));
         const splash = Math.max(1, Math.round([35, 55, 500][starIdx] * scale));
         seq(punches, channelTime, (i) => {
           let d = strikeFocus(i, punches, pDmg, 'physical', '#4cf0ff');
@@ -5948,7 +5946,7 @@ export class TftGameEngine {
           }
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', part: 'chandelier', isCrit: true });
         } else {
-          const drain = Math.max(1, Math.round([110, 165, 999][starIdx] * scale));
+          const drain = Math.max(1, Math.round([110, 165, 1500][starIdx] * scale));
           const pool = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
           for (const f of pool) {
             fx(f, '#c43652');
@@ -5989,9 +5987,9 @@ export class TftGameEngine {
         });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#b78cff', text: '경계 폭발!' });
       } else if (caster.champId === 'DA_Garen19') {
-        const healAmt = Math.round([531, 716, 2905][starIdx] * scale);
+        const healAmt = Math.round([531, 716, 2005][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
-        const wave = Math.max(1, Math.round([70, 105, 2800][starIdx] * scale));
+        const wave = Math.max(1, Math.round([70, 105, 1500][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
           totalDealt += this.applyDamage(caster, f, wave, 'physical', { isSkill: true });
         }
@@ -6026,7 +6024,6 @@ export class TftGameEngine {
         totalDealt += hurtAll(enemiesNear(target, 3.6), swordAoe, 'magic');
         seq(3, 0.36, (i) => strikeFocus(i, 3, bonus, 'magic', '#ffd452'), { start: 0.12 });
       } else if (caster.champId === 'DA_Leona19') {
-        caster.shield += Math.round([625, 775, 2000][starIdx] * scale);
         const beams = starIdx >= 2 ? 25 : 7;
         const bDmg = Math.max(1, Math.round([50, 75, 1500][starIdx] * scale));
         seq(beams, starIdx >= 2 ? 1.5 : 0.9, (i) => {
@@ -6067,7 +6064,6 @@ export class TftGameEngine {
           return hurt(mf, bDmg, 'magic');
         });
       } else if (caster.champId === 'DA_Shyvana19') {
-        caster.shield += Math.round([450, 580, 1324][starIdx] * scale);
         if (caster.hp / Math.max(1, caster.maxHp) <= (starIdx >= 2 ? 0.95 : 0.7)) {
           const breath = Math.max(1, Math.round([100, 150, 3000][starIdx] * scale));
           for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.6)) {
@@ -6076,7 +6072,7 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#66e3ff', text: '드래곤의 힘!' });
       } else if (caster.champId === 'DA_Thresh19') {
-        const healAmt = Math.round([320, 440, 2000][starIdx] * scale);
+        const healAmt = Math.round([340, 475, 1500][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         caster.durability = Math.max(caster.durability, 0.15);
         const drain = ([50, 75, 1000][starIdx] * scale) / 3;
@@ -6092,7 +6088,7 @@ export class TftGameEngine {
           return d;
         });
       } else if (caster.champId === 'DA_Vayne19') {
-        caster.durability = Math.max(caster.durability, 0.35);
+        caster.durability = Math.max(caster.durability, 0.4);
         const phys = Math.max(1, Math.round([175, 265, 2400][starIdx] * scale));
         const pct = [0.015, 0.025, 0.2][starIdx];
         seq(3, 0.9, (i) => {
@@ -6100,7 +6096,7 @@ export class TftGameEngine {
           return d + (focus.alive ? hurt(focus, Math.max(1, Math.round(focus.maxHp * pct)), 'true') : 0);
         });
       } else if (caster.champId === 'DA_Wukong19') {
-        const healAmt = Math.round([508, 694, 2350][starIdx] * scale);
+        const healAmt = Math.round([533, 744, 2350][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const cloneDmg = Math.max(1, Math.round([30, 45, 2500][starIdx] * scale));
         // Six clones rush outwards, then run back through the same enemies.
@@ -6141,7 +6137,7 @@ export class TftGameEngine {
           return hurt(ct, cleave, 'physical', true);
         }, { start: 1.0, channel: true });
       } else if (caster.champId === 'DA_Yorick19') {
-        const healAmt = Math.round([579, 752, 2337][starIdx] * scale);
+        const healAmt = Math.round([579, 752, 1837][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const finalDmg = Math.max(1, Math.round([100, 150, 2400][starIdx] * scale));
         const dot = Math.max(1, Math.round([25, 40, 1250][starIdx] * scale));
@@ -6156,7 +6152,7 @@ export class TftGameEngine {
           return hurtAll(enemiesNear(stage, 3.8), finalDmg, 'magic');
         }, { start: channelTime - 0.08, channel: true });
       } else if (caster.champId === 'DA_Yuumi19') {
-        const disc = Math.max(1, Math.round([195, 295, 1500][starIdx] * scale));
+        const disc = Math.max(1, Math.round([200, 300, 1500][starIdx] * scale));
         target.mrShredPct = Math.max(target.mrShredPct, 0.2);
         target.mrShredTimer = Math.max(target.mrShredTimer, 4);
         fx(target, '#7a8bff');
@@ -6170,7 +6166,7 @@ export class TftGameEngine {
         }
       } else if (caster.champId === 'DA_Zac19') {
         caster.durability = Math.max(caster.durability, starIdx >= 2 ? 0.5 : 0.15);
-        const healAmt = Math.round([631, 806, 3005][starIdx] * scale);
+        const healAmt = Math.round([631, 806, 2005][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const zdx = target.x - caster.x;
         const zdz = target.z - caster.z;
@@ -6223,7 +6219,7 @@ export class TftGameEngine {
         fx(farFoe, '#ff5268', { part: 'land' });
         const land = Math.max(1, Math.round([95, 145, 230][starIdx] * scale));
         totalDealt += hurtAll(enemiesNear(caster, 2.4), land, 'physical');
-        const cleave = Math.max(1, Math.round([80, 120, 190][starIdx] * scale));
+        const cleave = Math.max(1, Math.round([83, 125, 210][starIdx] * scale));
         focus = farFoe;
         seq(2, 0.5, (i) => strikeFocus(i, 2, cleave, 'physical', '#ff5268'), { start: 0.3 });
         caster.baseAs *= 1.25;
@@ -6251,7 +6247,7 @@ export class TftGameEngine {
         const elen = Math.hypot(edx, edz) || 1;
         caster.x = Math.max(-6.4, Math.min(6.4, target.x + (edx / elen) * 0.9));
         caster.z = Math.max(-6.2, Math.min(6.2, target.z + (edz / elen) * 0.9));
-        target.mrShredPct = Math.max(target.mrShredPct, 0.4);
+        target.mrShredPct = Math.max(target.mrShredPct, 0.35);
         target.mrShredTimer = Math.max(target.mrShredTimer, 4);
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([230, 345, 550][starIdx] * scale)), 'magic', { isSkill: true });
         const arc = Math.max(1, Math.round([90, 135, 215][starIdx] * scale));
@@ -6267,10 +6263,9 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: topFoe.x, toZ: topFoe.z, color: '#e6c57a', text: '몰아치는 폭풍!' });
       } else if (caster.champId === 'DA_Kaisa19') {
         caster.baseAs *= 1.15;
-        const volley = Math.max(1, Math.round([41, 62, 100][starIdx] * scale));
+        const volley = Math.max(1, Math.round([35, 53, 100][starIdx] * scale));
         seq(3, 0.3, (i) => strikeFocus(i, 3, volley, 'physical', '#d96bff'));
       } else if (caster.champId === 'DA_KSante19') {
-        caster.shield += Math.round([550, 650, 800][starIdx] * scale);
         const kdx = target.x - caster.x;
         const kdz = target.z - caster.z;
         const klen = Math.hypot(kdx, kdz) || 1;
@@ -6346,7 +6341,6 @@ export class TftGameEngine {
         fx(target, '#4dffb0', { part: 'summon', seconds: 0.4 });
         seq(10, 0.4, (i) => strikeFocus(i, 10, swordDmg, 'physical', '#4dffb0'), { start: 0.4 });
       } else if (caster.champId === 'DA_Annie19') {
-        caster.shield += Math.round([325, 375, 525][starIdx] * scale);
         const cone = Math.max(1, Math.round([80, 120, 180][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.2)) {
           f.burnTimer = Math.max(f.burnTimer, 4);
@@ -6359,7 +6353,7 @@ export class TftGameEngine {
         const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * scale));
         seq(6, channelTime, (i) => strikeFocus(i, 6, arrow, 'physical', '#7fe0ff'), { channel: true });
       } else if (caster.champId === 'DA_Camille19') {
-        const kick = Math.max(1, Math.round([240, 360, 585][starIdx] * scale));
+        const kick = Math.max(1, Math.round([255, 380, 610][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.4)) {
           totalDealt += this.applyDamage(caster, f, kick, 'physical', { isSkill: true });
         }
@@ -6384,7 +6378,7 @@ export class TftGameEngine {
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([120, 180, 270][starIdx] * scale)), 'physical', { isSkill: true });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff9447', text: '단단한 바위!' });
       } else if (caster.champId === 'DA_Gragas19') {
-        const cheer = [79, 100, 136][starIdx] * scale * 0.6;
+        const cheer = [74, 94, 127][starIdx] * scale * 0.6;
         seq(5, 5, (i) => {
           fx(caster, '#d96bff', { part: 'cheer', hit: i, hits: 5 });
           showHeal(caster, this.healActor(caster, caster, cheer, false));
@@ -6400,7 +6394,7 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7a8bff', text: '저작권료!' });
       } else if (caster.champId === 'DA_Jax19') {
-        const jDmg = this.applyDamage(caster, target, Math.max(1, Math.round([200, 300, 480][starIdx] * scale)), 'magic', { isSkill: true });
+        const jDmg = this.applyDamage(caster, target, Math.max(1, Math.round([190, 285, 450][starIdx] * scale)), 'magic', { isSkill: true });
         totalDealt += jDmg;
         showHeal(caster, this.healActor(caster, caster, Math.round(jDmg * 0.2), false));
         caster.baseAs *= 1.1;
@@ -6454,7 +6448,7 @@ export class TftGameEngine {
           return 0;
         });
       } else if (caster.champId === 'DA_Lillia19') {
-        showHeal(caster, this.healActor(caster, caster, Math.round([305, 375, 575][starIdx] * scale), false));
+        showHeal(caster, this.healActor(caster, caster, Math.round([330, 400, 600][starIdx] * scale), false));
         const slam = Math.max(1, Math.round([120, 180, 270][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
           totalDealt += this.applyDamage(caster, f, slam, 'magic', { isSkill: true });
@@ -6494,7 +6488,7 @@ export class TftGameEngine {
           return hurtAll(enemiesNear(zone, 3.6), zDmg, 'magic', i > 0);
         });
       } else if (caster.champId === 'DA_Neeko19') {
-        const pollen = Math.max(1, Math.round([70, 105, 155][starIdx] * scale));
+        const pollen = Math.max(1, Math.round([74, 110, 165][starIdx] * scale));
         seq(3, 0.45, (i) => strikeFocus(i, 3, pollen, 'magic', '#ff8bd8'));
       } else if (caster.champId === 'DA_Olaf19') {
         showHeal(caster, this.healActor(caster, caster, Math.round([19, 28, 46][starIdx] * 2 * scale), false));
@@ -6515,7 +6509,7 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: '재생목록!', spellKind: 'shadow_strike' });
       } else if (caster.champId === 'DA_RenataGlasc19') {
         // Two poison stacks on the target and one on two others, ticking for 15 seconds.
-        const dot = [160, 240, 580][starIdx] * scale;
+        const dot = [175, 260, 600][starIdx] * scale;
         const pool = [target, ...enemiesNear(target, 99).filter((x) => x.uid !== target.uid)].slice(0, 3);
         for (const f of pool) fx(f, '#c4ff5a');
         seq(15, 15, (i) => {
@@ -6546,7 +6540,7 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#36d9d9', text: '보호막!' });
       } else if (caster.champId === 'DA_Tristana19') {
-        const bomb = Math.max(1, Math.round([150, 225, 340][starIdx] * scale));
+        const bomb = Math.max(1, Math.round([140, 210, 315][starIdx] * scale));
         const big = Math.max(1, Math.round([300, 450, 680][starIdx] * scale));
         const pool = enemiesByDistance(caster).slice(0, 3);
         for (const f of pool) fx(f, '#ff8be6', { part: 'throw' });

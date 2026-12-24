@@ -2836,11 +2836,7 @@ export class TftGameEngine {
         (u) => u.uid !== uid && u.location === 'board' && u.col === dest.col && u.row === dest.row,
       );
       const boardCount = countTeamSlots(this.units.filter((u) => u.location === 'board'));
-      const teamSizeBonus =
-        this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0) +
-        this.units.reduce((sum, u) => sum + u.items.reduce((si, iid) => si + (ITEMS[iid]?.teamSize ?? 0), 0), 0);
-      const goldenSlots = this.hasAugment('DA_TheGoldenDragon') && unit.items.includes('DA_Artifact_MogulsMail') ? 1 : 0;
-      const boardCap = this.quest.solo > 0 ? 1 : this.level + teamSizeBonus - goldenSlots;
+      const boardCap = this.boardCap(unit);
       const slotsAfter = boardCount + countTeamSlots([unit]) - (occupant ? countTeamSlots([occupant]) : 0);
       if (unit.location === 'bench' && slotsAfter > boardCap) {
         this.showToast(`최대 배치 수(${boardCap}명)에 도달했습니다. XP 구매(F)로 확장하세요.`);
@@ -3508,7 +3504,7 @@ export class TftGameEngine {
       const bench = this.units.filter((u) => u.location === 'bench');
       for (const u of bench) {
         if (this.isUnitLocked(u)) continue;
-        if (boardCount + countTeamSlots([u]) > this.level) continue;
+        if (boardCount + countTeamSlots([u]) > this.boardCap(u)) continue;
         const slot = findBestBoardSlot(this.units, u.champId);
         if (!slot) break;
         u.location = 'board';
@@ -6783,11 +6779,11 @@ export class TftGameEngine {
   }
 
   private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
-    if (dead.team === 'player' && dead.items.length === 0 && this.hasAugment('DA_GoodForSomethingI') && Math.random() < 0.45) {
+    if (dead.team === 'player' && !this.isBot(dead) && dead.items.length === 0 && this.hasAugment('DA_GoodForSomethingI') && Math.random() < 0.45) {
       this.gold += 1;
     }
     if (killer?.hero === 'Kennen') this.kennenStacks += 1;
-    if (dead.team === 'player' && this.statueDeaths < 3 && this.hasAugment('DA_Classical19_CombatAugment')) {
+    if (dead.team === 'player' && !this.isBot(dead) && this.statueDeaths < 3 && this.hasAugment('DA_Classical19_CombatAugment')) {
       this.statueDeaths += 1;
       this.bridge?.onVfx({ kind: 'spell', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#cfd6e6', text: '조각상!' });
       for (const f of this.combatActors) if (f.alive && f.team === 'enemy' && worldDistance(dead.x, dead.z, f.x, f.z) <= 2.4) this.applyStun(null, f, 2.5);
@@ -7897,6 +7893,18 @@ export class TftGameEngine {
     return this.hasAugment('DA_QuickStreaks') ? 2 : 1;
   }
 
+  /** Champions allowed on the board; `placing` is the unit being moved onto it, if any. */
+  private boardCap(placing?: OwnedUnit): number {
+    if (this.quest.solo > 0) return 1;
+    let cap = this.level + this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0);
+    for (const u of this.units) cap += u.items.reduce((sum, id) => sum + (ITEMS[id]?.teamSize ?? 0), 0);
+    if (this.hasAugment('DA_TheGoldenDragon')) {
+      // A champion wearing Mogul's Mail takes one extra slot.
+      cap -= this.units.filter((u) => (u.location === 'board' || u === placing) && u.items.includes('DA_Artifact_MogulsMail')).length;
+    }
+    return cap;
+  }
+
   private hasAugment(id: string): boolean {
     return this.augments.some((a) => a.id === id);
   }
@@ -8295,6 +8303,10 @@ export class TftGameEngine {
     if (this.hasAugment('DA_TrueDamage19_PainIntoPassion') && !playerWon) this.gold += 3;
   }
 
+  private isBot(a: SimCombatActor): boolean {
+    return a.uid.startsWith('bot_');
+  }
+
   /** A training bot fights beside the board: it soaks hits and never moves or attacks. */
   private spawnTrainingBot(hp: number, level: number): SimCombatActor {
     const row = BOARD_ROWS - 4;
@@ -8335,7 +8347,7 @@ export class TftGameEngine {
     const fourItems = this.units.filter((u) => u.location === 'board' && u.champId === q.fourId).reduce((n, u) => Math.max(n, u.items.length), 0);
     const bling = this.hasAugment('DA_TrueDamage19_PainIntoPassion') ? Math.floor(this.unlockStats.bling / 30) : 0;
     for (const a of this.combatActors) {
-      if (a.team !== 'player') continue;
+      if (a.team !== 'player' || this.isBot(a)) continue;
       let hp = 120 * fourItems + 20 * q.statBoosts;
       a.adPct += 0.02 * q.statBoosts;
       a.apPct += 0.02 * q.statBoosts;
@@ -8483,7 +8495,7 @@ export class TftGameEngine {
   /** Permanent growth bonuses, applied to the player's combat actors once they are spawned. */
   private applyGrowthBonuses(): void {
     for (const a of this.combatActors) {
-      if (a.team !== 'player') continue;
+      if (a.team !== 'player' || this.isBot(a)) continue;
       const g = this.unitGrowth.get(a.uid);
       let hp = (g?.hp ?? 0) + this.investHp;
       if (a.items.some((i) => i.startsWith('DA_SteadfastHeart'))) hp += this.heartHp;
@@ -8511,7 +8523,7 @@ export class TftGameEngine {
   private applyHeroForms(): void {
     const strongest = (champId: string): SimCombatActor | undefined =>
       this.combatActors
-        .filter((a) => a.team === 'player' && a.champId === champId)
+        .filter((a) => a.team === 'player' && a.champId === champId && !this.isBot(a))
         .sort((a, b) => b.star - a.star || b.items.length - a.items.length || b.maxHp - a.maxHp)[0];
     const tough = (a: SimCombatActor, pct: number) => {
       const hp = Math.round(a.maxHp * pct);
@@ -8643,7 +8655,7 @@ export class TftGameEngine {
     for (const a of this.combatActors) {
       if (!a.alive || !a.hero) continue;
       if (a.hero === 'Annie' && a.untargetableTimer > 100) {
-        const mount = this.combatActors.find((o) => o.alive && o.team === a.team && o.champId === 'DA_Tibbers19');
+        const mount = this.combatActors.find((o) => o.alive && o.team === a.team && o.champId === 'DA_Tibbers19' && !this.isBot(o));
         if (mount) {
           a.x = mount.x;
           a.z = mount.z;
@@ -9405,10 +9417,6 @@ export class TftGameEngine {
       eliminated: p.eliminated,
     }));
     const standings = this.endGame && this.finalStandings.length > 0 ? this.finalStandings : provisionalStandings;
-    const teamSizeBonus =
-      this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0) +
-      boardUnits.reduce((sum, u) => sum + u.items.reduce((si, iid) => si + (ITEMS[iid]?.teamSize ?? 0), 0), 0);
-
     const scoutingTarget = this.scoutingId ? this.players.find((p) => p.id === this.scoutingId) : null;
     const ownActiveTraitCount = computeActiveTraits(boardUnits).filter((t) => t.tier > 0).length;
     const ctx = this.unlockContext();
@@ -9465,7 +9473,7 @@ export class TftGameEngine {
       xp: this.xp,
       xpNeeded: this.level >= 10 ? 999 : Math.max(1, (XP_TO_NEXT[this.level] ?? 999) - this.xpDiscount()),
       boardCount: countTeamSlots(boardUnits),
-      boardCap: this.level + teamSizeBonus,
+      boardCap: this.boardCap(),
       benchCount: this.units.filter((u) => u.location === 'bench').length,
       shopOdds: getShopOddsForLevel(this.level),
       shopLocked: this.shopLocked,

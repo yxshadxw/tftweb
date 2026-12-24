@@ -685,7 +685,7 @@ export function buildChampionRig(
   };
 
   // Asynchronously load the REAL Riot .skn / modelviewer.lol 3D mesh + textures for this champion
-  const targetH = def.cost === 7 ? 2.05 : def.isPvE && def.archetype === 'golem' ? 1.85 : def.isPvE ? 1.15 : 1.58;
+  const targetH = def.cost === 7 ? 2.4 : def.isPvE && def.archetype === 'golem' ? 2.1 : def.isPvE ? 1.3 : 1.88;
   loadChampionModelGroup(def.apiName, targetH, pal.primary).then((loaded) => {
     if (!loaded) return;
     const keepHalo = star >= 3 && !def.isPvE ? haloMesh : undefined;
@@ -712,7 +712,7 @@ export function buildChampionRig(
     body.add(loaded.group);
 
     realHitMats.push(...loaded.materials);
-    rig.headY = Math.max(targetH + 0.68, Math.min(loaded.topY + 0.72, targetH * 1.55));
+    rig.headY = Math.max(targetH + 0.2, Math.min(loaded.topY + 0.2, targetH * 1.45));
     rig.hasRealModel = true;
 
     if (loaded.animations && loaded.animations.length > 0) {

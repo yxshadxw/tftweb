@@ -79,6 +79,8 @@ export interface CombatEventVfx {
 // ---- TFT-style GLSL shaders ----
 // Shared vertex stage: passes object-space position for animated patterns and world-space
 // normal/view direction for fresnel rim lighting.
+const HP_PER_NOTCH = 300;
+
 const FRESNEL_VERTEX = `
 varying vec3 vLocal;
 varying vec3 vNormalW;
@@ -206,6 +208,8 @@ interface UnitVisualEntry {
   domItemRow?: HTMLDivElement;
   domItemSignature?: string;
   domHpFill?: HTMLDivElement;
+  domHpTicks?: HTMLDivElement;
+  domTickHp?: number;
   domShieldFill?: HTMLDivElement;
   domManaFill?: HTMLDivElement;
   domHpPct?: number;
@@ -2498,8 +2502,6 @@ export class TftArenaScene {
     hpTicks.style.position = 'absolute';
     hpTicks.style.inset = '0';
     hpTicks.style.pointerEvents = 'none';
-    hpTicks.style.backgroundImage =
-      'repeating-linear-gradient(90deg, transparent 0, transparent 9px, rgba(0,0,0,0.68) 9px, rgba(0,0,0,0.68) 10px)';
 
     const shieldFill = document.createElement('div');
     shieldFill.style.position = 'absolute';
@@ -2537,6 +2539,8 @@ export class TftArenaScene {
     entry.domBar = bar;
     entry.domItemRow = itemRow;
     entry.domHpFill = hpFill;
+    entry.domHpTicks = hpTicks;
+    entry.domTickHp = undefined; // force the ticks to be drawn on the new bar
     entry.domShieldFill = shieldFill;
     entry.domManaFill = manaFill;
     entry.domStars = stars;
@@ -3662,7 +3666,7 @@ export class TftArenaScene {
         : def?.cost === 7
           ? 3.4
           : 2.8;
-      const heightOffset = (u.rig.headY ?? baseH) * u.rig.baseScale + 0.35;
+      const heightOffset = (u.rig.headY ?? baseH) * u.rig.baseScale + 0.1;
       this._vec3.set(u.rig.root.position.x, heightOffset, u.rig.root.position.z).project(this.camera);
       if (this._vec3.z < -1 || this._vec3.z > 1) {
         if (u.domBar.style.display !== 'none') u.domBar.style.display = 'none';
@@ -3684,6 +3688,12 @@ export class TftArenaScene {
       const hpPct = Math.round(Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100)) * 10) / 10;
       const shieldPct = Math.round(Math.max(0, Math.min(100, (u.shield / Math.max(1, u.maxHp)) * 100)) * 10) / 10;
       const manaPct = Math.round(Math.max(0, Math.min(100, (u.mana / Math.max(1, u.maxMana)) * 100)) * 10) / 10;
+      // One notch per HP_PER_NOTCH health, so tankier units show a denser bar.
+      if (u.domHpTicks && u.domTickHp !== u.maxHp) {
+        const step = `${((HP_PER_NOTCH / Math.max(HP_PER_NOTCH, u.maxHp)) * 100).toFixed(3)}%`;
+        u.domHpTicks.style.backgroundImage = `repeating-linear-gradient(90deg, transparent 0, transparent calc(${step} - 1px), rgba(0,0,0,0.68) calc(${step} - 1px), rgba(0,0,0,0.68) ${step})`;
+        u.domTickHp = u.maxHp;
+      }
       if (u.domHpFill && u.domHpPct !== hpPct) {
         u.domHpFill.style.width = `${hpPct}%`;
         u.domHpPct = hpPct;

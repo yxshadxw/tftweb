@@ -88,6 +88,7 @@ export function GameHud({
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const [recipeBookOpen, setRecipeBookOpen] = useState(false);
   const [unlocksOpen, setUnlocksOpen] = useState(false);
+  const [damageMeterOpen, setDamageMeterOpen] = useState(true);
   const [traitInfoId, setTraitInfoId] = useState<string | null>(null);
   const [itemPanelOpen, setItemPanelOpen] = useState<boolean>(() => {
     try {
@@ -1220,6 +1221,42 @@ export function GameHud({
           </button>
         )}
       </div>
+
+      {/* Live damage meter, like the combat recap panel in TFT. Hidden while a unit card occupies the same spot. */}
+      {hud.liveDamage.length > 0 && !hud.selectedUnit && (
+        <div
+          data-testid="live-damage-meter"
+          className="absolute top-12 w-[168px] hidden sm:flex flex-col gap-1 px-2 py-1.5 rounded-[4px] border border-[#c8aa6e]/50 pointer-events-auto z-10"
+          style={{ right: 'calc(112px + env(safe-area-inset-right, 0px))', background: 'rgba(10,17,23,0.82)' }}
+        >
+          <button
+            type="button"
+            className="flex items-center justify-between text-[10px] font-bold text-[#e8d3a3]"
+            aria-expanded={damageMeterOpen}
+            onClick={() => setDamageMeterOpen((open) => !open)}
+          >
+            <span>가한 피해</span>
+            {damageMeterOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+          {damageMeterOpen &&
+            hud.liveDamage.map((entry) => (
+              <div key={entry.uid} className="flex items-center gap-1.5">
+                <span className="relative w-5 h-5 shrink-0 overflow-hidden border border-[#6b5a38]">
+                  <ChampionPortrait champId={entry.champId} variant="portrait" className="w-full h-full" />
+                </span>
+                <div className="flex-1 h-[6px] bg-[#0a0907] border border-[#2c261c] overflow-hidden">
+                  <div
+                    className="h-full bg-[#d8a64a] transition-[width] duration-150"
+                    style={{ width: `${(entry.damage / Math.max(1, hud.liveDamage[0].damage)) * 100}%` }}
+                  />
+                </div>
+                <span className="w-8 text-right font-num text-[10px] font-bold text-[#ffd773]">
+                  {entry.damage.toLocaleString()}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
 
       {/* Trait Activation Animation Banner */}
       {traitFlash && (

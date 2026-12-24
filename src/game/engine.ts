@@ -7349,22 +7349,7 @@ export class TftGameEngine {
 
     // Round summary stats for the HUD (shown briefly after each round).
     const alivePlayerUnits = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
-    // Per-champion damage comparison, sorted from highest to lowest.
-    const championDamage = Array.from(this.combatDamageByUid.entries())
-      .map(([uid, dmg]) => {
-        const actor = this.combatActors.find((a) => a.uid === uid);
-        if (!actor || dmg <= 0) return null;
-        return {
-          uid,
-          champId: actor.champId,
-          name: CHAMPIONS[actor.champId]?.name ?? actor.champId,
-          star: actor.star,
-          damage: Math.round(dmg),
-        };
-      })
-      .filter((v): v is NonNullable<typeof v> => v !== null)
-      .sort((a, b) => b.damage - a.damage)
-      .slice(0, 6);
+    const championDamage = this.collectChampionDamage();
     this.roundResult = {
       label: entry?.label ?? '1-1',
       opponent: this.currentEnemyName,
@@ -8096,6 +8081,7 @@ export class TftGameEngine {
     return {
       screen: this.screen,
       phase: this.phase,
+      liveDamage: this.phase === 'combat' ? this.collectChampionDamage() : [],
       playerName: this.playerName,
       standings,
       top4Reached: this.top4Reached,
@@ -8182,6 +8168,25 @@ export class TftGameEngine {
         ? { id: this.encounter.id, presenter: this.encounter.presenter, name: this.encounter.name, desc: this.encounter.desc }
         : null,
     };
+  }
+
+  /** Per-champion damage dealt this combat, sorted from highest to lowest. */
+  private collectChampionDamage() {
+    return Array.from(this.combatDamageByUid.entries())
+      .map(([uid, dmg]) => {
+        const actor = this.combatActors.find((a) => a.uid === uid);
+        if (!actor || dmg <= 0) return null;
+        return {
+          uid,
+          champId: actor.champId,
+          name: CHAMPIONS[actor.champId]?.name ?? actor.champId,
+          star: actor.star,
+          damage: Math.round(dmg),
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null)
+      .sort((a, b) => b.damage - a.damage)
+      .slice(0, 6);
   }
 
   private emitHud(force: boolean): void {

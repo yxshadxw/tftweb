@@ -383,6 +383,8 @@ export interface StandingEntry {
 }
 
 export interface GameHudSnapshot {
+  /** The player's damage dealers, live during combat (empty otherwise). */
+  liveDamage: ChampionDamageEntry[];
   screen: AppScreen;
   phase: RoundPhase;
   playerName: string;

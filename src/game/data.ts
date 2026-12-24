@@ -1,13 +1,22 @@
 import { SET19_RAW } from './set19Raw';
+import { SET19_EXTRA_ITEMS } from './set19ItemsExtra';
+import {
+  DDRAGON_TFT_AUGMENT_IMAGES,
+  DDRAGON_TFT_CHAMPION_IMAGES,
+  DDRAGON_TFT_ITEM_IMAGES,
+  DDRAGON_TFT_TRAIT_IMAGES,
+} from './ddragonTftImages';
 import {
   Archetype,
   AugmentDef,
   AugmentEffects,
   AugmentTier,
+  CarouselOffer,
   ChampionDef,
   ChampionPalette,
   ItemDef,
   ItemId,
+  OpeningEncounterDef,
   RoundScheduleEntry,
   SpellKind,
   TraitDef,
@@ -44,6 +53,39 @@ export const TFT_ICON_XP = proxiedImgUrl(
 export const TFT_ICON_REROLL = proxiedImgUrl(
   'https://raw.communitydragon.org/latest/game/assets/ux/tft/shopbuttonicons/reroll_default.png',
 )!;
+// Real TFT augment choice-card frame (CommunityDragon, Set 11 card frame still used in current client atlases).
+export const AUGMENT_CARD_BG_URL = proxiedImgUrl(
+  'https://raw.communitydragon.org/latest/game/assets/ux/tft/hextechaugments/tft_set11-aug-choicecard.png',
+)!;
+
+const CD_STAGE_ICON_BASE = 'https://raw.communitydragon.org/latest/game/assets/ux/tft/stageicons/';
+const roundIconCache = new Map<string, string>();
+export function getRoundIconUrl(label: string, type: 'opening' | 'carousel' | 'pve' | 'pvp'): string {
+  const key = `${type}:${label}`;
+  const cached = roundIconCache.get(key);
+  if (cached) return cached;
+  let file = 'announce_icon_combat.png';
+  if (type === 'carousel') file = 'draftcurrent.png';
+  else if (type === 'opening') file = 'augment_current.png';
+  else if (type === 'pve') {
+    const stage = Number(label.split('-')[0]) || 1;
+    file =
+      stage === 1
+        ? 'minionscurrent.png'
+        : stage === 2
+          ? 'krugscurrent.png'
+          : stage === 3
+            ? 'wolvescurrent.png'
+            : stage === 4
+              ? 'raptorscurrent.png'
+              : stage === 5
+                ? 'dragoncurrent.png'
+                : 'heraldcurrent.png';
+  }
+  const url = proxiedImgUrl(`${CD_STAGE_ICON_BASE}${file}`)!;
+  roundIconCache.set(key, url);
+  return url;
+}
 
 const DDRAGON_BASE = 'https://ddragon.leagueoflegends.com/cdn/16.24.1/img/champion';
 const DDRAGON_CENTERED_BASE = 'https://ddragon.leagueoflegends.com/cdn/img/champion/centered';
@@ -178,20 +220,85 @@ function hashColor(str: string): string {
   return `hsl(${hue} 70% 66%)`;
 }
 
+const TRAIT_TOKEN_LABELS: Record<string, string> = {
+  scaleAP: '주문력',
+  scaleAD: '공격력',
+  scaleAS: '공격 속도',
+  scaleHealth: '체력',
+  scaleArmor: '방어력',
+  scaleMR: '마법 저항력',
+  scaleCrit: '치명타 확률',
+  scaleCritMult: '치명타 피해량',
+  scaleDA: '피해 증폭',
+  scaleDR: '내구력',
+  scaleSV: '모든 피해 흡혈',
+  Star: '★',
+  scaleMana: '마나',
+  Mana: '마나',
+};
+
+function formatTraitText(raw: string, preserveLines = false): string {
+  const withTokens = raw
+    .replace(/<br\s*\/?>/gi, preserveLines ? '\n' : ' ')
+    .replace(/%i:([^%]+)%/g, (_m, token: string) => {
+      const label = TRAIT_TOKEN_LABELS[token];
+      return label ? ` ${label} ` : '';
+    });
+  if (preserveLines) {
+    return withTokens
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s+/g, ' ').replace(/\s+([,.)!])/g, '$1').replace(/\(\s+/g, '(').trim())
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+  }
+  return withTokens
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.)!])/g, '$1')
+    .replace(/\(\s+/g, '(')
+    .trim();
+}
+
 // Build ALL 50 real Set 19 traits keyed by Korean name (matching champ.traits[])
 export const TRAITS: Record<TraitId, TraitDef> = {};
 for (const raw of SET19_RAW.traits) {
-  const breakpoints = uniqueSorted(raw.effects.map((e) => e.minUnits));
-  const cleanDesc = raw.desc.replace(/\s+/g, ' ').trim();
+  const styleByBp = new Map<number, 1 | 2 | 3 | 4>();
+  const rawEffects = [...raw.effects].sort((a, b) => a.minUnits - b.minUnits);
+  const hasPositive = rawEffects.some((e) => e.minUnits > 0);
+  for (const eff of rawEffects) {
+    if (hasPositive && eff.minUnits <= 0) continue;
+    // Keep the FIRST (standard) style for duplicate minUnits (e.g. HEARTSTEEL 7 / True Damage 5 quest variants).
+    if (!styleByBp.has(eff.minUnits)) {
+      const s = Math.max(1, Math.min(4, Number((eff as { style?: number }).style) || 1)) as 1 | 2 | 3 | 4;
+      styleByBp.set(eff.minUnits, s);
+    }
+  }
+  const breakpoints = Array.from(styleByBp.keys()).sort((a, b) => a - b);
+  const breakpointStyles = breakpoints.map((bp) => styleByBp.get(bp) ?? 1);
+  const vars = ((raw.effects[0] as { variables?: Record<string, string> } | undefined)?.variables ?? {});
+  const formattedVarLines = Object.entries(vars)
+    .map(([, val]) => formatTraitText(String(val)))
+    .filter(Boolean);
+  const cleanDesc = formatTraitText(raw.desc, true) || formattedVarLines.join('\n');
+  const bonuses = breakpoints.map((bp) => {
+    const rawVal = vars[String(bp)];
+    if (rawVal) return `(${bp}) ${formatTraitText(String(rawVal))}`;
+    if (raw.name === 'True Damage') {
+      if (bp === 3) return '(3) A면: 추가 고정 피해 18% · 처치 시 블링 +2, 승리 +15 / B면: 패배 시 블링 20+연패당 +4';
+      if (bp === 5) return '(5) A면: 추가 고정 피해 30% · 처치 시 블링 +4, 승리 +20 / B면: 라운드마다 체력 +2, XP +2';
+    }
+    return `${bp}명 활성화`;
+  });
   TRAITS[raw.name] = {
     id: raw.name,
     apiName: raw.apiName,
     name: raw.name,
     shortDesc: cleanDesc,
-    iconUrl: proxiedImgUrl(raw.iconUrl),
+    iconUrl: proxiedImgUrl(DDRAGON_TFT_TRAIT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     color: TRAIT_COLOR_MAP[raw.name] ?? hashColor(raw.name),
     breakpoints,
-    bonuses: breakpoints.map((bp) => `${bp}명 활성화`),
+    breakpointStyles,
+    bonuses,
   };
 }
 
@@ -220,11 +327,121 @@ function inferSpellKind(archetype: Archetype, desc: string, range: number): Spel
   return 'shield_slam';
 }
 
+type Triple = [number, number, number];
+
+function toTriple(raw: string): Triple | null {
+  const nums = raw.split('/').map(Number).filter((n) => Number.isFinite(n));
+  if (nums.length === 0) return null;
+  const a = nums[0];
+  const b = nums[1] ?? a;
+  const c = nums[2] ?? b;
+  return [a, b, c];
+}
+
+interface ParsedAbility {
+  primaryDmg?: Triple;
+  secondaryDmg?: Triple;
+  heal?: Triple;
+  shield?: Triple;
+  allyShield?: Triple;
+  healTarget: 'self' | 'lowestAlly' | 'allAllies';
+  shieldTarget: 'self' | 'allAllies';
+  healMissingBonus: boolean;
+  attackHeal?: Triple;
+  spellHealPct?: number;
+  aoe: boolean;
+  targets: number;
+}
+
+/** Parses real Set 19 ability numbers from the Riot tooltip tuples (A/B/C()). */
+function parseAbilityDesc(
+  descRaw: string,
+  rawBaseDmg: readonly number[] | undefined,
+  aoeRadiusRaw: number | undefined,
+): ParsedAbility {
+  const desc = descRaw.replace(/\n+/g, ' ');
+  const dmgs: Triple[] = [];
+  const heals: Triple[] = [];
+  const shields: Triple[] = [];
+  for (const m of desc.matchAll(/(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){0,2})\(\)/g)) {
+    const tuple = toTriple(m[1]);
+    if (!tuple) continue;
+    const idx = m.index ?? 0;
+    const after = desc.slice(idx + m[0].length, idx + m[0].length + 34);
+    const before = desc.slice(Math.max(0, idx - 40), idx);
+    const isShield = /^\s*(?:의\s*)?보호막|보호막을?\s*(?:얻|부여)/.test(after);
+    const isHeal =
+      /^\s*의?\s*체력(?:을|를)?\s*(?:회복|얻)|^\s*만큼\s*체력|^\s*체력을?\s*회복/.test(after) ||
+      (/체력을\s*$/.test(before) && /^\s*얻습니다/.test(after));
+    const isDmg =
+      /^\s*의?\s*(?:추가\s*)?(?:물리|마법|고정)\s*피해|^\s*의?\s*(?:추가\s*)?피해|피해를?\s*(?:입|나누)/.test(after) ||
+      /피해$/.test(before);
+    if (isShield) shields.push(tuple);
+    else if (isHeal) heals.push(tuple);
+    else if (isDmg) dmgs.push(tuple);
+  }
+  let primaryDmg = dmgs[0];
+  const secondaryDmg = dmgs[1];
+  if (!primaryDmg && rawBaseDmg && rawBaseDmg.length > 0) {
+    const nums = rawBaseDmg.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    if (nums.length > 0) {
+      primaryDmg = [nums[0], nums[1] ?? nums[0], nums[2] ?? nums[1] ?? nums[0]];
+    }
+  }
+  // Real multi-second heals: "5초 동안 ... 매초 79/100/136()의 체력을 회복" -> total over duration.
+  let heal = heals[0];
+  if (heal) {
+    const firstTuple = desc.match(/(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){0,2})\(\)\s*(?:만큼\s*)?의?\s*체력/);
+    if (firstTuple) {
+      const before = desc.slice(Math.max(0, (firstTuple.index ?? 0) - 45), firstTuple.index ?? 0);
+      if (/매초/.test(before)) {
+        const secMatch = before.match(/(\d+(?:\.\d+)?)초 동안/);
+        const sec = secMatch ? Number(secMatch[1]) : 1;
+        if (Number.isFinite(sec) && sec > 1) {
+          heal = [heal[0] * sec, heal[1] * sec, heal[2] * sec] as Triple;
+        }
+      }
+    }
+  }
+  const attackHealMatch = desc.match(/기본 공격 시\s+(\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?){0,2})\(\)의 체력을 회복/);
+  const spellHealMatch = desc.match(/입(?:한|힌) 피해량의\s*(\d+(?:\.\d+)?)%만큼 체력을 회복/);
+  const shieldAlliesRegex = /아군[^.]{0,30}보호막|보호막[^.]{0,30}아군|피해를 입은 주변 아군에게/;
+  const shieldAllies = shieldAlliesRegex.test(desc);
+  const shieldTarget: 'self' | 'allAllies' = shieldAllies && shields.length <= 1 ? 'allAllies' : 'self';
+  const allyShield = shieldAllies && shields.length >= 2 ? shields[1] : undefined;
+  const healAllies = /모든 아군[^.]{0,24}체력|체력이 가장 낮은 아군[^.]{0,24}회복|가장 낮은 체력의 아군[^.]{0,24}회복|아군[^.]{0,24}체력을? 회복/.test(desc);
+  const healTarget: ParsedAbility['healTarget'] = /모든 아군[^.]{0,24}체력/.test(desc)
+    ? 'allAllies'
+    : healAllies
+      ? 'lowestAlly'
+      : 'self';
+  const targetCountMatch = desc.match(/가장 가까운 적\s*(\d+)명|주변 적(?: 최대)?\s*(\d+)명|적\s*(\d+)명에게/);
+  const parsedTargets = targetCountMatch
+    ? Number(targetCountMatch[1] ?? targetCountMatch[2] ?? targetCountMatch[3] ?? 1)
+    : 0;
+  const aoeKeywords = /주변|인접한 적|모든 적|원뿔|반경|구역|2칸 내|3칸 내|2칸 범위|1칸 범위|대상 주변|일직선|나누어 입/;
+  const aoe = Boolean((aoeRadiusRaw && aoeRadiusRaw > 0) || aoeKeywords.test(desc) || parsedTargets > 1);
+  const targets = Math.max(1, parsedTargets || (aoe ? 4 : 1));
+  return {
+    primaryDmg,
+    secondaryDmg,
+    heal,
+    shield: shields[0],
+    allyShield,
+    healTarget,
+    shieldTarget,
+    healMissingBonus: /잃은 체력에 비례해\s*100%까지 증가/.test(desc),
+    attackHeal: attackHealMatch ? toTriple(attackHealMatch[1]) ?? undefined : undefined,
+    spellHealPct: spellHealMatch ? Number(spellHealMatch[1]) / 100 : undefined,
+    aoe,
+    targets,
+  };
+}
+
 // Build ALL 96 real Set 19 champions
 export const CHAMPIONS: Record<string, ChampionDef> = {};
 for (const c of SET19_RAW.champions) {
-  // Patch 19.2 mid-patch balance correction (Riot, 2026-12-18).
-  const baseAd = c.apiName === 'DA_Aphelios19' ? 65 : c.stats.damage;
+  const baseAd = c.stats.damage;
   const traits = c.traits.filter((t) => Boolean(TRAITS[t]));
   const primaryTrait = traits[0] ?? '';
   const pal = PALETTE_PRESETS[primaryTrait] ?? PALETTE_PRESETS.default;
@@ -233,17 +450,7 @@ for (const c of SET19_RAW.champions) {
   const damageType: 'physical' | 'magic' | 'true' =
     dmgTypeRaw === 'magic' ? 'magic' : dmgTypeRaw === 'true' ? 'true' : 'physical';
   const rawBaseDmg = c.ability.baseDamage ?? [];
-  const rawBaseShield = c.ability.baseShieldOrHeal ?? [];
-  const baseDmgTuple: [number, number, number] = [
-    Number(rawBaseDmg[0]) || Math.round(c.stats.damage * 2.5),
-    Number(rawBaseDmg[1]) || Math.round((Number(rawBaseDmg[0]) || c.stats.damage * 2.5) * 1.5),
-    Number(rawBaseDmg[2]) || Math.round((Number(rawBaseDmg[0]) || c.stats.damage * 2.5) * 2.25),
-  ];
-  const baseShieldTuple: [number, number, number] = [
-    Number(rawBaseShield[0]) || baseDmgTuple[0],
-    Number(rawBaseShield[1]) || baseDmgTuple[1],
-    Number(rawBaseShield[2]) || baseDmgTuple[2],
-  ];
+  const parsed = parseAbilityDesc(c.ability.desc, rawBaseDmg, Number(c.ability.aoeRadius) || 0);
   const vars = c.ability.variables as { hpByStar?: readonly number[]; adByStar?: readonly number[] } | undefined;
   const hpByStar: [number, number, number] = [
     Number(vars?.hpByStar?.[0]) || c.stats.hp,
@@ -251,9 +458,9 @@ for (const c of SET19_RAW.champions) {
     Number(vars?.hpByStar?.[2]) || Math.round(c.stats.hp * 3.24),
   ];
   const adByStar: [number, number, number] = [
-    c.apiName === 'DA_Aphelios19' ? baseAd : Number(vars?.adByStar?.[0]) || baseAd,
-    c.apiName === 'DA_Aphelios19' ? Math.round(baseAd * 1.5) : Number(vars?.adByStar?.[1]) || Math.round(baseAd * 1.5),
-    c.apiName === 'DA_Aphelios19' ? Math.round(baseAd * 2.25) : Number(vars?.adByStar?.[2]) || Math.round(baseAd * 2.25),
+    Number(vars?.adByStar?.[0]) || baseAd,
+    Number(vars?.adByStar?.[1]) || Math.round(baseAd * 1.5),
+    Number(vars?.adByStar?.[2]) || Math.round(baseAd * 2.25),
   ];
 
   CHAMPIONS[c.apiName] = {
@@ -264,9 +471,9 @@ for (const c of SET19_RAW.champions) {
     cost: c.cost,
     traits,
     archetype,
-    portraitUrl: proxiedImgUrl(c.iconUrl),
-    fallbackPortraitUrl: getDDragonPortraitUrl(c.apiName),
-    shopSplashUrl: getDDragonCenteredUrl(c.apiName),
+    portraitUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()] ?? c.iconUrl),
+    fallbackPortraitUrl: getDDragonPortraitUrl(c.apiName) ?? proxiedImgUrl(c.iconUrl),
+    shopSplashUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()]) ?? getDDragonCenteredUrl(c.apiName),
     palette: pal,
     hp: c.stats.hp,
     hpByStar,
@@ -282,12 +489,28 @@ for (const c of SET19_RAW.champions) {
     critChance: c.stats.critChance || 0.25,
     critMultiplier: c.stats.critMultiplier || 1.4,
     spellName: c.ability.name,
-    spellDesc: c.ability.desc.replace(/\(\)/g, '').replace(/\n+/g, ' ').trim(),
+    spellDesc: c.ability.desc
+      .replace(/\(\)/g, '')
+      .replace(/^\s*B면\s+/, '')
+      .replace(/\n+/g, ' ')
+      .trim(),
     spellIconUrl: proxiedImgUrl(c.ability.iconUrl),
     spellKind: inferSpellKind(archetype, c.ability.desc, c.stats.range),
-    spellPower: baseDmgTuple[0],
-    baseDamage: baseDmgTuple,
-    baseShieldOrHeal: baseShieldTuple,
+    rawAbilityArchetype: c.ability.archetype as ChampionDef['rawAbilityArchetype'],
+    spellPower: parsed.primaryDmg?.[0] ?? 0,
+    baseDamage: parsed.primaryDmg,
+    baseShieldOrHeal: parsed.shield ?? parsed.heal,
+    secondaryDamage: parsed.secondaryDmg,
+    abilityHeal: parsed.heal,
+    abilityShield: parsed.shield,
+    abilityAllyShield: parsed.allyShield,
+    abilityHealTarget: parsed.healTarget,
+    abilityShieldTarget: parsed.shieldTarget,
+    abilityHealMissingBonus: parsed.healMissingBonus,
+    abilityAttackHeal: parsed.attackHeal,
+    abilitySpellHealPct: parsed.spellHealPct,
+    abilityAoe: parsed.aoe,
+    abilityTargets: parsed.targets,
     aoeRadius: Number(c.ability.aoeRadius) || 0,
     damageType,
   };
@@ -362,45 +585,179 @@ CHAMPIONS.pve_krug = {
   damageType: 'physical',
 };
 
+CHAMPIONS.pve_voidspawn = {
+  id: 'pve_voidspawn',
+  apiName: 'sru_voidspawn',
+  name: '공허 생물',
+  title: '즈롯 차원문의 소환수',
+  cost: 3,
+  traits: [],
+  archetype: 'golem',
+  isPvE: true,
+  palette: {
+    primary: '#7a4bd1',
+    secondary: '#2d1b4e',
+    accent: '#c084fc',
+    skin: '#8f63dd',
+    weapon: '#d8b4fe',
+    glow: '#c084fc',
+  },
+  hp: 600,
+  ad: 55,
+  ap: 100,
+  armor: 30,
+  mr: 30,
+  attackSpeed: 0.6,
+  range: 1,
+  maxMana: 80,
+  startMana: 0,
+  critChance: 0.25,
+  spellName: '공허 강타',
+  spellDesc: '공허 에너지로 대상을 강타합니다.',
+  spellKind: 'shield_slam',
+  spellPower: 140,
+  damageType: 'magic',
+};
+
 export const DEFAULT_CHAMPION_ID = CHAMPIONS.DA_Gnar19 ? 'DA_Gnar19' : Object.keys(CHAMPIONS)[0];
 
 export const PLAYABLE_CHAMPION_IDS = Object.values(CHAMPIONS)
   .filter((c) => !c.isPvE)
   .map((c) => c.id);
 
+// Seraphine's transformed forms are not purchasable; she upgrades from Indie in combat/merges.
+export const SERAPHINE_FORM_IDS: readonly string[] = ['SeraphineRisingStar', 'SeraphineSuperstar'];
+export const SERAPHINE_ALL_IDS: readonly string[] = ['DA_Seraphine19_Indie', ...SERAPHINE_FORM_IDS];
 export const STANDARD_CHAMPION_IDS = Object.values(CHAMPIONS)
-  .filter((c) => !c.isPvE && c.cost >= 1 && c.cost <= 5)
+  .filter((c) => !c.isPvE && c.cost >= 1 && c.cost <= 5 && !SERAPHINE_FORM_IDS.includes(c.id))
   .map((c) => c.id);
 
 export const SEVEN_COST_CHAMPION_IDS = Object.values(CHAMPIONS)
   .filter((c) => !c.isPvE && c.cost === 7)
   .map((c) => c.id);
 
-// Parse real Korean item stats cleanly from Set 19 descriptions
-function parseItemStats(desc: string, isComponent: boolean): Partial<ItemDef> {
+interface RawItem {
+  apiName: string;
+  name: string;
+  desc: string;
+  iconUrl?: string;
+  isComponent: boolean;
+  isEmblem: boolean;
+  composition: string[];
+  grantedTrait?: string;
+  effects?: Record<string, number>;
+}
+
+const RAW_ITEMS = SET19_RAW.items as unknown as RawItem[];
+const RAW_ITEM_MAP = new Map<string, RawItem>(RAW_ITEMS.map((i) => [i.apiName, i]));
+
+/** Real component stats come straight from the scraped Riot item effects (BF +10% AD, Rod +10% AP, ...). */
+function componentStats(raw: RawItem): Partial<ItemDef> {
   const out: Partial<ItemDef> = {};
-  const adMatch = desc.match(/공격력\s*\+?(\d+)/);
-  if (adMatch) out.ad = Number(adMatch[1]) * (isComponent ? 1 : 1.0);
-  const apMatch = desc.match(/주문력\s*\+?(\d+)/);
-  if (apMatch) out.ap = Number(apMatch[1]);
-  const hpMatch = desc.match(/체력\s*\+?(\d+)/);
-  if (hpMatch) out.hp = Number(hpMatch[1]);
-  const armorMatch = desc.match(/방어력\s*(?:및 마법 저항력\s*)?\+?(\d+)/);
-  if (armorMatch) out.armor = Number(armorMatch[1]);
-  const mrMatch = desc.match(/마법 저항력\s*\+?(\d+)/);
-  if (mrMatch) out.mr = Number(mrMatch[1]);
-  const asMatch = desc.match(/공격 속도\s*\+?(\d+)%/);
-  if (asMatch) out.attackSpeed = Number(asMatch[1]) / 100;
-  const manaMatch = desc.match(/마나\s*\+?(\d+)(?!%)/);
-  if (manaMatch) out.startMana = Number(manaMatch[1]);
-  const critMatch = desc.match(/치명타 확률\s*\+?(\d+)%/);
-  if (critMatch) out.critChance = Number(critMatch[1]) / 100;
-  if (/모든 피해 흡혈|흡혈/.test(desc)) out.lifesteal = 0.2;
-  // Provide clean baseline stats for completed items whose desc is passive-only
-  if (!isComponent && Object.keys(out).length === 0) {
-    out.hp = 150;
-    out.ad = 12;
-    out.ap = 12;
+  const fx = raw.effects ?? {};
+  if (fx.AD) out.adPct = (out.adPct ?? 0) + (fx.AD > 1 ? fx.AD / 100 : fx.AD);
+  if (fx.AP) out.apPct = (out.apPct ?? 0) + fx.AP / 100;
+  if (fx.AS) out.attackSpeed = (out.attackSpeed ?? 0) + fx.AS / 100;
+  if (fx.Mana) out.startMana = (out.startMana ?? 0) + fx.Mana;
+  if (fx.Health) out.hp = (out.hp ?? 0) + fx.Health;
+  if (fx.Armor) out.armor = (out.armor ?? 0) + fx.Armor;
+  if (fx.MagicResist) out.mr = (out.mr ?? 0) + fx.MagicResist;
+  if (fx.CritChance) out.critChance = fx.CritChance / 100;
+  // Components outside the 8 basics (Spatula / Frying Pan) carry no stats of their own.
+  if (raw.apiName === 'DA_Component_Spatula' || raw.apiName === 'DA_Component_FryingPan') {
+    return {};
+  }
+  return out;
+}
+
+function addStats(target: Partial<ItemDef>, src: Partial<ItemDef>, mult = 1): void {
+  for (const key of ['hp', 'armor', 'mr', 'startMana', 'attackSpeed', 'critChance', 'adPct', 'apPct', 'hpPct', 'durability', 'lifesteal', 'critDamage', 'healShieldPower'] as const) {
+    const v = src[key];
+    if (typeof v === 'number' && v !== 0) {
+      const cur = target[key];
+      (target as Record<string, number>)[key] = (typeof cur === 'number' ? cur : 0) + v * mult;
+    }
+  }
+  if (src.precision) target.precision = true;
+  if (src.teamSize) target.teamSize = (target.teamSize ?? 0) + src.teamSize;
+}
+
+/** Completed items keep the real stats of their two recipe components, plus the wording-verified passive stats. */
+function parseItemStats(raw: RawItem): Partial<ItemDef> {
+  const out: Partial<ItemDef> = {};
+  if (raw.isComponent) {
+    return componentStats(raw);
+  }
+  if (raw.isEmblem) {
+    for (const compId of raw.composition) {
+      const compRaw = RAW_ITEM_MAP.get(compId);
+      if (compRaw?.isComponent) addStats(out, componentStats(compRaw));
+    }
+    if (raw.grantedTrait) out.grantedTrait = raw.grantedTrait;
+    return out;
+  }
+  for (const compId of raw.composition) {
+    const compRaw = RAW_ITEM_MAP.get(compId);
+    if (compRaw?.isComponent) addStats(out, componentStats(compRaw));
+  }
+  const desc = raw.desc.replace(/\s+/g, ' ');
+  const add = (key: 'adPct' | 'apPct' | 'hpPct' | 'durability' | 'lifesteal' | 'critDamage' | 'healShieldPower' | 'startMana', value: number): void => {
+    if (!Number.isFinite(value) || value === 0) return;
+    const cur = (out as Record<string, number>)[key];
+    (out as Record<string, number>)[key] = (typeof cur === 'number' ? cur : 0) + value;
+  };
+  const pctMatch = (re: RegExp): number => {
+    const m = desc.match(re);
+    return m ? Number(m[1]) / 100 : 0;
+  };
+  switch (raw.apiName) {
+    case 'DA_WarmogsArmor':
+      add('hpPct', pctMatch(/최대 체력(?:을|를)?\s*(\d+)%/));
+      break;
+    case 'DA_DragonsClaw':
+    case 'DA_BrambleVest':
+      add('hpPct', pctMatch(/최대 체력\s*(\d+)%/));
+      break;
+    case 'DA_SunfireCape':
+      add('hpPct', pctMatch(/최대 체력\s*(\d+)%/));
+      break;
+    case 'DA_Deathblade':
+      add('adPct', pctMatch(/공격력\s*(\d+)%/));
+      break;
+    case 'DA_RabadonsDeathcap':
+      add('apPct', pctMatch(/주문력\s*(\d+)%/));
+      break;
+    case 'DA_SteadfastHeart':
+      add('durability', pctMatch(/내구력\s*(\d+)%/));
+      break;
+    case 'DA_HandOfJustice':
+      add('adPct', 0.18);
+      add('apPct', 0.18);
+      break;
+    case 'DA_Crownguard':
+      add('healShieldPower', pctMatch(/체력 회복 및 보호막 효과\s*(\d+)%/));
+      break;
+    case 'DA_ProtectorsVow': {
+      const m = desc.match(/전투 시작: 마나\s*(\d+)/);
+      if (m) add('startMana', Number(m[1]));
+      break;
+    }
+    case 'DA_BlueBuff': {
+      const m = desc.match(/전투 시작: 마나\s*(\d+)/);
+      if (m) add('startMana', Number(m[1]));
+      break;
+    }
+    case 'DA_JeweledGauntlet':
+    case 'DA_InfinityEdge':
+      out.precision = true;
+      break;
+    case 'DA_TacticiansCrown':
+    case 'DA_TacticiansCape':
+    case 'DA_TacticiansShield':
+      out.teamSize = 1;
+      break;
+    default:
+      break;
   }
   return out;
 }
@@ -420,93 +777,530 @@ const ITEM_COLORS: Record<string, string> = {
 
 // Build ALL 65 real TFT Set 19 items
 export const ITEMS: Record<ItemId, ItemDef> = {};
-for (const raw of SET19_RAW.items) {
-  const parsed = parseItemStats(raw.desc, raw.isComponent);
+for (const raw of RAW_ITEMS) {
+  const parsed = parseItemStats(raw);
   const comp = raw.composition.length === 2 ? ([raw.composition[0], raw.composition[1]] as [ItemId, ItemId]) : undefined;
-  const shortLine = raw.desc.replace(/\n+/g, ' ').trim();
+  const fullDesc = raw.desc.replace(/\n+/g, ' / ').replace(/\s+/g, ' ').trim();
   ITEMS[raw.apiName] = {
     id: raw.apiName,
     name: raw.name,
-    shortStat: shortLine.length > 56 ? `${shortLine.slice(0, 56)}…` : shortLine,
-    iconUrl: proxiedImgUrl(raw.iconUrl),
+    shortStat: fullDesc,
+    desc: fullDesc,
+    iconUrl: proxiedImgUrl(DDRAGON_TFT_ITEM_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     color: ITEM_COLORS[raw.apiName] ?? (raw.isEmblem ? '#d98cff' : raw.isComponent ? '#9ec0db' : '#f0c456'),
     isComponent: raw.isComponent,
     isEmblem: raw.isEmblem,
     recipe: comp,
+    grantedTrait: raw.grantedTrait,
     ...parsed,
+  };
+}
+
+interface ExtraItemRaw {
+  readonly apiName: string;
+  readonly name: string;
+  readonly desc: string;
+  readonly fromDesc?: string;
+  readonly iconUrl?: string;
+  readonly kind: string;
+  readonly baseKey?: string;
+}
+
+/** Real stat line of Radiant/Artifact/Support items (lolchess `fromDesc` tokens). */
+function parseFromDesc(fromDesc: string): Partial<ItemDef> {
+  const out: Partial<ItemDef> = {};
+  const num = (re: RegExp): number => {
+    let total = 0;
+    for (const m of fromDesc.matchAll(re)) total += Number(m[1]);
+    return total;
+  };
+  const hp = num(/%i:scaleHealth%\s*\+(\d+)/g);
+  if (hp) out.hp = hp;
+  const ad = num(/%i:scaleAD%\s*\+(\d+)%/g);
+  if (ad) out.adPct = ad / 100;
+  const ap = num(/%i:scaleAP%\s*\+(\d+)%/g);
+  if (ap) out.apPct = ap / 100;
+  const as = num(/%i:scaleAS%\s*\+(\d+)%/g);
+  if (as) out.attackSpeed = as / 100;
+  const armor = num(/%i:scaleArmor%\s*\+(\d+)/g);
+  if (armor) out.armor = armor;
+  const mr = num(/%i:scaleMR%\s*\+(\d+)/g);
+  if (mr) out.mr = mr;
+  const crit = num(/%i:scaleCrit%\s*\+(\d+)%/g);
+  if (crit) out.critChance = crit / 100;
+  const regen = num(/%i:TFTManaRegen%\s*\+(\d+)/g);
+  if (regen) out.manaRegen = regen;
+  const sv = num(/%i:scaleSV%\s*\+(\d+)%/g);
+  if (sv) out.lifesteal = sv / 100;
+  const da = num(/%i:scaleDA%\s*\+(\d+)%/g);
+  if (da) out.dmgAmp = da / 100;
+  const dr = num(/%i:scaleDR%\s*\+(\d+)%/g);
+  if (dr) out.durability = dr / 100;
+  return out;
+}
+
+function describeItemStatLine(it: Partial<ItemDef>): string {
+  const parts: string[] = [];
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  if (it.hp) parts.push(`체력 +${it.hp}`);
+  if (it.adPct) parts.push(`공격력 +${pct(it.adPct)}`);
+  if (it.apPct) parts.push(`주문력 +${pct(it.apPct)}`);
+  if (it.attackSpeed) parts.push(`공격 속도 +${pct(it.attackSpeed)}`);
+  if (it.armor) parts.push(`방어력 +${it.armor}`);
+  if (it.mr) parts.push(`마법 저항력 +${it.mr}`);
+  if (it.critChance) parts.push(`치명타 확률 +${pct(it.critChance)}`);
+  if (it.manaRegen) parts.push(`마나 재생 +${it.manaRegen}`);
+  if (it.lifesteal) parts.push(`모든 피해 흡혈 +${pct(it.lifesteal)}`);
+  if (it.dmgAmp) parts.push(`피해 증폭 +${pct(it.dmgAmp)}`);
+  if (it.durability) parts.push(`내구력 +${pct(it.durability)}`);
+  return parts.join(' · ');
+}
+
+// Real Set 19 Radiant / Artifact / Support / Consumable items (lolchess /items/set19).
+const EXTRA_ITEMS = SET19_EXTRA_ITEMS as unknown as readonly ExtraItemRaw[];
+const BASE_ITEM_LIST = Object.values(ITEMS);
+for (const raw of EXTRA_ITEMS) {
+  if (raw.apiName === 'DA_Reforger') continue;
+  if (ITEMS[raw.apiName]) continue;
+  const stats = parseFromDesc(raw.fromDesc ?? '');
+  const kind = raw.kind;
+  const isConsumable = kind === 'consumable' || kind === 'scissor';
+  const fullDesc = raw.desc.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  const statLine = describeItemStatLine(stats);
+  let baseItemId: ItemId | undefined;
+  if (kind === 'radiant') {
+    const baseName = raw.name.replace(/^찬란한\s+/, '');
+    baseItemId = BASE_ITEM_LIST.find((b) => b.name === baseName)?.id;
+  }
+  const color =
+    kind === 'radiant'
+      ? '#ffe08a'
+      : kind === 'artifact'
+        ? '#ff9e5e'
+        : kind === 'support'
+          ? '#7fe0c8'
+          : kind === 'unique'
+            ? '#c9a7ff'
+            : '#8bd4ff';
+  ITEMS[raw.apiName] = {
+    id: raw.apiName,
+    name: raw.name,
+    shortStat: fullDesc ? (statLine ? `${statLine} / ${fullDesc}` : fullDesc) : statLine,
+    desc: fullDesc,
+    fromDesc: raw.fromDesc,
+    iconUrl: proxiedImgUrl(DDRAGON_TFT_ITEM_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
+    color,
+    isComponent: false,
+    isEmblem: false,
+    isConsumable,
+    isRadiant: kind === 'radiant',
+    isArtifact: kind === 'artifact',
+    isSupport: kind === 'support',
+    isUnique: kind === 'unique',
+    baseItemId,
+    ...stats,
   };
 }
 
 export const ITEM_RECIPES: Record<string, string> = { ...SET19_RAW.recipes };
 
-export const COMPONENT_ITEM_IDS: ItemId[] = SET19_RAW.items
+export const COMPONENT_ITEM_IDS: ItemId[] = RAW_ITEMS
   .filter((i) => i.isComponent && !/Spatula|FryingPan/.test(i.apiName))
   .map((i) => i.apiName);
 
-export const COMPLETED_ITEM_IDS: ItemId[] = SET19_RAW.items
-  .filter((i) => !i.isComponent && !i.isEmblem)
+export const ALL_COMPONENT_ITEM_IDS: ItemId[] = RAW_ITEMS
+  .filter((i) => i.isComponent)
   .map((i) => i.apiName);
 
+export const COMPLETED_ITEM_IDS: ItemId[] = RAW_ITEMS
+  .filter((i) => !i.isComponent && !i.isEmblem && !/Tactician/i.test(i.apiName))
+  .map((i) => i.apiName);
+
+export const EMBLEM_ITEM_IDS: ItemId[] = RAW_ITEMS.filter((i) => i.isEmblem).map((i) => i.apiName);
+
+export const ARTIFACT_ITEM_IDS: ItemId[] = Object.values(ITEMS)
+  .filter((i) => i.isArtifact)
+  .map((i) => i.id);
+export const RADIANT_ITEM_IDS: ItemId[] = Object.values(ITEMS)
+  .filter((i) => i.isRadiant)
+  .map((i) => i.id);
+export const SUPPORT_ITEM_IDS: ItemId[] = Object.values(ITEMS)
+  .filter((i) => i.isSupport)
+  .map((i) => i.id);
+/** Radiant counterpart of a base item (e.g. DA_Deathblade -> DA_DeathbladeRadiant). */
+const RADIANT_BY_BASE: Record<string, ItemId> = {};
+for (const id of RADIANT_ITEM_IDS) {
+  const base = ITEMS[id]?.baseItemId;
+  if (base) RADIANT_BY_BASE[base] = id;
+}
+export function getRadiantVersion(itemId: ItemId): ItemId | undefined {
+  return RADIANT_BY_BASE[itemId];
+}
+export const ARTIFACT_ANVIL_POOL: ItemId[] = ARTIFACT_ITEM_IDS.filter((id) => ITEMS[id]);
+export const GOLD_ARTIFACT_POOL: ItemId[] = [
+  'DA_Artifact_GamblersBlade',
+  'DA_Artifact_GoldCollector',
+  'DA_Artifact_MogulsMail',
+].filter((id) => ITEMS[id]);
+export const GOLDEN_REMOVER_ID: ItemId = 'DA_Consumable_GoldenItemRemover';
+export const ITEM_REMOVER_EXTRA_ID: ItemId = 'DA_Consumable_ItemRemover';
+export const SCISSOR_SALVAGER_ID: ItemId = 'DA_ScissorSalvager';
+export const LUCKY_ITEM_CHEST_ID: ItemId = 'DA_LuckyItemChest';
+export const RADIANT_LUCKY_CHEST_ID: ItemId = 'DA_RadiantLuckyItemChest';
+export const MASTERWORK_UPGRADE_ID: ItemId = 'DA_MasterworkUpgrade';
+
+// TFT Set 19 consumables (loot drops from orbs).
+export const MAGNETIC_REMOVER_ID: ItemId = 'DA_Consumable_MagneticRemover';
+export const REFORGER_ID: ItemId = 'DA_Consumable_Reforger';
+export const LESSER_DUPLICATOR_ID: ItemId = 'DA_Consumable_LesserDuplicator';
+export const CHAMPION_DUPLICATOR_ID: ItemId = 'DA_Consumable_ChampionDuplicator';
+export const SPATULA_ID: ItemId = 'DA_Component_Spatula';
+export const FRYING_PAN_ID: ItemId = 'DA_Component_FryingPan';
+const MAGNETIC_REMOVER_ICON_URL =
+  'https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/consumables/tft_item_consumable_itemremover.png';
+const CONSUMABLE_DEFS: Array<{ id: ItemId; name: string; desc: string; color: string; iconEnv?: string }> = [
+  {
+    id: MAGNETIC_REMOVER_ID,
+    name: '자석 제거기',
+    desc: '챔피언의 모든 아이템을 제거합니다 (전투 중 장착 챔피언 불가)',
+    color: '#ff5a6e',
+    iconEnv: MAGNETIC_REMOVER_ICON_URL,
+  },
+  {
+    id: REFORGER_ID,
+    name: '재조합기',
+    desc: '아이템 대기칸의 모든 아이템을 같은 등급의 다른 아이템으로 재조합합니다.',
+    color: '#7fd7ff',
+  },
+  {
+    id: LESSER_DUPLICATOR_ID,
+    name: '하급 챔피언 복제기',
+    desc: '3코스트 이하 챔피언 1명의 1성 복사본을 대기석에 생성합니다.',
+    color: '#9be7a8',
+  },
+  {
+    id: CHAMPION_DUPLICATOR_ID,
+    name: '챔피언 복제기',
+    desc: '챔피언 1명의 1성 복사본을 대기석에 생성합니다.',
+    color: '#ffd773',
+  },
+];
+for (const def of CONSUMABLE_DEFS) {
+  ITEMS[def.id] = {
+    id: def.id,
+    name: def.name,
+    shortStat: def.desc,
+    desc: def.desc,
+    iconUrl: def.iconEnv ? proxiedImgUrl(def.iconEnv) : undefined,
+    color: def.color,
+    isComponent: false,
+    isConsumable: true,
+  };
+}
+export const CONSUMABLE_ITEM_IDS: ItemId[] = [
+  ...CONSUMABLE_DEFS.map((d) => d.id),
+  ...EXTRA_ITEMS.filter((d) => d.kind === 'consumable' || d.kind === 'scissor').map((d) => d.apiName),
+].filter((id, idx, arr) => ITEMS[id] && arr.indexOf(id) === idx);
+
+function escapeRegExpLocal(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const AUGMENT_ITEM_NAMES = Object.values(ITEMS)
+  .filter((i) => i.name.length >= 2)
+  .sort((a, b) => b.name.length - a.name.length);
+
+/** Parses only effects that are explicitly written in the real Riot augment description (no placeholder values). */
 function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentEffects {
-  const desc = raw.desc;
-  const rawEff = (raw.effects ?? {}) as Record<string, number | undefined>;
+  const desc = raw.desc.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  const id = raw.apiName;
   const eff: AugmentEffects = {};
-  const goldMatch = desc.match(/(\d+)\s*골드/);
-  if (goldMatch) eff.gold = Number(goldMatch[1]);
-  else if (typeof rawEff.gold === 'number') eff.gold = rawEff.gold;
+  const grantItems = new Map<string, number>();
+  const grantChamps = new Set<string>();
+  const isRecurringBefore = (idx: number): boolean => {
+    const before = desc.slice(Math.max(0, idx - 42), idx);
+    if (/즉시 및|즉시\s/.test(before)) {
+      // "즉시 및 다음 N번의 ..." still grants one copy immediately.
+      if (/즉시 및/.test(before) && !/라운드마다/.test(before)) return false;
+      if (/즉시 및 게임이 끝날 때까지 라운드마다/.test(before)) return false;
+    }
+    return /(?:매|각|다음\s*\d+번의)\s*(?:스테이지|라운드)\s*(?:시작|마다)|라운드마다|전투\s*\d+\s*(?:회|번)\s*(?:후|마다)/.test(before);
+  };
 
-  const xpMatch = desc.match(/경험치\s*\+?(\d+)/);
-  if (xpMatch) eff.xp = Number(xpMatch[1]);
-  else if (typeof rawEff.xp === 'number') eff.xp = rawEff.xp;
-
-  if (typeof rawEff.componentDrops === 'number') eff.components = rawEff.componentDrops;
-  if (typeof rawEff.bonusHp === 'number') eff.hp = rawEff.bonusHp;
-  if (typeof rawEff.attackSpeedPct === 'number') eff.asPct = rawEff.attackSpeedPct;
-
-  const rerollMatch = desc.match(/새로고침\s*(\d+)\s*회/);
-  if (rerollMatch) eff.rerolls = Number(rerollMatch[1]);
-
-  const playerHpMatch = desc.match(/플레이어 체력\s*(\d+)/);
-  if (playerHpMatch) eff.playerHp = Number(playerHpMatch[1]);
-
-  const teamHpMatch = desc.match(/체력(?:이)?\s*\+?(\d+)/);
-  if (teamHpMatch && !playerHpMatch) eff.hp = Math.min(450, Number(teamHpMatch[1]));
-
-  const adMatch = desc.match(/공격력(?:이)?\s*\+?(\d+)%/);
-  if (adMatch) eff.adPct = Math.min(40, Number(adMatch[1])) / 100;
-
-  const apMatch = desc.match(/주문력(?:이)?\s*\+?(\d+)/);
-  if (apMatch) eff.ap = Math.min(60, Number(apMatch[1]));
-
-  const asMatch = desc.match(/공격 속도(?:가)?\s*\+?(\d+)%/);
-  if (asMatch) eff.asPct = Math.min(45, Number(asMatch[1])) / 100;
-
-  const manaMatch = desc.match(/마나(?:가)?\s*\+?(\d+)/);
-  if (manaMatch) eff.startMana = Math.min(40, Number(manaMatch[1]));
-
-  const armorMatch = desc.match(/방어력(?:이)?\s*\+?(\d+)/);
-  if (armorMatch) eff.armor = Math.min(60, Number(armorMatch[1]));
-
-  if (/완성 아이템/.test(desc)) eff.completedItems = /2개/.test(desc) ? 2 : 1;
-  if (/조합 아이템|무작위 조합/.test(desc)) eff.components = /3개/.test(desc) ? 3 : /2개/.test(desc) ? 2 : 1;
-
-  // Give fair baseline bonus when an augment describes a complex Riot quest
-  if (Object.keys(eff).length === 0) {
-    if (raw.tier === 'prismatic') {
-      eff.gold = 16;
-      eff.hp = 160;
-      eff.adPct = 0.12;
-      eff.ap = 20;
-    } else if (raw.tier === 'gold') {
-      eff.gold = 10;
-      eff.hp = 90;
-      eff.ap = 12;
-    } else {
-      eff.gold = 6;
-      eff.hp = 60;
+  // 1. Named item / champion grants written as "..., X를 획득합니다."
+  for (const m of desc.matchAll(/획득/g)) {
+    const idx = m.index ?? 0;
+    if (isRecurringBefore(idx)) continue;
+    const chunkStart = Math.max(desc.lastIndexOf('.', idx), desc.lastIndexOf('/', idx), desc.lastIndexOf('  ', idx));
+    let work = desc.slice(chunkStart + 1, idx);
+    if (!work || work.length > 140) continue;
+    if (/무작위/.test(work) && /(?:완성 아이템|조합 아이템|상징|챔피언|유물|아이템)\s*\d*/.test(work)) {
+      // Generic random rewards are handled below by category counts, not named grants.
+    }
+    for (const item of AUGMENT_ITEM_NAMES) {
+      if (!work.includes(item.name)) continue;
+      const re = new RegExp(`${escapeRegExpLocal(item.name)}\\s*(?:(\\d+)\\s*개)?`);
+      const mm = work.match(re);
+      if (!mm) continue;
+      let count = 1;
+      if (mm[1]) {
+        const n = Number(mm[1]);
+        if (Number.isFinite(n) && n > 0) count = n;
+      }
+      grantItems.set(item.id, (grantItems.get(item.id) ?? 0) + Math.min(10, count));
+      work = work.replace(re, ' ');
+    }
+    for (const token of work.split(/[,·]/)) {
+      const clean = token
+        .replace(/\s*(?:을|를|과|와)\s*$/, '')
+        .replace(/^\s*(?:1단계\s*)?(?:2성\s*)?/, '')
+        .replace(/\s*(?:을|를)\s*$/, '')
+        .trim();
+      if (!clean) continue;
+      const champ = Object.values(CHAMPIONS).find((c) => !c.isPvE && c.name === clean);
+      if (champ) grantChamps.add(champ.id);
     }
   }
+
+  // 2. Gold / XP / free rolls / removals — only immediate, unconditional rewards.
+  let gold = 0;
+  for (const m of desc.matchAll(/(\d+)\s*골드/g)) {
+    const idx = m.index ?? 0;
+    if (isRecurringBefore(idx)) continue;
+    const after = desc.slice(idx + m[0].length, idx + m[0].length + 12);
+    if (/^(?:마다|당|를\s*모은|를\s*보유|를\s*획득할|가\s*필요|의\s*가치)/.test(after)) continue;
+    const before = desc.slice(Math.max(0, idx - 14), idx);
+    if (/(?:최대\s*이자|이자로|초과|모은\s*상태|보유\s*골드|최대)\s*$/.test(before)) continue;
+    gold += Number(m[1]);
+  }
+  // Multiple gold values in one sentence usually describe different outcomes (e.g. coin flip);
+  // keep only a single immediate grant when the sentence is conditional.
+  if (gold > 0) eff.gold = Math.min(60, gold);
+
+  if (id === 'DA_LevelUp') eff.xp = 10;
+  const xpMatch = desc.match(/(\d+)\s*경험치|경험치(?:를)?\s*(\d+)/);
+  if (xpMatch && !isRecurringBefore(xpMatch.index ?? 0)) {
+    const n = Number(xpMatch[1] ?? xpMatch[2]);
+    if (Number.isFinite(n) && n > 0) eff.xp = (eff.xp ?? 0) + Math.min(40, n);
+  }
+  let freeRolls = 0;
+  for (const m of desc.matchAll(/(?:무료 상점 새로고침|무료 새로고침|새로고침)\s*(?:을|를)?\s*(\d+)\s*회/g)) {
+    const idx = m.index ?? 0;
+    if (isRecurringBefore(idx)) continue;
+    const before = desc.slice(Math.max(0, idx - 30), idx);
+    if (/(?:도달하면|레벨\s*업하면|레벨\s*업할\s*때마다|승리\s*(?:후|시)|패배\s*(?:후|시)|전투\s*종료\s*시|매\s*라운드|라운드마다)\s*$/.test(before)) continue;
+    freeRolls += Number(m[1]);
+  }
+  if (freeRolls > 0) eff.freeRolls = Math.min(20, freeRolls);
+
+  const php = desc.match(/플레이어 체력(?:을|이)?\s*\+?(\d+)/);
+  if (php) eff.playerHp = Math.min(100, Number(php[1]));
+
+  // 3. Item / component / removals / emblem categories.
+  let completed = 0;
+  for (const m of desc.matchAll(/완성 아이템\s*(\d+)\s*개/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    completed += Number(m[1]);
+  }
+  completed += (desc.match(/완성 아이템 모루/g) ?? []).length;
+  for (const m of desc.matchAll(/행운의 아이템 상자/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    const before = desc.slice(Math.max(0, (m.index ?? 0) - 6), m.index ?? 0);
+    if (/찬란한\s*$/.test(before)) continue;
+    completed += 1;
+  }
+  if (completed > 0) eff.completedItems = Math.min(4, completed);
+
+  let components = 0;
+  for (const m of desc.matchAll(/(?:무작위\s*)?조합 아이템\s*(\d+)\s*개/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    components += Number(m[1]);
+  }
+  components += (desc.match(/조합 아이템 모루/g) ?? []).length;
+  if (components > 0) eff.components = Math.min(8, components);
+
+  // Only Magnetic Removers use the generic remover count; Golden / regular Item Removers are named grants.
+  const removerMatches = desc.match(/자석 제거기/g) ?? [];
+  if (removerMatches.length > 0) eff.removers = Math.min(3, removerMatches.length);
+
+  let randomEmblems = 0;
+  for (const m of desc.matchAll(/무작위\s*(?:특성\s*)?상징\s*(\d+)\s*개/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    randomEmblems += Number(m[1]);
+  }
+  if (randomEmblems > 0) eff.randomEmblems = Math.min(4, randomEmblems);
+
+  // 3b. Radiant items, Artifacts, and artifact anvils (real Set 19 wording).
+  let radiantItems = 0;
+  for (const m of desc.matchAll(/찬란한 아이템\s*(\d+)\s*개/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    radiantItems += Number(m[1]);
+  }
+  radiantItems += (desc.match(/찬란한 행운의 아이템 상자/g) ?? []).length;
+  if (radiantItems > 0) eff.radiantItems = Math.min(5, radiantItems);
+  if (/찬란한 아이템.*선택/.test(desc)) eff.radiantChoice = true;
+
+  let artifacts = 0;
+  for (const m of desc.matchAll(/무작위\s*유물 아이템(?:을|를)?\s*(\d+)?\s*개?/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    const after = desc.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 28);
+    const before = desc.slice(Math.max(0, (m.index ?? 0) - 26), m.index ?? 0);
+    if (/떨어지면|아래로|체력이\s*\d+\s*(?:아래|미만)/.test(before + after)) continue;
+    artifacts += Number(m[1] ?? 1);
+  }
+  if (artifacts > 0) eff.artifacts = Math.min(3, artifacts);
+
+  let artifactAnvils = 0;
+  for (const m of desc.matchAll(/유물 모루\s*(\d+)?\s*개?/g)) {
+    if (isRecurringBefore(m.index ?? 0)) continue;
+    const before = desc.slice(Math.max(0, (m.index ?? 0) - 30), m.index ?? 0);
+    if (/열면/.test(before)) continue;
+    artifactAnvils += Number(m[1] ?? 1);
+  }
+  if (artifactAnvils > 0) eff.artifactAnvils = Math.min(3, artifactAnvils);
+  if (/유물(?:\s*\d+\s*개\s*중\s*1개|\s*아이템\s*중\s*1개|\s*4개\s*중\s*1개)를?\s*선택/.test(desc)) {
+    eff.artifactChoice = true;
+  }
+
+  // 4. Exact combat stat lines (only when the numbers are in the description).
+  const tons = desc.match(/체력을\s*(\d+),\s*공격력을\s*(\d+)%,\s*주문력을\s*(\d+)%,\s*방어력을\s*(\d+),\s*마법 저항력을\s*(\d+),\s*공격 속도를\s*(\d+)%,\s*마나를\s*(\d+)/);
+  if (tons) {
+    eff.hp = Number(tons[1]);
+    eff.adPct = Number(tons[2]) / 100;
+    eff.apPct = Number(tons[3]) / 100;
+    eff.armor = Number(tons[4]);
+    eff.asPct = Number(tons[6]) / 100;
+    eff.startMana = Number(tons[7]);
+  }
+  const giant = desc.match(/아군의 크기가 커져 체력을\s*(\d+),\s*최대 체력을\s*(\d+)%/);
+  if (giant) {
+    eff.hp = Number(giant[1]);
+    eff.hpPct = Number(giant[2]) / 100;
+  }
+  const lotus = desc.match(/아군이 치명타 확률\s*(\d+)%,\s*치명타 피해량\s*(\d+)%/);
+  if (lotus) {
+    eff.critChance = Number(lotus[1]) / 100;
+    eff.critDamage = Number(lotus[2]) / 100;
+  }
+  if (/정밀/.test(desc) && /(?:얻습니다|획득)/.test(desc)) eff.precision = true;
+  const omni = desc.match(/모든 피해 흡혈을?\s*(\d+)%/);
+  if (omni) eff.lifesteal = Number(omni[1]) / 100;
+  const excess = desc.match(/최대\s*(\d+)의 피해를 흡수하는 보호막/);
+  if (excess) eff.excessHealShield = Number(excess[1]);
+  const trueDmg = desc.match(/(?:고정 피해|실제 피해)(?:를|가)?\s*\+?(\d+)%/);
+  if (trueDmg) eff.trueDmgBonus = Number(trueDmg[1]) / 100;
+  const teamSize = desc.match(/최대 팀 규모(?:가)?\s*\+?(\d+)/);
+  if (teamSize) eff.teamSize = Number(teamSize[1]);
+
+  // Special Set 19 cases where the wording mixes immediate and conditional rewards.
+  if (/^DA_GoldenGamble/.test(id)) {
+    eff.completedItems = undefined;
+    eff.radiantItems = undefined;
+    eff.gamble = true;
+  }
+  if (/^DA_LivingForge/.test(id)) {
+    eff.artifactAnvils = 1;
+  }
+  if (id === 'DA_ForgedInStrength') {
+    // Initial reward is only 1 artifact; completed item + 3 components are granted at 35 HP or less by the engine.
+    eff.artifacts = 1;
+    eff.completedItems = undefined;
+    eff.components = undefined;
+  }
+  if (/^DA_NestingAnvils/.test(id)) {
+    // Engine resolves the nested artifact anvil -> component anvil -> gold chain explicitly.
+    eff.gold = undefined;
+    eff.components = undefined;
+    eff.artifactAnvils = 1;
+  }
+  if (id === 'DA_CaretakersFavor') {
+    // Component anvil is granted at levels 5, 6, 7 and 8 by the engine.
+    eff.components = undefined;
+  }
+  if (id === 'DA_WorldTour') {
+    // Completed item anvil every 7 PvP combats is tracked by the engine.
+    eff.completedItems = undefined;
+  }
+  // Real Set 19 hand-verified fixes where generic wording parsing over/under-counts.
+  if (id === 'DA_ThreeFourTime') eff.freeRolls = 3;
+  if (id === 'DA_FourFourTime') eff.freeRolls = 4;
+  if (id === 'DA_CountingStars') eff.gold = 5;
+  if (id === 'DA_BirthdayPresent') eff.gold = undefined;
+  if (id === 'DA_CalculatedLoss') {
+    eff.gold = undefined;
+    eff.freeRolls = undefined;
+  }
+  if (id === 'DA_TradeSector') eff.gold = 2;
+  if (id === 'DA_TradeSectorPlus') eff.gold = 8;
+  if (id === 'DA_BlindBox') eff.gold = -5;
+  if (id === 'DA_BlindBoxII') eff.gold = -8;
+  if (id === 'DA_HedgeFund') eff.gold = 22;
+  if (id === 'DA_BoosterPack' || id === 'DA_BoosterPackPlus' || id === 'DA_BoosterPackPlusPlus') eff.gold = undefined;
+  if (id === 'DA_HardBargain') eff.playerHp = undefined;
+  if (id === 'DA_ThreeStepsAhead') eff.components = undefined;
+  if (id === 'DA_FeelingLucky') eff.gold = 12;
+  if (id === 'DA_FeelingLuckyPlus') eff.gold = 18;
+  if (id === 'DA_GoodFOURtune') eff.gold = 16;
+
+  if (grantItems.size > 0) {
+    eff.grantItems = Array.from(grantItems.entries()).map(([itemId, count]) => ({ itemId, count }));
+  }
+  if (eff.gamble && eff.grantItems) {
+    // The Radiant chest from Golden Gamble is conditional (coin flip), handled by engine gamble logic.
+    eff.grantItems = eff.grantItems.filter((g) => g.itemId !== 'DA_RadiantLuckyItemChest' && g.itemId !== 'DA_LuckyItemChest');
+    if (eff.grantItems.length === 0) eff.grantItems = undefined;
+  }
+  if (grantChamps.size > 0) eff.grantChamps = Array.from(grantChamps);
   return eff;
+}
+
+export function describeAugmentEffects(eff: AugmentEffects): string[] {
+  const lines: string[] = [];
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  if (eff.gold) lines.push(`골드 +${eff.gold}`);
+  if (eff.xp) lines.push(`경험치 +${eff.xp}`);
+  if (eff.freeRolls) lines.push(`무료 새로고침 +${eff.freeRolls}`);
+  if (eff.playerHp) lines.push(`플레이어 체력 +${eff.playerHp}`);
+  if (eff.completedItems) lines.push(`완성 아이템 +${eff.completedItems}`);
+  if (eff.components) lines.push(`조합 아이템 +${eff.components}`);
+  if (eff.radiantItems) lines.push(`찬란한 아이템 +${eff.radiantItems}`);
+  if (eff.radiantChoice) lines.push('찬란한 아이템 선택');
+  if (eff.artifacts) lines.push(`유물 아이템 +${eff.artifacts}`);
+  if (eff.artifactAnvils) lines.push(`유물 모루 +${eff.artifactAnvils}`);
+  if (eff.artifactChoice) lines.push('유물 아이템 선택');
+  if (eff.removers && !(eff.grantItems ?? []).some((g) => g.itemId.includes('Remover'))) {
+    lines.push(`자석 제거기 +${eff.removers}`);
+  }
+  if (eff.randomEmblems) lines.push(`무작위 상징 +${eff.randomEmblems}`);
+  if (eff.grantItems) {
+    for (const g of eff.grantItems) {
+      const n = ITEMS[g.itemId]?.name ?? g.itemId;
+      lines.push(g.count > 1 ? `${n} ×${g.count}` : n);
+    }
+  }
+  if (eff.grantChamps) {
+    for (const cid of eff.grantChamps) {
+      const c = CHAMPIONS[cid];
+      if (c) lines.push(`${c.name} 획득`);
+    }
+  }
+  if (eff.hp) lines.push(`아군 체력 +${eff.hp}`);
+  if (eff.hpPct) lines.push(`아군 최대 체력 +${pct(eff.hpPct)}`);
+  if (eff.adPct) lines.push(`아군 공격력 +${pct(eff.adPct)}`);
+  if (eff.apPct) lines.push(`아군 주문력 +${pct(eff.apPct)}`);
+  if (eff.ap) lines.push(`아군 주문력 +${eff.ap}`);
+  if (eff.asPct) lines.push(`아군 공격 속도 +${pct(eff.asPct)}`);
+  if (eff.startMana) lines.push(`아군 시작 마나 +${eff.startMana}`);
+  if (eff.armor) lines.push(`아군 방어력/마법 저항력 +${eff.armor}`);
+  if (eff.critChance) lines.push(`아군 치명타 확률 +${pct(eff.critChance)}`);
+  if (eff.critDamage) lines.push(`아군 치명타 피해량 +${pct(eff.critDamage)}`);
+  if (eff.lifesteal) lines.push(`아군 모든 피해 흡혈 +${pct(eff.lifesteal)}`);
+  if (eff.durability) lines.push(`아군 내구력 +${pct(eff.durability)}`);
+  if (eff.precision) lines.push('아군 정밀');
+  if (eff.teamSize) lines.push(`최대 팀 규모 +${eff.teamSize}`);
+  if (eff.trueDmgBonus) lines.push(`아군 고정 피해 +${pct(eff.trueDmgBonus)}`);
+  if (eff.regenPct) lines.push(`아군 초당 체력 회복 +${pct(eff.regenPct)}`);
+  return lines;
 }
 
 const AUG_TIER_COLOR: Record<AugmentTier, string> = {
@@ -523,7 +1317,7 @@ export const AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
     id: raw.apiName,
     name: raw.name,
     desc: raw.desc.replace(/\n+/g, ' ').trim(),
-    iconUrl: proxiedImgUrl(raw.iconUrl),
+    iconUrl: proxiedImgUrl(DDRAGON_TFT_AUGMENT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     tier,
     category: raw.category,
     color: AUG_TIER_COLOR[tier],
@@ -597,33 +1391,454 @@ export const AI_NAMES: Array<{ name: string; color: string; avatarUrl: string }>
   },
 ];
 
+// TFT Set 19 (Prismatic Tour) round structure:
+// - Stage 1 has 4 rounds: an opening round (Opening Encounter, NO carousel) + 3 PvE rounds.
+// - Every stage from stage 2 has 7 rounds: 3 PvP, carousel at x-4, 2 PvP, PvE at x-7.
+// - Augments are offered before 2-1, 3-2 and 4-2.
 export const ROUND_SCHEDULE: RoundScheduleEntry[] = [
-  { stage: 1, round: 1, label: '1-1', type: 'carousel', durationSec: 22 },
+  { stage: 1, round: 1, label: '1-1', type: 'opening', durationSec: 14 },
   { stage: 1, round: 2, label: '1-2', type: 'pve', pveName: '미니언 무리', durationSec: 25 },
   { stage: 1, round: 3, label: '1-3', type: 'pve', pveName: '미니언 정찰대', durationSec: 25 },
   { stage: 1, round: 4, label: '1-4', type: 'pve', pveName: '미니언 수호대', durationSec: 25 },
-  { stage: 2, round: 1, label: '2-1', type: 'pvp', augmentBefore: 'silver', durationSec: 28 },
+  { stage: 2, round: 1, label: '2-1', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
   { stage: 2, round: 2, label: '2-2', type: 'pvp', durationSec: 28 },
   { stage: 2, round: 3, label: '2-3', type: 'pvp', durationSec: 28 },
-  { stage: 2, round: 4, label: '2-4', type: 'pvp', durationSec: 28 },
+  { stage: 2, round: 4, label: '2-4', type: 'carousel', durationSec: 14 },
   { stage: 2, round: 5, label: '2-5', type: 'pvp', durationSec: 28 },
   { stage: 2, round: 6, label: '2-6', type: 'pvp', durationSec: 28 },
   { stage: 2, round: 7, label: '2-7', type: 'pve', pveName: '돌거북', durationSec: 25 },
   { stage: 3, round: 1, label: '3-1', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 2, label: '3-2', type: 'pvp', augmentBefore: 'gold', durationSec: 28 },
+  { stage: 3, round: 2, label: '3-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
   { stage: 3, round: 3, label: '3-3', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 4, label: '3-4', type: 'pvp', durationSec: 28 },
+  { stage: 3, round: 4, label: '3-4', type: 'carousel', durationSec: 14 },
   { stage: 3, round: 5, label: '3-5', type: 'pvp', durationSec: 28 },
   { stage: 3, round: 6, label: '3-6', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 7, label: '3-7', type: 'pve', pveName: '칼날부리', durationSec: 25 },
+  { stage: 3, round: 7, label: '3-7', type: 'pve', pveName: '어스름 늑대', durationSec: 25 },
   { stage: 4, round: 1, label: '4-1', type: 'pvp', durationSec: 28 },
   { stage: 4, round: 2, label: '4-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
   { stage: 4, round: 3, label: '4-3', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 4, label: '4-4', type: 'pvp', durationSec: 28 },
+  { stage: 4, round: 4, label: '4-4', type: 'carousel', durationSec: 14 },
   { stage: 4, round: 5, label: '4-5', type: 'pvp', durationSec: 28 },
   { stage: 4, round: 6, label: '4-6', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 7, label: '4-7', type: 'pve', pveName: '어스름 늑대', durationSec: 25 },
+  { stage: 4, round: 7, label: '4-7', type: 'pve', pveName: '칼날부리', durationSec: 25 },
   { stage: 5, round: 1, label: '5-1', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 2, label: '5-2', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 3, label: '5-3', type: 'pvp', durationSec: 30 },
+  { stage: 5, round: 4, label: '5-4', type: 'carousel', durationSec: 14 },
+  { stage: 5, round: 5, label: '5-5', type: 'pvp', durationSec: 30 },
+  { stage: 5, round: 6, label: '5-6', type: 'pvp', durationSec: 30 },
+  { stage: 5, round: 7, label: '5-7', type: 'pve', pveName: '드레이크', durationSec: 26 },
+  { stage: 6, round: 1, label: '6-1', type: 'pvp', durationSec: 30 },
+  { stage: 6, round: 2, label: '6-2', type: 'pvp', durationSec: 30 },
+  { stage: 6, round: 3, label: '6-3', type: 'pvp', durationSec: 30 },
+  { stage: 6, round: 4, label: '6-4', type: 'carousel', durationSec: 14 },
+  { stage: 6, round: 5, label: '6-5', type: 'pvp', durationSec: 30 },
+  { stage: 6, round: 6, label: '6-6', type: 'pvp', durationSec: 30 },
+  { stage: 6, round: 7, label: '6-7', type: 'pve', pveName: '전령', durationSec: 26 },
+  { stage: 7, round: 1, label: '7-1', type: 'pvp', durationSec: 32 },
+  { stage: 7, round: 2, label: '7-2', type: 'pvp', durationSec: 32 },
+  { stage: 7, round: 3, label: '7-3', type: 'pvp', durationSec: 32 },
+  { stage: 7, round: 4, label: '7-4', type: 'carousel', durationSec: 14 },
+  { stage: 7, round: 5, label: '7-5', type: 'pvp', durationSec: 32 },
+  { stage: 7, round: 6, label: '7-6', type: 'pvp', durationSec: 32 },
+  { stage: 7, round: 7, label: '7-7', type: 'pve', pveName: '전령', durationSec: 28 },
 ];
+
+// 1-cost champions that belong to the five Prismatic Tour headline bands.
+const PRISMATIC_TOUR_TRAITS = new Set(['K/DA', '펜타킬', 'HEARTSTEEL', 'True Damage', 'Ionic Spark']);
+export const PRISMATIC_TOUR_MEMBER_IDS: string[] = Object.values(CHAMPIONS)
+  .filter((c) => !c.isPvE && c.cost === 1 && c.traits.some((t) => PRISMATIC_TOUR_TRAITS.has(t)))
+  .map((c) => c.id);
+
+export function pickPrismaticTourMembers(rng: () => number = Math.random, count = 3): string[] {
+  const pool = PRISMATIC_TOUR_MEMBER_IDS.length >= count ? [...PRISMATIC_TOUR_MEMBER_IDS] : STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === 1);
+  return shuffleWith(pool, rng).slice(0, count);
+}
+
+// Real Set 19 (Prismatic Tour, patch 19.1b) Opening Encounters.
+// Odds are the game-file roll weights: 8/6/5/4/3/2 out of 133 (6.02%, 4.51%, 3.76%, 3.01%, 2.26%, 1.50%).
+// Baseline TFT start = 1 random 1-cost champion on the bench (no encounter override).
+export const OPENING_ENCOUNTERS: OpeningEncounterDef[] = [
+  {
+    id: 'augment_crescendo',
+    presenter: '말자하',
+    name: '증강 크레센도',
+    desc: '말자하가 이번 게임의 증강을 순서대로 실버, 골드, 프리즘으로 만듭니다.',
+    weight: 8,
+    augmentTiers: ['silver', 'gold', 'prismatic'],
+  },
+  {
+    id: 'cheaper_levels',
+    presenter: '잔나',
+    name: '저렴한 레벨 업',
+    desc: '잔나가 각 레벨에 필요한 경험치를 2 감소시킵니다.',
+    weight: 8,
+    xpDiscount: 2,
+  },
+  {
+    id: 'golden_gala',
+    presenter: '멜',
+    name: '골드 향연',
+    desc: '멜이 이번 게임의 모든 증강을 골드 등급으로 바꿉니다.',
+    weight: 8,
+    allAugmentTier: 'gold',
+  },
+  {
+    id: 'scouting_party',
+    presenter: '유미',
+    name: '정찰대',
+    desc: '이번 게임에서 증강 새로고침 +1회를 얻습니다.',
+    weight: 8,
+    augmentRerolls: 1,
+  },
+  {
+    id: 'completed_item_anvil',
+    presenter: '에코',
+    name: '완성 아이템 모루',
+    desc: '에코가 완성 아이템 모루를 제공합니다.',
+    weight: 6,
+    startCompletedAnvil: 1,
+  },
+  {
+    id: 'component_anvils',
+    presenter: '징크스',
+    name: '조합 아이템 모루',
+    desc: '징크스가 조합 아이템 모루 2개를 제공합니다.',
+    weight: 6,
+    startComponentAnvils: 2,
+  },
+  {
+    id: 'gold_subscription',
+    presenter: '일라오이',
+    name: '골드 구독',
+    desc: '일라오이가 매 스테이지 시작 시 골드를 제공합니다.',
+    weight: 6,
+    goldSubscription: true,
+  },
+  {
+    id: 'golden_finale',
+    presenter: '렐',
+    name: '골드 대단원',
+    desc: '렐이 이번 게임의 마지막 증강을 골드로 바꿉니다.',
+    weight: 6,
+    lastAugmentTier: 'gold',
+  },
+  {
+    id: 'golden_prelude',
+    presenter: '아리',
+    name: '골드 전주곡',
+    desc: '아리가 이번 게임의 첫 증강을 골드로 바꿉니다.',
+    weight: 6,
+    firstAugmentTier: 'gold',
+  },
+  {
+    id: 'gwens_gifts',
+    presenter: '그웬',
+    name: '그웬의 선물',
+    desc: '첫 공동 선택 2회 후 그웬이 플레이어에게 조합 아이템 1개와 재조합기 1개를 선물합니다.',
+    weight: 6,
+    gwenGift: true,
+  },
+  {
+    id: 'item_forge',
+    presenter: '알룬',
+    name: '아이템 대장간',
+    desc: '스테이지 3-3에 모든 플레이어가 무작위 완성 아이템 2개와 재조합기 2개를 획득합니다.',
+    weight: 6,
+    itemForge: true,
+  },
+  {
+    id: 'reroll_subscription',
+    presenter: '티모',
+    name: '새로고침 구독',
+    desc: '티모가 스테이지마다 무료 상점 새로고침을 제공합니다.',
+    weight: 6,
+    rerollSubscription: true,
+  },
+  {
+    id: 'scuttle_party',
+    presenter: '바위 게',
+    name: '바위 게 파티',
+    desc: '무대가 추가 전리품을 떨어뜨리는 게로 가득 찹니다!',
+    weight: 6,
+    scuttleParty: true,
+  },
+  {
+    id: 'two_cost_start',
+    presenter: '키아나',
+    name: '2단계 시작',
+    desc: '무작위 2단계 챔피언 1명을 보유한 상태로 게임을 시작합니다.',
+    weight: 5,
+    startChampion: { cost: 2, count: 1 },
+  },
+  {
+    id: 'three_cost_start',
+    presenter: '세라핀',
+    name: '3단계 시작',
+    desc: '무작위 3단계 챔피언 1명을 보유한 상태로 게임을 시작합니다.',
+    weight: 5,
+    startChampion: { cost: 3, count: 1 },
+  },
+  {
+    id: 'upgraded_start',
+    presenter: '코부코',
+    name: '업그레이드된 시작',
+    desc: '코부코가 시작 챔피언을 2성으로 업그레이드합니다.',
+    weight: 5,
+    startChampion: { cost: 1, count: 1, star: 2 },
+  },
+  {
+    id: 'beat_drop',
+    presenter: '브라움',
+    name: '비트 발사',
+    desc: '플레이어 체력이 40에 도달하면 브라움이 강력한 전리품을 제공합니다.',
+    weight: 4,
+    beatDrop: true,
+  },
+  {
+    id: 'emblem_ensemble',
+    presenter: '스미치',
+    name: '상징 집결',
+    desc: '스미치가 무작위 상징 3개로 여정의 시작을 알립니다.',
+    weight: 4,
+    startEmblems: 3,
+  },
+  {
+    id: 'prismatic_finale',
+    presenter: '누누와 윌럼프',
+    name: '프리즘 대단원',
+    desc: '누누와 윌럼프가 마지막 증강 라운드를 프리즘으로 만듭니다!',
+    weight: 4,
+    lastAugmentTier: 'prismatic',
+  },
+  {
+    id: 'prismatic_opener',
+    presenter: '아칼리',
+    name: '프리즘 전주곡',
+    desc: '아칼리가 이번 게임의 첫 증강을 프리즘으로 바꿉니다.',
+    weight: 4,
+    firstAugmentTier: 'prismatic',
+  },
+  {
+    id: 'prismatic_party',
+    presenter: '라칸',
+    name: '프리즘 연회',
+    desc: '라칸이 이번 게임의 모든 증강을 프리즘으로 바꿉니다.',
+    weight: 4,
+    allAugmentTier: 'prismatic',
+  },
+  {
+    id: 'star_attraction',
+    presenter: '리 신',
+    name: '시선 집중',
+    desc: '추천 아이템을 장착한 5코스트 챔피언을 획득합니다. 이 유닛은 스테이지 4-6부터 배치할 수 있습니다.',
+    weight: 4,
+    starAttraction: true,
+  },
+  {
+    id: 'lucky_treasure',
+    presenter: '문도 박사',
+    name: '행운의 보물',
+    desc: '스테이지 3-5에 모든 플레이어가 찬란한 행운의 아이템 상자 1개를 획득합니다.',
+    weight: 3,
+    luckyTreasure: true,
+  },
+  {
+    id: 'prismatic_tour',
+    presenter: '소나',
+    name: '프리즘 투어',
+    desc: '이번 게임에서 얻는 모든 증강이 프리즘 등급이 됩니다. 서로 다른 1단계 프리즘 투어 멤버 3명을 획득합니다.',
+    weight: 3,
+    startChampion: { cost: 1, count: 3, prismaticTour: true },
+    allAugmentTier: 'prismatic',
+  },
+  {
+    id: 'superstar',
+    presenter: '자야',
+    name: '슈퍼스타',
+    desc: '전투 2회마다 시작 챔피언의 복사본을 하나 획득합니다.',
+    weight: 2,
+    superstar: true,
+  },
+];
+
+export function rollOpeningEncounter(rng: () => number = Math.random): OpeningEncounterDef {
+  const total = OPENING_ENCOUNTERS.reduce((sum, e) => sum + e.weight, 0);
+  let r = rng() * total;
+  for (const enc of OPENING_ENCOUNTERS) {
+    r -= enc.weight;
+    if (r < 0) return enc;
+  }
+  return OPENING_ENCOUNTERS[OPENING_ENCOUNTERS.length - 1];
+}
+
+export function getEncounterStartingChampions(
+  enc: OpeningEncounterDef | null,
+  rng: () => number = Math.random,
+): { ids: string[]; star: 1 | 2 | 3 } {
+  const spec = enc?.startChampion ?? { cost: 1 as const, count: 1, star: 1 as const };
+  const star = spec.star ?? 1;
+  if (spec.prismaticTour) {
+    return { ids: pickPrismaticTourMembers(rng, spec.count), star };
+  }
+  const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === spec.cost);
+  return { ids: shuffleWith(pool, rng).slice(0, Math.max(1, spec.count)), star };
+}
+
+// ---------------------------------------------------------------------------
+// Shared live-match timeline: every client derives the same round, phase and
+// countdown from a single server timestamp (`startedAt`).
+// ---------------------------------------------------------------------------
+export const LIVE_CAROUSEL_SEC = 14;
+export const LIVE_OPENING_SEC = 14;
+export const LIVE_COMBAT_SEC = 24;
+export const CAROUSEL_RELEASE_STEP_SEC = 1.6;
+
+export interface LiveTimelineState {
+  index: number;
+  phase: 'carousel' | 'planning' | 'combat' | 'done';
+  remainingSec: number;
+  totalSec: number;
+}
+
+export function getLiveTimelineState(elapsedSec: number): LiveTimelineState {
+  let t = 0;
+  for (let i = 0; i < ROUND_SCHEDULE.length; i++) {
+    const e = ROUND_SCHEDULE[i];
+    if (e.type === 'carousel' || e.type === 'opening') {
+      const len = e.type === 'carousel' ? LIVE_CAROUSEL_SEC : LIVE_OPENING_SEC;
+      if (elapsedSec < t + len) {
+        return {
+          index: i,
+          phase: e.type === 'carousel' ? 'carousel' : 'planning',
+          remainingSec: Math.max(0, t + len - elapsedSec),
+          totalSec: len,
+        };
+      }
+      t += len;
+      continue;
+    }
+    const planLen = e.durationSec;
+    const planEnd = t + planLen;
+    const combatEnd = planEnd + LIVE_COMBAT_SEC;
+    if (elapsedSec < planEnd) {
+      return {
+        index: i,
+        phase: 'planning',
+        remainingSec: Math.max(0, planEnd - elapsedSec),
+        totalSec: planLen,
+      };
+    }
+    if (elapsedSec < combatEnd) {
+      return {
+        index: i,
+        phase: 'combat',
+        remainingSec: Math.max(0, combatEnd - elapsedSec),
+        totalSec: LIVE_COMBAT_SEC,
+      };
+    }
+    t = combatEnd;
+  }
+  return {
+    index: ROUND_SCHEDULE.length - 1,
+    phase: 'done',
+    remainingSec: 0,
+    totalSec: 1,
+  };
+}
+
+// Deterministic helpers so multiple clients derive the same match-ups and bot results.
+export function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleWith<T>(list: T[], rng: () => number): T[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// Shared carousel (2-4, 3-4, ...) offer generator — real Set 19 carousel item tables (LittleBuddyBot 19.1c/19.2b).
+// Stage 2/3/4: 82% every basic component once, 15% all components + one duplicate, 3% random components.
+// Stage 5: 50% full items / 24% +1 emblem / 15% +2 emblems / 10% +3 emblems / 1% Tactician items.
+// Stage 6: 50% 4 full items + 4 components / 25% full items / 15% +2 emblems / 10% +3 emblems.
+export function generateRandomCarouselOffers(rng: () => number = Math.random, stage = 2): CarouselOffer[] {
+  const costMin = stage <= 2 ? 1 : stage === 3 ? 1 : stage === 4 ? 2 : 3;
+  const costMax = stage <= 2 ? 2 : stage === 3 ? 3 : stage === 4 ? 4 : 5;
+  const pool = Object.values(CHAMPIONS)
+    .filter((c) => !c.isPvE && c.cost >= costMin && c.cost <= costMax && !SERAPHINE_FORM_IDS.includes(c.id))
+    .map((c) => c.id);
+  const fallbackPool = Object.values(CHAMPIONS).filter((c) => !c.isPvE && !SERAPHINE_FORM_IDS.includes(c.id)).map((c) => c.id);
+  const champs = shuffleWith(pool.length >= 8 ? pool : fallbackPool, rng).slice(0, 8);
+
+  const baseComps = Object.values(ITEMS)
+    .filter((i) => i.isComponent && !/Spatula|FryingPan/.test(i.id) && !i.isConsumable)
+    .map((i) => i.id);
+  const fullItems = COMPLETED_ITEM_IDS.filter((cid) => ITEMS[cid] && !ITEMS[cid].isEmblem && !ITEMS[cid].isConsumable);
+  const emblems = EMBLEM_ITEM_IDS.filter((eid) => ITEMS[eid]);
+  const tacticianItems = ['DA_TacticiansCrown', 'DA_TacticiansCape', 'DA_TacticiansShield'].filter((tid) => ITEMS[tid]);
+  const randomFull = (): ItemId => fullItems[Math.floor(rng() * fullItems.length) % fullItems.length] ?? baseComps[0];
+  const randomEmblem = (): ItemId => emblems[Math.floor(rng() * emblems.length) % emblems.length] ?? baseComps[0];
+
+  let itemIds: ItemId[] = [];
+  const roll = rng();
+  if (stage <= 4) {
+    if (roll < 0.82) {
+      itemIds = shuffleWith(baseComps, rng).slice(0, 8);
+    } else if (roll < 0.97) {
+      const dup = baseComps[Math.floor(rng() * baseComps.length) % baseComps.length];
+      itemIds = shuffleWith([...baseComps, dup], rng).slice(0, 8);
+    } else {
+      itemIds = Array.from({ length: 8 }, () => baseComps[Math.floor(rng() * baseComps.length) % baseComps.length]);
+    }
+  } else if (stage === 5) {
+    if (roll < 0.50) {
+      itemIds = Array.from({ length: 8 }, randomFull);
+    } else if (roll < 0.74) {
+      itemIds = shuffleWith([...Array.from({ length: 7 }, randomFull), randomEmblem()], rng);
+    } else if (roll < 0.89) {
+      itemIds = shuffleWith([...Array.from({ length: 6 }, randomFull), randomEmblem(), randomEmblem()], rng);
+    } else if (roll < 0.99) {
+      itemIds = shuffleWith([...Array.from({ length: 5 }, randomFull), randomEmblem(), randomEmblem(), randomEmblem()], rng);
+    } else {
+      itemIds = Array.from({ length: 8 }, (_, i) => tacticianItems[i % Math.max(1, tacticianItems.length)] ?? randomFull());
+    }
+  } else {
+    if (roll < 0.50) {
+      const comps = shuffleWith(baseComps, rng).slice(0, 4);
+      const full = Array.from({ length: 4 }, randomFull);
+      itemIds = shuffleWith([...full, ...comps], rng);
+    } else if (roll < 0.75) {
+      itemIds = Array.from({ length: 8 }, randomFull);
+    } else if (roll < 0.90) {
+      itemIds = shuffleWith([...Array.from({ length: 6 }, randomFull), randomEmblem(), randomEmblem()], rng);
+    } else {
+      itemIds = shuffleWith([...Array.from({ length: 5 }, randomFull), randomEmblem(), randomEmblem(), randomEmblem()], rng);
+    }
+  }
+  return champs.map((champId, idx) => ({
+    id: `car_${idx}`,
+    champId,
+    itemId: itemIds[idx] ?? baseComps[idx % Math.max(1, baseComps.length)] ?? '',
+    taken: false,
+  }));
+}

@@ -32,6 +32,7 @@ export interface TraitDef {
   iconUrl?: string;
   color: string;
   breakpoints: number[];
+  breakpointStyles: Array<1 | 2 | 3 | 4>;
   bonuses: string[];
 }
 
@@ -73,9 +74,21 @@ export interface ChampionDef {
   spellDesc: string;
   spellIconUrl?: string;
   spellKind: SpellKind;
+  rawAbilityArchetype?: 'AOE_BLAST' | 'ALLY_HEAL' | 'SINGLE_NUKE' | 'DASH_STRIKE' | 'SUMMON' | 'LINE_SKILLSHOT' | 'SELF_SHIELD_BUFF';
   spellPower: number;
   baseDamage?: [number, number, number];
   baseShieldOrHeal?: [number, number, number];
+  secondaryDamage?: [number, number, number];
+  abilityHeal?: [number, number, number];
+  abilityShield?: [number, number, number];
+  abilityAllyShield?: [number, number, number];
+  abilityHealTarget?: 'self' | 'lowestAlly' | 'allAllies';
+  abilityShieldTarget?: 'self' | 'allAllies';
+  abilityHealMissingBonus?: boolean;
+  abilityAttackHeal?: [number, number, number];
+  abilitySpellHealPct?: number;
+  abilityAoe?: boolean;
+  abilityTargets?: number;
   aoeRadius?: number;
   damageType: 'physical' | 'magic' | 'true';
   isPvE?: boolean;
@@ -91,6 +104,12 @@ export interface ItemDef {
   color: string;
   isComponent: boolean;
   isEmblem?: boolean;
+  isConsumable?: boolean;
+  isRadiant?: boolean;
+  isArtifact?: boolean;
+  isSupport?: boolean;
+  isUnique?: boolean;
+  baseItemId?: ItemId;
   recipe?: [ItemId, ItemId];
   ad?: number;
   ap?: number;
@@ -101,6 +120,19 @@ export interface ItemDef {
   startMana?: number;
   critChance?: number;
   lifesteal?: number;
+  adPct?: number;
+  apPct?: number;
+  hpPct?: number;
+  durability?: number;
+  critDamage?: number;
+  healShieldPower?: number;
+  precision?: boolean;
+  teamSize?: number;
+  grantedTrait?: string;
+  dmgAmp?: number;
+  manaRegen?: number;
+  desc?: string;
+  fromDesc?: string;
 }
 
 export type AugmentTier = 'silver' | 'gold' | 'prismatic';
@@ -118,6 +150,28 @@ export interface AugmentEffects {
   components?: number;
   playerHp?: number;
   rerolls?: number;
+  freeRolls?: number;
+  removers?: number;
+  critChance?: number;
+  lifesteal?: number;
+  regenPct?: number;
+  trueDmgBonus?: number;
+  apPct?: number;
+  hpPct?: number;
+  critDamage?: number;
+  durability?: number;
+  teamSize?: number;
+  precision?: boolean;
+  randomEmblems?: number;
+  excessHealShield?: number;
+  grantItems?: Array<{ itemId: ItemId; count: number }>;
+  grantChamps?: string[];
+  radiantItems?: number;
+  artifacts?: number;
+  artifactAnvils?: number;
+  artifactChoice?: boolean;
+  radiantChoice?: boolean;
+  gamble?: boolean;
 }
 
 export interface AugmentDef {
@@ -131,6 +185,34 @@ export interface AugmentDef {
   effects: AugmentEffects;
 }
 
+export interface OpeningEncounterDef {
+  id: string;
+  presenter: string;
+  name: string;
+  desc: string;
+  /** Roll weight (Set 19 table: 8/6/5/4/3/2, total 133). */
+  weight: number;
+  startChampion?: { cost: 1 | 2 | 3; count: number; star?: 1 | 2 | 3; prismaticTour?: boolean };
+  allAugmentTier?: AugmentTier;
+  augmentTiers?: [AugmentTier, AugmentTier, AugmentTier];
+  firstAugmentTier?: AugmentTier;
+  lastAugmentTier?: AugmentTier;
+  xpDiscount?: number;
+  augmentRerolls?: number;
+  startCompletedAnvil?: number;
+  startComponentAnvils?: number;
+  startEmblems?: number;
+  starAttraction?: boolean;
+  superstar?: boolean;
+  itemForge?: boolean;
+  goldSubscription?: boolean;
+  rerollSubscription?: boolean;
+  gwenGift?: boolean;
+  beatDrop?: boolean;
+  luckyTreasure?: boolean;
+  scuttleParty?: boolean;
+}
+
 export interface HexCoord {
   col: number; // 0..6
   row: number; // 0..7 (0..3 enemy top, 4..7 player bottom)
@@ -139,12 +221,14 @@ export interface HexCoord {
 export interface OwnedUnit {
   uid: string;
   champId: string;
-  star: 1 | 2 | 3;
+  star: 1 | 2 | 3 | 4;
   location: 'board' | 'bench';
   col: number;
   row: number;
   benchIndex: number; // 0..8 when on bench
   items: ItemId[];
+  /** Star Attraction: cannot be fielded before this round label (e.g. '4-6'). */
+  lockedUntil?: string;
 }
 
 export interface ActiveTrait {
@@ -153,6 +237,8 @@ export interface ActiveTrait {
   iconUrl?: string;
   count: number;
   tier: 0 | 1 | 2 | 3 | 4; // 0 inactive, 1 bronze, 2 silver, 3 gold, 4 prismatic
+  activeIndex: number; // -1 inactive, else index into breakpoints
+  isStarCount?: boolean;
   nextBreakpoint: number;
   breakpoints: number[];
   color: string;
@@ -180,7 +266,11 @@ export interface LootOrb {
   row: number;
   gold: number;
   itemId?: ItemId;
+  itemIds?: ItemId[];
   champId?: string;
+  champIds?: string[];
+  /** Component orb / component anvil / completed item anvil info for the loot popup. */
+  orbKind?: 'component' | 'component_anvil' | 'completed_anvil' | 'orb';
   collected: boolean;
 }
 
@@ -194,6 +284,7 @@ export interface PlayerSummary {
   streak: number; // positive win, negative loss
   isHuman: boolean;
   eliminated: boolean;
+  placement?: number;
   avatarColor: string;
   avatarUrl?: string;
   boardUnits: OwnedUnit[];
@@ -203,7 +294,7 @@ export interface CombatUnitSnapshot {
   uid: string;
   champId: string;
   team: 'player' | 'enemy';
-  star: 1 | 2 | 3;
+  star: 1 | 2 | 3 | 4;
   col: number;
   row: number;
   x: number;
@@ -216,20 +307,63 @@ export interface CombatUnitSnapshot {
   maxMana: number;
   alive: boolean;
   items: ItemId[];
+  ad?: number;
+  ap?: number;
+  armor?: number;
+  mr?: number;
+  attackSpeed?: number;
+  critChance?: number;
+  durability?: number;
+  lifesteal?: number;
+  dynamicStacks?: Array<{ label: string; value: string }>;
 }
 
 export interface RoundScheduleEntry {
   stage: number;
   round: number;
   label: string;
-  type: 'carousel' | 'pve' | 'pvp';
+  type: 'opening' | 'carousel' | 'pve' | 'pvp';
   augmentBefore?: AugmentTier;
   pveName?: string;
   durationSec: number;
 }
 
+export interface AugmentQuestHud {
+  id: string;
+  augmentName: string;
+  traitName: string;
+  desc: string;
+  progress: number;
+  goal: number;
+  unit: string;
+  done: boolean;
+}
+
+export interface ChampionDamageEntry {
+  uid: string;
+  champId: string;
+  name: string;
+  star: 1 | 2 | 3 | 4;
+  damage: number;
+}
+
+export interface RoundResultSummary {
+  label: string;
+  opponent: string;
+  isPve: boolean;
+  victory: boolean;
+  damageDealt: number;
+  damageTaken: number;
+  hpLost: number;
+  enemySurvivors: number;
+  playerSurvivors: number;
+  championDamage: ChampionDamageEntry[];
+  goldGained?: number;
+}
+
 export interface EndGameSummary {
   victory: boolean;
+  top4: boolean;
   placement: number;
   stageLabel: string;
   roundsWon: number;
@@ -237,6 +371,15 @@ export interface EndGameSummary {
   bestPlacement: number;
   finalUnits: number;
   threeStarCount: number;
+}
+
+export interface StandingEntry {
+  id: string;
+  name: string;
+  hp: number;
+  placement: number;
+  isHuman: boolean;
+  eliminated: boolean;
 }
 
 export interface GameHudSnapshot {
@@ -248,14 +391,18 @@ export interface GameHudSnapshot {
   stageIndex: number;
   scheduleInStage: Array<{
     label: string;
-    type: 'carousel' | 'pve' | 'pvp';
+    type: 'opening' | 'carousel' | 'pve' | 'pvp';
     current: boolean;
     done: boolean;
   }>;
   timerSec: number;
   timerTotalSec: number;
+  overtime: boolean;
   gold: number;
   interest: number;
+  incomePreview: { base: number; interest: number; streak: number };
+  liveStartedAt: number | null;
+  isLiveRoom: boolean;
   streak: number;
   level: number;
   xp: number;
@@ -265,6 +412,7 @@ export interface GameHudSnapshot {
   benchCount: number;
   shopOdds: [number, number, number, number, number];
   shopLocked: boolean;
+  freeRerolls: number;
   shop: ShopSlot[];
   ownedCounts: Record<string, number>;
   activeTraits: ActiveTrait[];
@@ -275,7 +423,7 @@ export interface GameHudSnapshot {
     uid: string;
     name: string;
     title: string;
-    star: 1 | 2 | 3;
+    star: 1 | 2 | 3 | 4;
     cost: number;
     sellValue: number;
     hp: number;
@@ -288,15 +436,43 @@ export interface GameHudSnapshot {
     mana: number;
     maxMana: number;
     critChance: number;
+    critDamage: number;
+    baseHp: number;
+    baseAd: number;
+    baseAp: number;
+    baseArmor: number;
+    baseMr: number;
+    baseAs: number;
+    baseCritChance: number;
     spellName: string;
     spellDesc: string;
     spellIconUrl?: string;
+    spellPreview: string[];
+    dynamicStacks: Array<{ label: string; value: string }>;
+    lifesteal: number;
+    durability: number;
+    dmgAmp: number;
+    manaRegen: number;
+    inCombat: boolean;
+    hpNow?: number;
+    shield?: number;
+    isEnemy?: boolean;
     items: ItemId[];
     traits: TraitId[];
     location: 'board' | 'bench';
+    lockedUntil?: string;
   } | null;
   augments: AugmentDef[];
   augmentChoices: AugmentDef[];
+  augmentRerolls: number;
+  augmentSlotRerolls: number[];
+  unlockQuests: Array<{
+    champId: string;
+    name: string;
+    condition: string;
+    progress: string;
+    done: boolean;
+  }>;
   carouselOffers: CarouselOffer[];
   players: PlayerSummary[];
   scoutingId: string | null;
@@ -307,10 +483,20 @@ export interface GameHudSnapshot {
   muted: boolean;
   highQuality: boolean;
   endGame: EndGameSummary | null;
+  standings: StandingEntry[];
+  top4Reached: boolean;
   toast: string | null;
   roomCode?: string | null;
   roomName?: string | null;
   roomHumanCount?: number;
+  currentOpponentName: string;
+  isPveRound: boolean;
+  roundResult: RoundResultSummary | null;
+  aiFill: boolean;
+  quests: AugmentQuestHud[];
+  carouselReleaseIn: number;
+  carouselOrderText: string | null;
+  encounter: { id: string; presenter: string; name: string; desc: string } | null;
 }
 
 export type CameraPreset = 'iso' | 'close' | 'orbit';
@@ -360,6 +546,11 @@ export interface MultiplayerRoomState {
   maxPlayers: number;
   isPublic: boolean;
   status: RoomStatus;
+  isLive?: boolean;
+  aiFill?: boolean;
+  startAt?: number | null;
+  startedAt?: number | null;
+  serverNow?: number;
   players: MultiplayerRoomPlayer[];
   carouselOffers: CarouselOffer[];
   chat: MultiplayerChatMessage[];

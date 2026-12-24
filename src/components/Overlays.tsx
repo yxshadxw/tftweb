@@ -1,297 +1,46 @@
 import { useEffect, useState } from 'react';
-import { Camera, Crown, Plus, RefreshCw, RotateCcw, Sparkles, Swords, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
-import { CHAMPIONS, ITEMS, SET_LABEL, TACTICIAN_AVATAR, TFT_ICON_COMBAT, TIER_COLORS } from '../game/data';
-import { GameHudSnapshot, MultiplayerRoomSummary } from '../game/types';
-import { ChampionPortrait } from './ChampionPortrait';
+import { Camera, Crown, Maximize2, Minimize2, RotateCcw, Smartphone, Sparkles, Swords, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { AUGMENT_CARD_BG_URL, describeAugmentEffects } from '../game/data';
+import { GameHudSnapshot } from '../game/types';
 
-interface TitleOverlayProps {
-  playerName: string;
-  initialRoomCode?: string;
-  publicRooms: MultiplayerRoomSummary[];
-  mpError: string | null;
-  onNameChange: (name: string) => void;
-  onStart: () => void;
-  onCreateRoom: (params: { roomName: string; maxPlayers: number; isPublic: boolean }) => void;
-  onJoinRoom: (code: string) => void;
-  onRefreshRooms: () => void;
-}
-
-export function TitleOverlay({
-  playerName,
-  initialRoomCode = '',
-  publicRooms,
-  mpError,
-  onNameChange,
-  onStart,
-  onCreateRoom,
-  onJoinRoom,
-  onRefreshRooms,
-}: TitleOverlayProps) {
-  const [mode, setMode] = useState<'menu' | 'create' | 'join'>(initialRoomCode ? 'join' : 'menu');
-  const [roomName, setRoomName] = useState('');
-  const [maxPlayers, setMaxPlayers] = useState(8);
-  const [isPublic, setIsPublic] = useState(true);
-  const [joinCode, setJoinCode] = useState(initialRoomCode);
-
+export function FullscreenButton({ className = '' }: { className?: string }) {
+  const [isFs, setIsFs] = useState(false);
   useEffect(() => {
-    if (initialRoomCode) {
-      setJoinCode(initialRoomCode);
-      setMode('join');
+    const onChange = () => setIsFs(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  const toggle = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.();
+      return;
     }
-  }, [initialRoomCode]);
-
-  const handleCreate = () => {
-    const cleanName = roomName.trim() || `${playerName.trim() || '전략가'}의 방`;
-    onCreateRoom({ roomName: cleanName, maxPlayers, isPublic });
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+    if (el.requestFullscreen) {
+      const req = el.requestFullscreen();
+      if (req && typeof req.catch === 'function') void req.catch(() => {});
+    } else {
+      el.webkitRequestFullscreen?.();
+    }
   };
-
-  const handleJoin = () => {
-    if (!joinCode.trim()) return;
-    onJoinRoom(joinCode.trim().toUpperCase());
-  };
-
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070f18]/55">
-      <div className="tft-frame w-full max-w-lg p-7 flex flex-col gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-[#c8aa6e] shrink-0 bg-[#0d1927]">
-            <img
-              src={TACTICIAN_AVATAR}
-              alt="전략가"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#c8aa6e] tracking-wide">
-              <img src={TFT_ICON_COMBAT} alt="" className="w-4 h-4 object-contain" />
-              <span>{SET_LABEL}</span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#f4e8ce] leading-tight">
-              TFT 3D Arena
-            </h1>
-            <p className="text-xs text-[#9eb0c2] mt-1">
-              실제 시즌 19 프리즘 투어 · 실시간 3D 모델링 · 멀티플레이 대기방
-            </p>
-          </div>
-        </div>
-
-        <div className="h-px bg-[#c8aa6e]/25" />
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="summoner-name" className="text-xs font-bold text-[#d9c18a]">
-            소환사 닉네임
-          </label>
-          <input
-            id="summoner-name"
-            type="text"
-            maxLength={14}
-            value={playerName}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder="전략가"
-            className="w-full px-3.5 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm text-[#f4ebd8]"
-          />
-        </div>
-
-        {mpError && (
-          <div className="px-3 py-2 bg-[#3d1818] border border-[#a84040] text-xs font-semibold text-[#ffc4c4]">
-            {mpError}
-          </div>
-        )}
-
-        {mode === 'menu' && (
-          <>
-            <button
-              type="button"
-              data-start="true"
-              onClick={onStart}
-              className="tft-btn-primary py-3 px-6 flex items-center justify-center gap-2 text-base font-bold cursor-pointer"
-            >
-              <Swords className="w-5 h-5" />
-              <span>8인 대전 시작하기</span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                data-testid="open-create-room-btn"
-                onClick={() => setMode('create')}
-                className="tft-btn-gold py-2.5 px-4 flex items-center justify-center gap-1.5 text-sm font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>멀티 방 만들기</span>
-              </button>
-              <button
-                type="button"
-                data-testid="open-join-room-btn"
-                onClick={() => {
-                  onRefreshRooms();
-                  setMode('join');
-                }}
-                className="py-2.5 px-4 bg-[#29251d] border border-[#6c5836] hover:border-[#b69a61] text-[#e6f0f8] flex items-center justify-center gap-1.5 text-sm font-bold cursor-pointer"
-              >
-                <Users className="w-4 h-4 text-[#c8aa6e]" />
-                <span>방 참가하기</span>
-              </button>
-            </div>
-          </>
-        )}
-
-        {mode === 'create' && (
-          <div className="flex flex-col gap-3 p-3.5 bg-[#15130f] border border-[#4d432e]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#ffd452]">멀티플레이 방 생성</span>
-              <button
-                type="button"
-                onClick={() => setMode('menu')}
-                className="text-xs text-[#9eb0c2] hover:text-white cursor-pointer"
-              >
-                ← 뒤로
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label htmlFor="mp-room-name" className="text-[11px] text-[#b4c4d4]">
-                방 이름
-              </label>
-              <input
-                id="mp-room-name"
-                type="text"
-                maxLength={24}
-                value={roomName}
-                onChange={(e) => setRoomName(e.target.value)}
-                placeholder={`${playerName.trim() || '전략가'}의 방`}
-                className="px-3 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm text-[#f4ebd8]"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="mp-max-players" className="text-[11px] text-[#b4c4d4]">
-                  최대 인원
-                </label>
-                <select
-                  id="mp-max-players"
-                  value={maxPlayers}
-                  onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                  className="px-2.5 py-2 bg-[#15130f] border border-[#4d432e] text-sm text-[#f4ebd6]"
-                >
-                  {[2, 4, 6, 8].map((n) => (
-                    <option key={n} value={n}>
-                      {n}명
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-[#b4c4d4]">공개 여부</span>
-                <button
-                  type="button"
-                  onClick={() => setIsPublic((v) => !v)}
-                  className="px-2.5 py-2 bg-[#15130f] border text-sm font-semibold cursor-pointer"
-                  style={{
-                    borderColor: isPublic ? '#b69a61' : '#c8aa6e',
-                    color: isPublic ? '#7df7ed' : '#ffd452',
-                  }}
-                >
-                  {isPublic ? '공개 방' : '코드 비공개'}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              data-testid="confirm-create-room-btn"
-              onClick={handleCreate}
-              className="tft-btn-primary py-2.5 text-sm font-bold cursor-pointer"
-            >
-              방 생성하고 대기실 입장
-            </button>
-          </div>
-        )}
-
-        {mode === 'join' && (
-          <div className="flex flex-col gap-3 p-3.5 bg-[#15130f] border border-[#4d432e]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#c8aa6e]">방 코드로 참가</span>
-              <button
-                type="button"
-                onClick={() => setMode('menu')}
-                className="text-xs text-[#9eb0c2] hover:text-white cursor-pointer"
-              >
-                ← 뒤로
-              </button>
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                maxLength={6}
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                placeholder="6자리 코드"
-                className="flex-1 px-3 py-2 bg-[#15130f] border border-[#4d432e] focus:border-[#b69a61] focus:outline-none text-sm font-num tracking-[0.18em] text-[#ffd452] uppercase"
-              />
-              <button
-                type="button"
-                data-testid="confirm-join-room-btn"
-                onClick={handleJoin}
-                className="tft-btn-primary px-5 py-2 text-sm font-bold cursor-pointer"
-              >
-                참가
-              </button>
-            </div>
-
-            <div className="h-px bg-[#403725]" />
-
-            <div className="flex items-center justify-between text-[11px] text-[#b4c4d4]">
-              <span className="font-bold">공개 대기방 ({publicRooms.length})</span>
-              <button
-                type="button"
-                onClick={onRefreshRooms}
-                className="flex items-center gap-1 hover:text-[#c8aa6e] cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>새로고침</span>
-              </button>
-            </div>
-
-            <div className="max-h-36 overflow-y-auto flex flex-col gap-1.5">
-              {publicRooms.length === 0 ? (
-                <div className="py-3 text-center text-[11px] text-[#6c8299]">
-                  현재 열려 있는 공개 대기방이 없습니다.
-                </div>
-              ) : (
-                publicRooms.map((r) => (
-                  <div
-                    key={r.code}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#15130f] border border-[#4d432e]"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#f4ebd6] truncate">{r.name}</div>
-                      <div className="text-[10px] text-[#8fa4b8]">
-                        방장 {r.hostName} · {r.playerCount}/{r.maxPlayers}명 ·{' '}
-                        <span className="font-num text-[#ffd452]">{r.code}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onJoinRoom(r.code)}
-                      className="px-3 py-1 bg-[#30291b] border border-[#b69a61] text-[11px] font-bold text-[#f2e5c5] hover:brightness-115 shrink-0 cursor-pointer"
-                    >
-                      참가
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="text-[11px] text-[#90a3b6] text-center leading-relaxed">
-          단축키: D 리롤 · F XP 구매 · W 배치/대기석 · E 판매 · Space 내 보드 · R 카메라 · P 일시정지
-        </div>
-      </div>
-    </div>
+    <button
+      type="button"
+      data-testid="fullscreen-btn"
+      onClick={(e) => {
+        e.currentTarget.blur();
+        toggle();
+      }}
+      aria-label={isFs ? '전체화면 종료' : '전체화면'}
+      title={isFs ? '전체화면 종료' : '전체화면'}
+      className={className}
+    >
+      {isFs ? (
+        <Minimize2 className="w-3.5 h-3.5 text-[#c8aa6e]" />
+      ) : (
+        <Maximize2 className="w-3.5 h-3.5 text-[#c8aa6e]" />
+      )}
+    </button>
   );
 }
 
@@ -300,61 +49,34 @@ interface CarouselOverlayProps {
   onPickCarousel: (offerId: string) => void;
 }
 
-export function CarouselOverlay({ hud, onPickCarousel }: CarouselOverlayProps) {
+export function CarouselOverlay({ hud }: CarouselOverlayProps) {
+  const remaining = hud.carouselOffers.filter((offer) => !offer.taken).length;
+  const waiting = hud.carouselReleaseIn > 0;
   return (
-    <div className="fixed inset-x-0 top-14 bottom-[148px] z-20 pointer-events-none flex flex-col justify-between items-center py-1 px-4">
-      <div className="tft-frame px-5 py-1.5 text-center">
-        <div className="text-xs font-bold text-[#ffd452]">1-1 공동 선택 (초밥집)</div>
-        <div className="text-xs font-bold text-[#f7f0e1] mt-0.5">
-          원하는 챔피언 + 아이템을 클릭하여 선택하세요!
+    <div className="fixed inset-x-0 top-9 z-20 pointer-events-none flex flex-col items-center">
+      <div
+        className="flex flex-col items-center px-8 sm:px-12 py-1.5 text-center"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(10,9,7,0) 0%, rgba(10,9,7,0.88) 16%, rgba(10,9,7,0.88) 84%, rgba(10,9,7,0) 100%)',
+          borderTop: '1px solid rgba(200,170,110,0.45)',
+          borderBottom: '1px solid rgba(200,170,110,0.45)',
+        }}
+      >
+        <div className="flex items-center gap-2 text-[13px] font-bold text-[#f7e9c8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+          <Swords className="w-4 h-4 text-[#c8aa6e]" />
+          <span>{hud.stageLabel} 공동 선택</span>
         </div>
-      </div>
-
-      <div className="tft-frame p-1.5 grid grid-cols-4 sm:grid-cols-8 gap-1 pointer-events-auto max-w-[680px] w-full">
-        {hud.carouselOffers.map((offer) => {
-          const def = CHAMPIONS[offer.champId];
-          const item = ITEMS[offer.itemId];
-          if (!def || !item) return null;
-          return (
-            <button
-              key={offer.id}
-              type="button"
-              disabled={offer.taken}
-              onClick={() => onPickCarousel(offer.id)}
-              className="relative flex flex-col overflow-hidden bg-[#0c1927] hover:brightness-120 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-              style={{ border: `2px solid ${TIER_COLORS[def.cost]}` }}
-            >
-              <div className="relative aspect-square w-full overflow-hidden">
-                <ChampionPortrait champId={def.id} className="w-full h-full" />
-                <span
-                  className="absolute top-0.5 right-0.5 w-6 h-6 flex items-center justify-center text-[9px] font-bold overflow-hidden"
-                  style={{
-                    background: '#091420',
-                    color: item.color,
-                    border: `1px solid ${item.color}`,
-                  }}
-                >
-                  {item.iconUrl ? (
-                    <img src={item.iconUrl} alt={item.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                  ) : (
-                    '◆'
-                  )}
-                </span>
-                {offer.taken && (
-                  <div className="absolute inset-0 bg-black/65 flex items-center justify-center text-[10px] font-bold text-[#f0d797]">
-                    선택됨
-                  </div>
-                )}
-              </div>
-              <div className="px-1 py-1 text-center leading-tight">
-                <div className="text-[10px] font-bold text-[#f0e6d2] truncate">{def.name}</div>
-                <div className="text-[9px] truncate" style={{ color: item.color }}>
-                  {item.name}
-                </div>
-              </div>
-            </button>
-          );
-        })}
+        <div className="text-[10px] font-semibold text-[#c8b894] mt-0.5">
+          체력이 낮은 순서대로 출전 · 챔피언과 아이템 각각 지급 (챔피언은 대기석, 아이템은 아이템 칸) · 남은 기물 {remaining}개
+        </div>
+        <div
+          data-testid="carousel-order-status"
+          className="text-[10px] font-bold mt-0.5"
+          style={{ color: waiting ? '#ffd27a' : '#7ff0b0' }}
+        >
+          {hud.carouselOrderText ?? (waiting ? `${Math.ceil(hud.carouselReleaseIn)}초 후 출전` : '출전 중')}
+        </div>
       </div>
     </div>
   );
@@ -363,48 +85,67 @@ export function CarouselOverlay({ hud, onPickCarousel }: CarouselOverlayProps) {
 interface AugmentModalProps {
   hud: GameHudSnapshot;
   onChooseAugment: (augmentId: string) => void;
+  onRerollAugment?: (slotIndex?: number) => void;
 }
 
-export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
+export function AugmentModal({ hud, onChooseAugment, onRerollAugment }: AugmentModalProps) {
+  const choiceTier = hud.augmentChoices[0]?.tier;
+  const choiceTierLabel = choiceTier === 'prismatic' ? '프리즘' : choiceTier === 'gold' ? '골드' : choiceTier === 'silver' ? '실버' : '';
   return (
-    <div className="fixed inset-0 z-[60] overflow-y-auto flex items-start sm:items-center justify-center p-2 sm:p-4 bg-[#070f18]/80 pointer-events-auto">
-      <div className="max-w-3xl w-full flex flex-col gap-4 sm:gap-5 items-center py-3">
+    <div className="augment-backdrop fixed inset-0 z-[60] overflow-y-auto flex items-start justify-center pointer-events-auto safe-pad">
+      <div className="max-w-3xl w-full flex flex-col gap-3 sm:gap-5 items-center py-2 my-auto">
         <div className="text-center">
-          <div className="text-xs font-bold text-[#c8aa6e]">{hud.stageLabel} 증강 선택</div>
-          <h2 className="text-2xl font-bold text-[#f4e8ce] mt-1">원하는 증강체 1개를 선택하세요</h2>
+          <div className="text-[11px] sm:text-xs font-bold tracking-[0.2em] text-[#c9b7ff] uppercase">{hud.stageLabel} · AUGMENT</div>
+          <h2 className="font-display text-xl sm:text-3xl font-bold text-[#fff6e4] mt-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">Choose One</h2>
+          <div className="text-[10px] sm:text-xs text-[#c8b8e8] mt-0.5">{choiceTierLabel} 증강 1개를 선택하세요 (슬롯별 1회 새로고침)</div>
+          {onRerollAugment && hud.augmentRerolls > 0 && (
+            <button
+              type="button"
+              data-testid="augment-reroll-btn"
+              onClick={() => onRerollAugment(undefined)}
+              className="mt-2 px-3 py-1 text-[11px] font-bold bg-[#241a3a] border border-[#8a6fe0] text-[#d9c8ff] hover:brightness-115 cursor-pointer"
+            >
+              {`전체 새로고침 (보너스 ${hud.augmentRerolls}회)`}
+            </button>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 w-full">
-          {hud.augmentChoices.map((aug) => {
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 w-full">
+          {hud.augmentChoices.map((aug, slotIdx) => {
             const isPrismatic = aug.tier === 'prismatic';
+            const slotRerollsLeft = hud.augmentSlotRerolls?.[slotIdx] ?? 0;
             const frameGlow = isPrismatic
-              ? '0 0 22px rgba(109, 245, 239, 0.32), 0 0 12px rgba(217, 120, 255, 0.28)'
+              ? '0 0 26px rgba(160, 110, 255, 0.45), 0 0 14px rgba(109, 245, 239, 0.3)'
               : aug.tier === 'gold'
                 ? '0 0 18px rgba(240, 196, 86, 0.24)'
                 : '0 0 14px rgba(184, 196, 212, 0.16)';
+            const effectLines = describeAugmentEffects(aug.effects);
             return (
-              <button
-                key={aug.id}
-                type="button"
-                onClick={() => onChooseAugment(aug.id)}
-                aria-label={`${aug.name} 증강 선택`}
-                className="tft-frame p-4 sm:p-5 min-h-[220px] flex flex-col items-center text-center gap-3 hover:-translate-y-1 transition-transform cursor-pointer touch-manipulation"
+              <div key={`${slotIdx}-${aug.id}`} className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChooseAugment(aug.id)}
+                  aria-label={`${aug.name} 증강 선택`}
+                  className={`augment-card w-full flex-1 ${isPrismatic ? 'augment-card-prismatic' : aug.tier === 'gold' ? 'augment-card-gold' : 'augment-card-silver'} p-3 sm:p-5 min-h-[150px] sm:min-h-[230px] flex flex-col items-center text-center gap-2 sm:gap-3 hover:-translate-y-1.5 transition-transform cursor-pointer touch-manipulation`}
                 style={{
-                  borderColor: aug.color,
                   boxShadow: frameGlow,
+                  backgroundImage: `linear-gradient(rgba(8, 6, 20, 0.42), rgba(8, 6, 20, 0.6)), url(${AUGMENT_CARD_BG_URL})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  backgroundRepeat: 'no-repeat',
                 }}
               >
                 <div
-                  className="w-20 h-20 flex items-center justify-center text-2xl font-bold overflow-hidden p-0.5"
+                  className="augment-icon-frame w-14 h-14 sm:w-20 sm:h-20 flex items-center justify-center text-2xl font-bold overflow-hidden p-0.5"
                   style={{
                     clipPath: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
                     background: isPrismatic
-                      ? 'linear-gradient(135deg, #5ef5ef, #d978ff, #ffe066)'
+                      ? 'linear-gradient(135deg, #f4f0ff, #b78cff 30%, #6ff3ff 55%, #ff8ef0 78%, #ffe066)'
                       : aug.color,
                   }}
                 >
                   <div
-                    className="w-full h-full flex items-center justify-center overflow-hidden bg-[#0a1420]"
+                    className="w-full h-full flex items-center justify-center overflow-hidden bg-[#0a0618]"
                     style={{
                       clipPath: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
                     }}
@@ -416,13 +157,45 @@ export function AugmentModal({ hud, onChooseAugment }: AugmentModalProps) {
                     )}
                   </div>
                 </div>
-                <div className="text-base font-bold text-[#f5ecd6]">{aug.name}</div>
-                <div className="text-xs text-[#aebfd1] leading-relaxed">{aug.desc}</div>
-                <div className="text-[11px] font-bold text-[#f0d797] mt-auto">선택하기</div>
-                <div className="text-[11px] font-bold mt-auto pt-2" style={{ color: aug.color }}>
-                  {isPrismatic ? '프리즘 등급' : aug.tier === 'gold' ? '골드 등급' : '실버 등급'}
+                <div className="font-display text-sm sm:text-lg font-bold text-[#fff8ea] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{aug.name}</div>
+                <div className="text-[11px] sm:text-xs text-[#d4cbe8] leading-relaxed">{aug.desc}</div>
+                {effectLines.length > 0 && (
+                  <div
+                    data-testid="augment-effect-summary"
+                    className="mt-auto flex flex-wrap justify-center gap-1 pt-1"
+                  >
+                    {effectLines.slice(0, 6).map((line) => (
+                      <span
+                        key={line}
+                        className="px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold leading-none border"
+                        style={{
+                          background: 'rgba(14, 8, 30, 0.82)',
+                          borderColor: 'rgba(180, 150, 255, 0.45)',
+                          color: isPrismatic ? '#9ff8ff' : '#ffe08a',
+                        }}
+                      >
+                        {line}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase pt-1" style={{ color: isPrismatic ? '#d7b8ff' : aug.color }}>
+                  {isPrismatic ? 'Prismatic · 프리즘 등급' : aug.tier === 'gold' ? 'Gold · 골드 등급' : 'Silver · 실버 등급'}
                 </div>
               </button>
+                {onRerollAugment && (
+                  <button
+                    type="button"
+                    data-testid={`augment-reroll-slot-${slotIdx}`}
+                    disabled={slotRerollsLeft <= 0}
+                    onClick={() => onRerollAugment(slotIdx)}
+                    className="w-full py-1.5 px-3 text-[11px] font-bold flex items-center justify-center gap-1.5 bg-[#1b142c]/95 border border-[#7c65c9] text-[#dfd1ff] hover:brightness-115 cursor-pointer disabled:opacity-35 disabled:cursor-default transition-opacity"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {slotRerollsLeft > 0 ? `새로고침 (${slotRerollsLeft})` : '사용 완료'}
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -455,9 +228,9 @@ export function PauseModal({
   onTitle,
 }: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070706]/75">
-      <div className="tft-frame w-full max-w-sm p-6 flex flex-col gap-3 text-center">
-        <h2 className="text-xl font-bold text-[#f4e8ce]">일시정지</h2>
+    <div className="fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-[#070706]/75 safe-pad">
+      <div className="tft-frame w-full max-w-sm my-auto p-4 sm:p-6 flex flex-col gap-2.5 sm:gap-3 text-center">
+        <h2 className="text-lg sm:text-xl font-bold text-[#f4e8ce]">일시정지</h2>
         <div className="grid grid-cols-3 gap-1.5">
           <button type="button" onClick={onToggleMute} className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer">
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -485,6 +258,12 @@ export function PauseModal({
         >
           로비로 돌아가기
         </button>
+        <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] text-[#9eb0c2]">
+          <span><kbd className="font-num px-1 bg-black/50 border border-white/20 rounded-[2px] text-[#f0d797]">F</kbd> 경험치</span>
+          <span><kbd className="font-num px-1 bg-black/50 border border-white/20 rounded-[2px] text-[#f0d797]">D</kbd> 새로고침</span>
+          <span><kbd className="font-num px-1 bg-black/50 border border-white/20 rounded-[2px] text-[#f0d797]">W</kbd> 배치/이동</span>
+          <span><kbd className="font-num px-1 bg-black/50 border border-white/20 rounded-[2px] text-[#f0d797]">E</kbd> 판매</span>
+        </div>
       </div>
     </div>
   );
@@ -500,18 +279,29 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
   if (!eg) return null;
 
   return (
-    <div className={`fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070706]/80 ${eg.victory ? 'victory-backdrop' : ''}`}>
-      <div className={`tft-frame w-full max-w-md p-7 flex flex-col gap-5 text-center ${eg.victory ? 'victory-card' : ''}`}>
+    <div className={`fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-[#070706]/80 safe-pad ${eg.victory ? 'victory-backdrop' : ''}`}>
+      <div className={`tft-frame w-full max-w-md my-auto p-5 sm:p-7 flex flex-col gap-3 sm:gap-5 text-center ${eg.victory ? 'victory-card' : ''}`}>
         <div className="flex flex-col items-center gap-2">
           {eg.victory ? (
             <Crown className="w-12 h-12 text-[#ffd452] victory-crown" />
+          ) : eg.top4 ? (
+            <Trophy className="w-11 h-11 text-[#ffd452]" />
           ) : (
             <Trophy className="w-11 h-11 text-[#c8aa6e]" />
           )}
-          <div className="text-xs font-bold text-[#c8aa6e]">최종 순위 #{eg.placement}</div>
+          <div className="text-xs font-bold text-[#c8aa6e]">최종 순위 #{eg.placement} / 8</div>
           <h2 className="text-2xl font-bold text-[#f5ebd6]">
-            {eg.victory ? '최종 우승!' : '대전 종료'}
+            {eg.victory ? '최종 우승!' : eg.top4 ? '상위 4위 달성!' : '대전 종료'}
           </h2>
+          {eg.top4 && (
+            <div
+              data-testid="gameover-top4"
+              className="px-2.5 py-1 text-[10px] font-bold border"
+              style={{ background: 'rgba(255,212,82,0.14)', borderColor: '#ffd452', color: '#ffe08a' }}
+            >
+              {eg.victory ? '우승 · TOP 4' : 'TOP 4 진출 달성'}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -531,6 +321,29 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
           </div>
         </div>
 
+        {hud.standings.length > 0 && (
+          <div data-testid="final-standings" className="bg-[#10100d] border border-[#403725] p-2 flex flex-col gap-1 text-left">
+            <div className="text-[9px] tracking-[0.14em] uppercase text-[#8fa1b5] px-0.5 pb-0.5">최종 순위표</div>
+            {hud.standings.map((s) => (
+              <div
+                key={`${s.placement}-${s.id}`}
+                data-testid={`standing-${s.placement}`}
+                className={`flex items-center justify-between gap-2 px-1.5 py-1 text-[10px] ${
+                  s.isHuman ? 'bg-[#c8aa6e]/15 border border-[#c8aa6e]/60' : 'bg-white/[0.02] border border-white/[0.04]'
+                } ${s.eliminated && !s.isHuman ? 'opacity-55' : ''}`}
+              >
+                <span className="font-num font-bold text-[#f0d797] w-6">#{s.placement}</span>
+                <span className="flex-1 truncate text-[#efe7d6]">
+                  {s.name}
+                  {s.isHuman ? ' (나)' : ''}
+                  {s.placement <= 4 ? ' · TOP 4' : ''}
+                </span>
+                <span className="font-num font-semibold text-[#9fd8ff]">{s.hp} HP</span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <button
           type="button"
           data-start="true"
@@ -541,6 +354,27 @@ export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
           <span>다시 도전하기</span>
         </button>
       </div>
+    </div>
+  );
+}
+
+export function RotateHint() {
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return null;
+  return (
+    <div className="rotate-hint fixed inset-0 z-[100] flex-col items-center justify-center gap-3 bg-[#050505]/92 px-6 text-center backdrop-blur-sm">
+      <Smartphone className="w-12 h-12 text-[#c8aa6e] rotate-90" />
+      <div className="text-base font-bold text-[#f4e8ce]">가로 모드를 권장합니다</div>
+      <div className="text-xs text-[#9eb0c2] leading-relaxed">
+        휴대폰을 가로로 돌리면 전장과 상점이 한 화면에 맞게 표시됩니다.
+      </div>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        className="mt-2 px-4 py-2 text-xs font-bold rounded-sm border border-[#c8aa6e]/70 bg-[#182433] text-[#f4e8ce] active:scale-95 cursor-pointer"
+      >
+        세로로 계속하기
+      </button>
     </div>
   );
 }

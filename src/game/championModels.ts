@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { CHAMPIONS, DEFAULT_CHAMPION_ID } from './data';
+import {
+  DEFAULT_PENGU_CUSTOMIZATION,
+  PenguCustomization,
+  getPenguAuraPreset,
+  getPenguSkinPreset,
+  getPenguStarScale,
+} from './penguCustomization';
 import { loadChampionModelGroup } from './sknLoader';
+
+export type ChampionAnimState = 'idle' | 'run' | 'attack' | 'cast' | 'death';
 
 export interface ChampionRig {
   root: THREE.Group;
@@ -11,14 +20,72 @@ export interface ChampionRig {
   baseRingMat: THREE.MeshStandardMaterial;
   hitFlashMats: THREE.MeshStandardMaterial[];
   baseScale: number;
+  headY: number;
   hasRealModel: boolean;
+  hasRealAnimation: boolean;
+  mixer?: THREE.AnimationMixer;
+  actions?: Partial<Record<ChampionAnimState, THREE.AnimationAction>>;
+  activeAction?: ChampionAnimState;
+  playAction: (state: ChampionAnimState, fadeSeconds?: number) => void;
   setFlash: (amount: number) => void;
+  setTint: (hex: number, intensity: number) => void;
+}
+
+const ANIM_CLIP_PATTERNS: Record<ChampionAnimState, RegExp> = {
+  idle: /(idle|stand|breath)/i,
+  run: /(run|walk|move)/i,
+  attack: /(attack|auto|slash|strike|shoot)/i,
+  cast: /(spell|cast|ult|skill|channel|ewarpattack|demonwindup|roar|ability|activation|[qwer]activate|[qwer]dash|attack2|attack02)/i,
+  death: /(death|die|dead)/i,
+};
+
+function bindGlbActions(
+  mixer: THREE.AnimationMixer,
+  clips: THREE.AnimationClip[],
+): Partial<Record<ChampionAnimState, THREE.AnimationAction>> {
+  const actions: Partial<Record<ChampionAnimState, THREE.AnimationAction>> = {};
+  for (const state of Object.keys(ANIM_CLIP_PATTERNS) as ChampionAnimState[]) {
+    const matches = clips.filter(
+      (c) =>
+        ANIM_CLIP_PATTERNS[state].test(c.name) &&
+        (state === 'idle' || !/(toidle|intoidle|spell_exit|traitactivation)/i.test(c.name)),
+    );
+    const clip =
+      state === 'cast'
+        ? matches.find((c) => /_spell$/i.test(c.name)) ??
+          matches.find((c) => /spell1a|spell1$|spell$/i.test(c.name)) ??
+          matches.find((c) => /spell_loop/i.test(c.name)) ??
+          matches.find((c) => /spell_intro/i.test(c.name)) ??
+          matches.find((c) => /spell2/i.test(c.name)) ??
+          matches.find((c) => /ewarpattack01/i.test(c.name)) ??
+          matches[0]
+        : matches[0];
+    if (!clip) continue;
+    const action = mixer.clipAction(clip);
+    if (state === 'idle' || state === 'run') {
+      action.setLoop(THREE.LoopRepeat, Infinity);
+    } else if (state === 'death') {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    } else {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = false;
+    }
+    actions[state] = action;
+  }
+  if (!actions.idle && clips.length > 0) {
+    const fallback = mixer.clipAction(clips[0]);
+    fallback.setLoop(THREE.LoopRepeat, Infinity);
+    actions.idle = fallback;
+  }
+  return actions;
 }
 
 const STAR_RING_COLORS: Record<number, { color: number; metalness: number; roughness: number; emissive: number }> = {
   1: { color: 0xb07a42, metalness: 0.72, roughness: 0.36, emissive: 0x000000 },
   2: { color: 0xdce6f2, metalness: 0.9, roughness: 0.2, emissive: 0x1d354d },
   3: { color: 0xffd25a, metalness: 0.95, roughness: 0.14, emissive: 0x704900 },
+  4: { color: 0xfff0a8, metalness: 0.98, roughness: 0.1, emissive: 0x9a5f00 },
 };
 
 function makeMat(
@@ -43,9 +110,26 @@ function addShadow(mesh: THREE.Mesh, cast = true, receive = true): THREE.Mesh {
   return mesh;
 }
 
+// Champions are rendered at real TFT board scale: tall, readable silhouettes that fill the hex.
+const PROC_MODEL_SCALE = 1.24;
+
+export function getChampionBaseScale(def: { isPvE?: boolean; archetype: string }, star: 1 | 2 | 3 | 4): number {
+  return def.isPvE
+    ? def.archetype === 'golem'
+      ? 1.12
+      : 0.84
+    : star === 1
+      ? 1.0
+      : star === 2
+        ? 1.14
+        : star === 3
+          ? 1.28
+          : 1.42;
+}
+
 export function buildChampionRig(
   champId: string,
-  star: 1 | 2 | 3,
+  star: 1 | 2 | 3 | 4,
   team: 'player' | 'enemy',
   contactShadowTex: THREE.Texture,
 ): ChampionRig {
@@ -55,24 +139,16 @@ export function buildChampionRig(
   const root = new THREE.Group();
   root.userData = { champId, star, team };
 
-  const baseScale = def.isPvE
-    ? def.archetype === 'golem'
-      ? 1.15
-      : 0.78
-    : star === 1
-      ? 1.0
-      : star === 2
-        ? 1.16
-        : 1.34;
+  const baseScale = getChampionBaseScale(def, star);
 
-  // Soft radial contact shadow disc
+  // Soft radial contact shadow disc (anchored firmly against the sunlit dirt clearing)
   const shadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowTex,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.68,
     depthWrite: false,
   });
-  const shadowDisc = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), shadowMat);
+  const shadowDisc = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.02;
   root.add(shadowDisc);
@@ -84,7 +160,7 @@ export function buildChampionRig(
     metalness: sr.metalness,
     roughness: sr.roughness,
     emissive: sr.emissive,
-    emissiveIntensity: star === 3 ? 0.65 : star === 2 ? 0.3 : 0,
+    emissiveIntensity: star >= 3 ? 0.65 : star === 2 ? 0.3 : 0,
   });
   // Character feet sit directly on the board hex, as in TFT.
   const body = new THREE.Group();
@@ -93,7 +169,7 @@ export function buildChampionRig(
 
   const primaryMat = makeMat(pal.primary, 0.68, 0.18);
   const armorMat = makeMat(pal.secondary, 0.28, 0.78);
-  const accentMat = makeMat(pal.accent, 0.24, 0.85, pal.glow, star === 3 ? 0.28 : 0.08);
+  const accentMat = makeMat(pal.accent, 0.24, 0.85, pal.glow, star >= 3 ? 0.28 : 0.08);
   const skinMat = makeMat(pal.skin, 0.72, 0.04);
   const weaponMat = makeMat(pal.weapon, 0.18, 0.88, pal.glow, 0.2);
   const glowMat = makeMat(pal.glow, 0.18, 0.1, pal.glow, 1.35);
@@ -439,14 +515,33 @@ export function buildChampionRig(
     body.add(weaponPivot);
   }
 
-  // 3-star radiant crown halo floating above champion
-  if (star === 3 && !def.isPvE) {
-    const starCrown = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.04, 8, 6), baseRingMat);
+  // 3-star radiant crown halo (and 4-star double prismatic-gold crown) floating above champion
+  if (star >= 3 && !def.isPvE) {
+    const starCrown = new THREE.Mesh(
+      new THREE.TorusGeometry(star >= 4 ? 0.4 : 0.32, star >= 4 ? 0.052 : 0.04, 8, 6),
+      baseRingMat,
+    );
     starCrown.rotation.x = Math.PI / 2;
     starCrown.position.y = 1.9;
+    if (star >= 4) {
+      const innerCrown = new THREE.Mesh(
+        new THREE.TorusGeometry(0.24, 0.036, 8, 6),
+        makeMat('#7cf5f0', 0.12, 0.4, '#7cf5f0', 0.9),
+      );
+      innerCrown.position.z = -0.14;
+      starCrown.add(innerCrown);
+    }
     body.add(starCrown);
     if (!haloMesh) haloMesh = starCrown;
   }
+
+  // Wrap the procedural fallback parts so they can be scaled up to match the real .skn model size.
+  const procGroup = new THREE.Group();
+  const procKids = [...body.children];
+  for (const child of procKids) procGroup.add(child);
+  if (haloMesh && star >= 3 && !def.isPvE) body.add(haloMesh);
+  procGroup.scale.setScalar(PROC_MODEL_SCALE);
+  body.add(procGroup);
 
   root.scale.setScalar(baseScale);
 
@@ -465,7 +560,34 @@ export function buildChampionRig(
     baseRingMat,
     hitFlashMats,
     baseScale,
+    headY: def.cost === 7 ? 4.2 : def.isPvE && def.archetype === 'minion' ? 2.4 : 3.55,
     hasRealModel: false,
+    hasRealAnimation: false,
+    playAction: (state: ChampionAnimState, fadeSeconds = 0.15) => {
+      if (!rig.actions) return;
+      const targetState: ChampionAnimState = rig.actions[state]
+        ? state
+        : state === 'cast' && rig.actions.attack
+          ? 'attack'
+          : state === 'death'
+            ? state
+            : 'idle';
+      const next = rig.actions[targetState];
+      if (!next) return;
+      if (rig.activeAction === targetState) {
+        if (targetState === 'idle' || targetState === 'run' || targetState === 'death') return;
+        if (next.isRunning()) return;
+      }
+      const prev = rig.activeAction ? rig.actions[rig.activeAction] : undefined;
+      next.reset();
+      next.setEffectiveTimeScale(1);
+      next.setEffectiveWeight(1);
+      next.play();
+      if (prev && prev !== next) {
+        prev.crossFadeTo(next, fadeSeconds, true);
+      }
+      rig.activeAction = targetState;
+    },
     setFlash: (amount: number) => {
       const list = rig.hasRealModel ? realHitMats : hitFlashMats;
       for (const m of list) {
@@ -484,20 +606,38 @@ export function buildChampionRig(
         }
       }
     },
+    setTint: (hex: number, intensity: number) => {
+      const list = rig.hasRealModel ? realHitMats : hitFlashMats;
+      for (const m of list) {
+        if (intensity > 0.01) {
+          m.emissive.setHex(hex);
+          m.emissiveIntensity = intensity;
+        } else {
+          const orig = baseEmissives.get(m);
+          if (orig) {
+            m.emissive.setHex(orig.color);
+            m.emissiveIntensity = orig.intensity;
+          } else {
+            m.emissive.setHex(0x000000);
+            m.emissiveIntensity = 0;
+          }
+        }
+      }
+    },
   };
 
-  // Asynchronously load the REAL Riot .skn 3D mesh + textures for this champion
-  const targetH = def.cost === 7 ? 2.15 : def.isPvE && def.archetype === 'golem' ? 1.85 : def.isPvE ? 1.18 : 1.72;
+  // Asynchronously load the REAL Riot .skn / modelviewer.lol 3D mesh + textures for this champion
+  const targetH = def.cost === 7 ? 2.05 : def.isPvE && def.archetype === 'golem' ? 1.85 : def.isPvE ? 1.15 : 1.58;
   loadChampionModelGroup(def.apiName, targetH, pal.primary).then((loaded) => {
     if (!loaded) return;
-    const keepHalo = star === 3 && !def.isPvE ? haloMesh : undefined;
-    while (body.children.length > 0) {
-      const child = body.children.pop()!;
+    const keepHalo = star >= 3 && !def.isPvE ? haloMesh : undefined;
+    const removeList = [...body.children];
+    for (const child of removeList) {
       if (child === keepHalo) continue;
       body.remove(child);
     }
     if (keepHalo) {
-      keepHalo.position.y = targetH + 0.25;
+      keepHalo.position.y = targetH + 0.3;
       body.add(keepHalo);
     }
 
@@ -514,10 +654,139 @@ export function buildChampionRig(
     body.add(loaded.group);
 
     realHitMats.push(...loaded.materials);
+    rig.headY = Math.max(targetH + 0.68, Math.min(loaded.topY + 0.72, targetH * 1.55));
     rig.hasRealModel = true;
+
+    if (loaded.animations && loaded.animations.length > 0) {
+      const mixer = new THREE.AnimationMixer(loaded.group);
+      const actions = bindGlbActions(mixer, loaded.animations);
+      if (Object.keys(actions).length > 0) {
+        rig.mixer = mixer;
+        rig.actions = actions;
+        rig.hasRealAnimation = true;
+        rig.playAction('idle', 0);
+      }
+    }
   });
 
   return rig;
+}
+
+export function applyTacticianCustomization(group: THREE.Group, config: PenguCustomization): void {
+  group.userData.penguConfig = config;
+  const visual = group.userData.penguVisual as THREE.Group | undefined;
+  const extras = group.userData.penguExtras as THREE.Group | undefined;
+  const topY = typeof group.userData.penguTopY === 'number' ? group.userData.penguTopY : 1.28;
+  const skin = getPenguSkinPreset(config.skin);
+  const aura = getPenguAuraPreset(config.aura);
+  const starScale = getPenguStarScale(config.star);
+
+  group.scale.setScalar(starScale);
+
+  // Tint real .skn or procedural body meshes cleanly
+  if (visual) {
+    const tintColor = new THREE.Color(skin.tint);
+    const emissiveColor = new THREE.Color(skin.emissive);
+    visual.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.color.copy(tintColor);
+          m.emissive.copy(emissiveColor);
+          m.emissiveIntensity = skin.emissiveIntensity;
+          m.metalness = skin.metalness;
+          m.roughness = skin.roughness;
+          m.needsUpdate = true;
+        }
+      }
+    });
+  }
+
+  // Rebuild real 3D aura ring & crown/halo accessories cleanly
+  if (extras) {
+    while (extras.children.length > 0) {
+      const child = extras.children.pop()!;
+      child.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          const m = o as THREE.Mesh;
+          m.geometry?.dispose?.();
+          const mat = m.material;
+          if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+          else mat?.dispose?.();
+        }
+      });
+    }
+
+    if (config.aura !== 'none') {
+      const ringGeo = new THREE.RingGeometry(0.62, 0.78, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(aura.color),
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.04;
+      ring.name = 'pengu_aura_ring';
+      extras.add(ring);
+
+      if (aura.secondary || config.star >= 3) {
+        const outerGeo = new THREE.RingGeometry(0.84, 0.9, 32);
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(aura.secondary ?? '#ffd452'),
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const outer = new THREE.Mesh(outerGeo, outerMat);
+        outer.rotation.x = -Math.PI / 2;
+        outer.position.y = 0.045;
+        outer.name = 'pengu_aura_outer';
+        extras.add(outer);
+      }
+    }
+
+    if (config.accessory === 'crown') {
+      const crownGroup = new THREE.Group();
+      crownGroup.name = 'pengu_acc_crown';
+      crownGroup.position.y = topY + 0.08;
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xffd452,
+        metalness: 0.92,
+        roughness: 0.18,
+        emissive: 0x704900,
+        emissiveIntensity: 0.25,
+      });
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.14, 6), goldMat);
+      crownGroup.add(band);
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), goldMat);
+        tip.position.set(Math.cos(a) * 0.16, 0.12, Math.sin(a) * 0.16);
+        crownGroup.add(tip);
+      }
+      extras.add(crownGroup);
+    } else if (config.accessory === 'halo') {
+      const haloGeo = new THREE.TorusGeometry(0.32, 0.035, 10, 32);
+      const haloMat = new THREE.MeshStandardMaterial({
+        color: 0xc2f8ff,
+        emissive: 0x7c5cff,
+        emissiveIntensity: 1.1,
+        metalness: 0.6,
+        roughness: 0.15,
+      });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = topY + 0.24;
+      halo.name = 'pengu_acc_halo';
+      extras.add(halo);
+    }
+  }
 }
 
 // Royal Knight Penguin Tactician (loads real petpenguknight .skn model asynchronously)
@@ -537,6 +806,13 @@ export function buildTacticianRig(contactShadowTex: THREE.Texture): THREE.Group 
 
   const visual = new THREE.Group();
   group.add(visual);
+  const extras = new THREE.Group();
+  group.add(extras);
+
+  group.userData.penguVisual = visual;
+  group.userData.penguExtras = extras;
+  group.userData.penguTopY = 1.28;
+  group.userData.penguConfig = DEFAULT_PENGU_CUSTOMIZATION;
 
   const navyMat = makeMat('#1f3b64', 0.72, 0.12);
   const whiteMat = makeMat('#eef4fc', 0.78, 0.05);
@@ -591,12 +867,15 @@ export function buildTacticianRig(contactShadowTex: THREE.Texture): THREE.Group 
   rFoot.position.set(0.18, 0.05, 0.1);
   visual.add(lFoot, rFoot);
 
-  loadChampionModelGroup('petpenguknight', 1.45, '#1f3b64').then((loaded) => {
+  loadChampionModelGroup('petpenguknight', 1.28, '#1f3b64').then((loaded) => {
     if (!loaded) return;
     while (visual.children.length > 0) {
       visual.remove(visual.children.pop()!);
     }
     visual.add(loaded.group);
+    group.userData.penguTopY = Math.max(1.1, loaded.topY || 1.28);
+    const pending = group.userData.penguConfig as PenguCustomization | undefined;
+    if (pending) applyTacticianCustomization(group, pending);
   });
 
   return group;

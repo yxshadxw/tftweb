@@ -2,17 +2,45 @@ import { audio } from './audio';
 import { CombatEventVfx } from './arenaScene';
 import {
   AI_NAMES,
+  ARTIFACT_ANVIL_POOL,
   AUGMENTS,
+  CAROUSEL_RELEASE_STEP_SEC,
+  CHAMPION_DUPLICATOR_ID,
   CHAMPIONS,
   COMPLETED_ITEM_IDS,
   COMPONENT_ITEM_IDS,
   DEFAULT_CHAMPION_ID,
+  EMBLEM_ITEM_IDS,
+  FRYING_PAN_ID,
+  GOLDEN_REMOVER_ID,
+  GOLD_ARTIFACT_POOL,
   ITEMS,
+  ITEM_REMOVER_EXTRA_ID,
+  LESSER_DUPLICATOR_ID,
+  LUCKY_ITEM_CHEST_ID,
+  MAGNETIC_REMOVER_ID,
+  MASTERWORK_UPGRADE_ID,
+  RADIANT_ITEM_IDS,
+  RADIANT_LUCKY_CHEST_ID,
+  REFORGER_ID,
   ROUND_SCHEDULE,
+  SCISSOR_SALVAGER_ID,
+  SERAPHINE_ALL_IDS,
   SET_LABEL,
+  SPATULA_ID,
+  STANDARD_CHAMPION_IDS,
+  TRAITS,
   XP_TO_NEXT,
+  generateRandomCarouselOffers,
+  getRadiantVersion,
+  getEncounterStartingChampions,
+  getLiveTimelineState,
+  hashSeed,
+  mulberry32,
+  rollOpeningEncounter,
 } from './data';
 import {
+  PveLootSpec,
   applyXpGain,
   calcInterest,
   calcRoundPlayerDamage,
@@ -23,19 +51,29 @@ import {
   findBestBoardSlot,
   findEmptyBenchSlot,
   generateAiBoard,
+  generatePveLootPlan,
   getBaseRoundIncome,
+  getKdaStarTotal,
   getShopOddsForLevel,
   getUnitSellValue,
+  getUnitTraits,
+  benchIndexToWorld,
   hexToWorld,
+  hexDistance,
   resolveAutoMerges,
   rollShop,
   separateCombatActors,
   worldDistance,
 } from './rules';
+import { ActiveTrait } from './types';
+import { getCastTimingForModel } from './castTimings';
+import { getModelViewerId } from './modelviewerMap';
 import {
   AppScreen,
   AugmentDef,
+  AugmentTier,
   CameraPreset,
+  ChampionDef,
   CarouselOffer,
   CombatUnitSnapshot,
   EndGameSummary,
@@ -43,10 +81,13 @@ import {
   ItemId,
   LootOrb,
   MultiplayerRoomState,
+  OpeningEncounterDef,
   OwnedUnit,
   PlayerSummary,
   RoundPhase,
+  RoundScheduleEntry,
   ShopSlot,
+  TraitId,
 } from './types';
 
 export interface MultiplayerEngineHooks {
@@ -59,13 +100,14 @@ export interface MultiplayerEngineHooks {
     boardUnits: OwnedUnit[];
   }) => void;
   onClaimCarousel: (offerId: string) => void;
+  now?: () => number;
 }
 
 interface SimCombatActor {
   uid: string;
   champId: string;
   team: 'player' | 'enemy';
-  star: 1 | 2 | 3;
+  star: 1 | 2 | 3 | 4;
   col: number;
   row: number;
   x: number;
@@ -73,26 +115,193 @@ interface SimCombatActor {
   facing: number;
   hp: number;
   maxHp: number;
+  baseMaxHp: number;
+  hpPct: number;
   shield: number;
   mana: number;
   maxMana: number;
+  baseAd: number;
+  baseAp: number;
+  baseAs: number;
+  adPct: number;
+  apPct: number;
+  asPct: number;
   ad: number;
   ap: number;
   armor: number;
   mr: number;
+  baseArmor: number;
+  baseMr: number;
   attackSpeed: number;
   rangeWorld: number;
   critChance: number;
+  critMultiplier: number;
+  baseLifesteal: number;
   lifesteal: number;
-  regenPct: number;
+  manaRegen: number;
+  durability: number;
+  dmgAmp: number;
+  healShieldPower: number;
   trueDmgBonus: number;
+  precision: boolean;
+  skillDurability: number;
+  regenPct: number;
   cooldown: number;
   alive: boolean;
   items: ItemId[];
+  traits: TraitId[];
+  // Dynamic combat state (shown as live numbers in the inspector)
+  hasHoJ: boolean;
+  hasGuinsoo: boolean;
+  hasArchangel: boolean;
+  hasQuicksilver: boolean;
+  hasKraken: boolean;
+  hasTitans: boolean;
+  hasStrikers: boolean;
+  hasGiantSlayer: boolean;
+  hasWhisper: boolean;
+  hasVoid: boolean;
+  hasIonicItem: boolean;
+  hasSunfire: boolean;
+  hasMorello: boolean;
+  hasRedBuff: boolean;
+  hasDClaw: boolean;
+  hasSpiritVisage: boolean;
+  hasCrownguard: boolean;
+  hasBT: boolean;
+  hasGunblade: boolean;
+  hasSterak: boolean;
+  hasEdge: boolean;
+  hasBramble: boolean;
+  hasGargoyle: boolean;
+  hasProtectorsVow: boolean;
+  hasBlueBuff: boolean;
+  hasShojin: boolean;
+  hasNashor: boolean;
+  hasAdaptiveHelm: boolean;
+  hasWarmog: boolean;
+  hasSteadfast: boolean;
+  guinsooStacks: number;
+  archangelStacks: number;
+  archangelTimer: number;
+  quicksilverTimer: number;
+  quicksilverAs: number;
+  krakenStacks: number;
+  titansStacks: number;
+  strikersStacks: number;
+  swiftStacks: number;
+  swiftTimer: number;
+  swiftAsPer: number;
+  kdaAsTimer: number;
+  kdaAsBonus: number;
+  kda15Timer: number;
+  discoBuff: boolean;
+  slayerAsBase: number;
+  slayerOmniBase: number;
+  juggExtra: number;
+  frontmanCast: boolean;
+  sterakUsed: boolean;
+  vowUsed: boolean;
+  edgeUsed: boolean;
+  edgeShieldTimer: number;
+  btShieldUsed: boolean;
+  stunTimer: number;
+  castLockTimer: number;
+  burnTimer: number;
+  burnTickTimer: number;
+  burnDmgPerSec: number;
+  woundTimer: number;
+  armorShredTimer: number;
+  mrShredTimer: number;
+  armorShredPct: number;
+  mrShredPct: number;
+  targetCount: number;
+  spellCastCount: number;
+  lastSpellDamage: number;
+  dclawTimer: number;
+  beachTimer: number;
+  ionicTraitTimer: number;
+  // Artifact / Radiant dynamic state
+  invulnTimer: number;
+  lichArmed: boolean;
+  manazaneUsed: boolean;
+  manazaneTimer: number;
+  dawnTimer: number;
+  duskTimer: number;
+  lightshieldTimer: number;
+  mogulStacks: number;
+  mogulTimer: number;
+  delayedDmg: number;
+  talismanTimer: number;
+  talismanDone: boolean;
+  zhonyaUsed: boolean;
+  rfcStacks: number;
+  seekerStacks: number;
+  cappaHats: number;
+  statikkCount: number;
+  navoriCount: number;
+  navoriStacks: number;
+  voidStored: number;
+  bondUid: string | null;
+  dawncoreCasts: number;
+  titansMaxed: boolean;
+  ccImmune: boolean;
+  brambleCd: number;
+  sunfireTimer: number;
+  spiritTimer: number;
+  eternalTimer: number;
+  // Set 19 unique-trait / special champion state
+  tfCardsLeft: number;
+  tangoActive: boolean;
+  outgoingScale: number;
+  untargetableTimer: number;
+  akaliCount: number;
+  rellMounted: boolean;
+  rellHealLeft: number;
+  rellAttackCount: number;
+  synthShieldBank: number;
+  synthUsed: boolean;
+  zeriStolen: boolean;
+  baronStolen: boolean;
+  soulStacks: number;
+  soulTimer: number;
+  soulMaxed: boolean;
+  hasSoulAwakening: boolean;
+  electroHits: number;
+  electroCd: number;
+  electroTier: number;
+  ascensionDone: boolean;
+  hasPlotArmor: boolean;
+  plotArmorTriggered: boolean;
+  excessShieldCap: number;
+  focusedFireTimer: number;
+  focusedFireStacks: number;
+  hasFocusedFire: boolean;
+  sonaTimer: number;
+  nidaleeCougar: boolean;
+  collabHits: number;
+  collabInspired: boolean;
+  managerTimer: number;
+  isClone?: boolean;
+}
+
+interface AugmentQuest {
+  id: string;
+  augmentId: string;
+  augmentName: string;
+  trait: TraitId;
+  traitName: string;
+  desc: string;
+  progress: number;
+  goal: number;
+  unit: string;
+  done: boolean;
 }
 
 export interface EngineSceneBridge {
   onPhaseChange: (phase: RoundPhase, isTitle: boolean) => void;
+  onCarouselRunTarget: (offerId: string | null) => void;
+  onTacticianEmote: (kind: 'victory' | 'defeat') => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   onSyncCombat: (units: CombatUnitSnapshot[]) => void;
   onRemoveUnit: (uid: string) => void;
@@ -101,10 +310,21 @@ export interface EngineSceneBridge {
   onSelection: (uid: string | null, hasItem: boolean) => void;
   onVfx: (ev: CombatEventVfx) => void;
   onSwing: (uid: string) => void;
-  onCast: (uid: string, spellKind: NonNullable<import('./types').ChampionDef['spellKind']>) => void;
+  onCast: (uid: string, spellKind: NonNullable<import('./types').ChampionDef['spellKind']>, lockSeconds?: number) => void;
   onFlash: (uid: string) => void;
+  onScuttleParty?: (active: boolean) => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onHighQuality: (high: boolean) => void;
+  onMergeSuck?: (
+    targetUid: string,
+    champId: string,
+    newStar: 2 | 3 | 4,
+    target: { x: number; z: number },
+    sources: Array<{ x: number; z: number }>,
+  ) => void;
+  onCarouselSuck?: (offerId: string) => void;
+  onOrbSuck?: (orbId: string) => void;
+  onEquipSuck?: (uid: string, color: string) => void;
 }
 
 export class TftGameEngine {
@@ -134,12 +354,21 @@ export class TftGameEngine {
   private currentEnemyName = '미니언 무리';
   private currentEnemyId = 'pve';
   private itemBench: ItemId[] = [];
+  private readonly maxItemBench = 15;
   private selectedItemIndex: number | null = null;
   private selectedUnitUid: string | null = null;
 
   private augments: AugmentDef[] = [];
   private augmentChoices: AugmentDef[] = [];
   private carouselOffers: CarouselOffer[] = [];
+  private ahriFoxfires = new Map<string, number>();
+  private ahriFlow = new Map<string, boolean>();
+  private akaliPainted = new Set<string>();
+  private lockedTargetUid = new Map<string, string>();
+  private pendingCasts: Array<{ casterUid: string; targetUid: string; remaining: number }> = [];
+  private overtime = false;
+  /** Real TFT overtime: once the round timer expires both boards keep fighting under overtime rules for this long. */
+  private readonly overtimeSeconds = 15;
   private lootOrbs: LootOrb[] = [];
   private players: PlayerSummary[] = [];
   private scoutingId: string | null = null;
@@ -147,9 +376,10 @@ export class TftGameEngine {
   private combatActors: SimCombatActor[] = [];
   private resolutionTimer = 0;
   private regenTickTimer = 0;
-  private carouselPickTimer = 0;
+  private freeRerolls = 0;
   private hudDirty = true;
   private lastHudEmit = 0;
+  private lastHudSec = -1;
 
   private roundBanner: GameHudSnapshot['roundBanner'] = null;
   private bannerTimer = 0;
@@ -167,6 +397,99 @@ export class TftGameEngine {
   private mpHumanIds = new Set<string>();
   private mpHooks: MultiplayerEngineHooks | null = null;
   private mpLastPushAt = 0;
+  private liveStartedAt: number | null = null;
+  private isLiveRoom = false;
+  private mpNow: (() => number) | null = null;
+  private mpTimeline = false;
+  private aiFill = false;
+  private carouselPicked = false;
+  private pendingCarouselOfferId: string | null = null;
+  private grantedCarouselOffers = new Set<string>();
+  private carouselElapsed = 0;
+  private carouselRunTargetId: string | null = null;
+  private carouselBotPicked = new Set<string>();
+  private quests: AugmentQuest[] = [];
+  private encounter: OpeningEncounterDef | null = null;
+  private augmentRerolls = 0;
+  private augmentSlotRerolls: number[] = [0, 0, 0];
+  private augmentSeenIds = new Set<string>();
+  private pendingAutoMerge = false;
+  private liveFinished = false;
+  private startChampionId: string | null = null;
+  private superstarCombats = 0;
+  private beatDropGiven = false;
+  private gwenGiftGiven = false;
+  private itemForgeGiven = false;
+  private luckyTreasureGiven = false;
+  private forgedExtraGiven = false;
+  private livingForgeCounter = 0;
+  private latentForgeCounter = 0;
+  private latentForgeDone = false;
+  private shimmerscaleCounter = 0;
+  private shimmerscaleDone = false;
+  private worldTourCounter = 0;
+  private caretakersGiven = new Set<number>();
+  private shopRerolledThisRound = false;
+  private purchasedThisRound = false;
+  private purchasedLastRound = false;
+  private pvpCombatsPlayed = 0;
+  private tfFiveOfKindCount = 0;
+  private seraphineBank = 0;
+  private seraphineGiftHistory: string[] = [];
+  private seraphineRisingGiven = false;
+  private seraphineSuperstarGiven = false;
+  private seraphineFielded = false;
+  private malzaharInstruments = 0;
+  private malzaharDamage = 0;
+  private malzaharBaronGiven = false;
+  private rerollsBeforeStage2Carousel = 0;
+  private seraphineUnlocked = false;
+  private xayahAllyDamage = 0;
+  private unlockedSet19Champs = new Set<string>();
+  private bitScore = 0;
+  private bitTierIndex = 0;
+  private delayedChampGrants: Array<{ roundsLeft: number; cost: number; count: number; label: string }> = [];
+  private caretakersAllyChampId: string | null = null;
+  private worthTheWaitId: string | null = null;
+  private worthTheWaitCopies = 1;
+  private futureFocusedCounter = 0;
+  private futureFocusedDone = false;
+  private epicRolldownDone = false;
+  private weightTheWorth = new Map<string, number>();
+  private starOfShowChampId: string | null = null;
+  private starOfShowGranted = false;
+  private carvePhysicalDealt = 0;
+  private carveExtraGiven = false;
+  private nextOneCostThreeStar = false;
+  private augmentTierUp = false;
+  private augmentTierDown = false;
+  private boosterBoxPending = 0;
+  private diceStagePending = 0;
+  private buriedPending = 0;
+  private corruptionTimer = 0;
+  private ascensionTimer = 0;
+  private ascensionGiven = false;
+  private heartsteelDamageDealt = 0;
+  private hsMitigated = 0;
+  private hsHealed = 0;
+  private pentaMaxLevel = 0;
+  private roundResult: GameHudSnapshot['roundResult'] = null;
+  private roundResultTimer = 0;
+  private combatDealt = 0;
+  private combatTaken = 0;
+  private combatDamageByUid = new Map<string, number>();
+  private pveLootPlans = new Map<number, PveLootSpec[][]>();
+  private combatPlayerTraits: ActiveTrait[] = [];
+  private combatEnemyTraits: ActiveTrait[] = [];
+  private teamDiscoCasts: { player: number; enemy: number } = { player: 0, enemy: 0 };
+  private teamExecutions: { player: number; enemy: number } = { player: 0, enemy: 0 };
+  private teamCollabHits: { player: number; enemy: number } = { player: 0, enemy: 0 };
+  private mundoContractHp = 0;
+  private collabInspirationRewardCounter = 0;
+  private top4Reached = false;
+  private finalStandings: import('./types').StandingEntry[] = [];
+  private lastSelectedSpellText: string[] = [];
+  private combatStatsTimer = 0;
 
   constructor(onHudUpdate: (snap: GameHudSnapshot) => void) {
     this.onHudUpdate = onHudUpdate;
@@ -183,6 +506,47 @@ export class TftGameEngine {
   private nextUid(prefix = 'u'): string {
     this.uidSeq += 1;
     return `${prefix}_${this.uidSeq}`;
+  }
+
+  private grantItemToBench(itemId: ItemId): boolean {
+    if (!ITEMS[itemId]) return false;
+    if (this.itemBench.length < this.maxItemBench) {
+      this.itemBench.push(itemId);
+      return true;
+    }
+    this.gold += 1;
+    return false;
+  }
+
+  private collectOrbLoot(orb: LootOrb): string[] {
+    orb.collected = true;
+    const parts: string[] = [];
+    if (orb.gold > 0) {
+      this.gold += orb.gold;
+      parts.push(`+${orb.gold}G`);
+    }
+    const itemList = orb.itemIds && orb.itemIds.length > 0 ? orb.itemIds : orb.itemId ? [orb.itemId] : [];
+    for (const itemId of itemList) {
+      if (!ITEMS[itemId]) continue;
+      if (this.itemBench.length < this.maxItemBench) {
+        this.itemBench.push(itemId);
+        parts.push(ITEMS[itemId].name);
+      } else {
+        this.gold += 1;
+        parts.push(`${ITEMS[itemId].name} → +1G`);
+      }
+    }
+    const champList = orb.champIds && orb.champIds.length > 0 ? orb.champIds : orb.champId ? [orb.champId] : [];
+    for (const champId of champList) {
+      if (this.addUnitToRoster(champId)) {
+        parts.push(CHAMPIONS[champId]?.name ?? champId);
+      } else {
+        const cost = CHAMPIONS[champId]?.cost ?? 1;
+        this.gold += cost;
+        parts.push(`+${cost}G`);
+      }
+    }
+    return parts;
   }
 
   private syncBodyState(): void {
@@ -210,7 +574,8 @@ export class TftGameEngine {
       avatarColor: '#0ac8b9',
       boardUnits: [],
     };
-    const bots: PlayerSummary[] = AI_NAMES.map((bot, idx) => ({
+    // Solo matches always field 7 AI opponents so real pairing and player damage apply.
+    const bots: PlayerSummary[] = AI_NAMES.slice(0, 7).map((bot, idx) => ({
       id: `bot_${idx}`,
       name: bot.name,
       hp: 100,
@@ -222,32 +587,32 @@ export class TftGameEngine {
       eliminated: false,
       avatarColor: bot.color,
       avatarUrl: bot.avatarUrl,
-      boardUnits: generateAiBoard(1),
+      boardUnits: this.buildBotStartingUnits(
+        this.encounter,
+        mulberry32(hashSeed(`bot_start_${idx}:${this.encounter?.id ?? 'none'}`)),
+        `botstart_${idx}`,
+      ),
     }));
     return [human, ...bots];
   }
 
   private generateCarouselOffers(): CarouselOffer[] {
-    const preferred = [
-      'DA_Gnar19',
-      'DA_Lillia19',
-      'DA_Kayn19',
-      'DA_Taric19',
-      'DA_Zoe19',
-      'DA_Olaf19',
-      'DA_Katarina19',
-      'DA_Yunara19',
-    ].filter((id) => Boolean(CHAMPIONS[id]));
-    const fallback = Object.values(CHAMPIONS)
-      .filter((c) => !c.isPvE && c.cost === 1)
-      .map((c) => c.id);
-    const pool = preferred.length >= 8 ? preferred : fallback.slice(0, 8);
-    return pool.map((champId, idx) => ({
-      id: `car_${idx}`,
-      champId,
-      itemId: COMPONENT_ITEM_IDS[idx % COMPONENT_ITEM_IDS.length],
-      taken: false,
-    }));
+    // Real Set 19 carousel tables by stage (shared with the multiplayer server).
+    const stage = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 2;
+    const rng = this.mpRoomCode
+      ? mulberry32(hashSeed(`${this.mpRoomCode}:carousel:${this.scheduleIndex}:${this.carouselOffers.length}`))
+      : Math.random;
+    return generateRandomCarouselOffers(rng, stage);
+  }
+
+  public setAiFill(enabled: boolean): void {
+    if (this.aiFill === enabled) return;
+    this.aiFill = enabled;
+    if (this.screen === 'title') {
+      this.players = this.createPlayers();
+      this.hudDirty = true;
+      this.emitHud(true);
+    }
   }
 
   private buildPvEBoard(roundLabel: string): { name: string; units: OwnedUnit[] } {
@@ -290,18 +655,763 @@ export class TftGameEngine {
         ],
       };
     }
+    const late = /^[67]-/.test(roundLabel);
+    const pveName =
+      roundLabel === '3-7'
+        ? '어스름 늑대'
+        : roundLabel === '4-7'
+          ? '칼날부리'
+          : roundLabel === '5-7'
+            ? '드레이크'
+            : late
+              ? '전령'
+              : '어스름 늑대';
     return {
-      name: roundLabel === '3-7' ? '칼날부리' : '어스름 늑대',
-      units: [
-        { uid: 'pve_ek1', champId: 'pve_krug', star: 2, location: 'board', col: 2, row: 2, benchIndex: -1, items: [] },
-        { uid: 'pve_ek2', champId: 'pve_krug', star: 2, location: 'board', col: 4, row: 2, benchIndex: -1, items: [] },
-        { uid: 'pve_em1', champId: 'pve_minion', star: 2, location: 'board', col: 3, row: 1, benchIndex: -1, items: [] },
-      ],
+      name: pveName,
+      units: late
+        ? [
+            { uid: 'pve_ek1', champId: 'pve_krug', star: 3, location: 'board', col: 2, row: 2, benchIndex: -1, items: [] },
+            { uid: 'pve_ek2', champId: 'pve_krug', star: 3, location: 'board', col: 4, row: 2, benchIndex: -1, items: [] },
+            { uid: 'pve_em1', champId: 'pve_minion', star: 3, location: 'board', col: 3, row: 1, benchIndex: -1, items: [] },
+            { uid: 'pve_em2', champId: 'pve_krug', star: 2, location: 'board', col: 5, row: 2, benchIndex: -1, items: [] },
+          ]
+        : [
+            { uid: 'pve_ek1', champId: 'pve_krug', star: 2, location: 'board', col: 2, row: 2, benchIndex: -1, items: [] },
+            { uid: 'pve_ek2', champId: 'pve_krug', star: 2, location: 'board', col: 4, row: 2, benchIndex: -1, items: [] },
+            { uid: 'pve_em1', champId: 'pve_minion', star: 2, location: 'board', col: 3, row: 1, benchIndex: -1, items: [] },
+          ],
     };
+  }
+
+  /** Adds a unit to the bench (or board when the bench is full). */
+  private addUnitToRoster(champId: string, star: 1 | 2 | 3 | 4 = 1): boolean {
+    if (!CHAMPIONS[champId]) return false;
+    const benchSlot = findEmptyBenchSlot(this.units);
+    if (benchSlot !== -1) {
+      this.units.push({
+        uid: this.nextUid('u'),
+        champId,
+        star,
+        location: 'bench',
+        col: 0,
+        row: 0,
+        benchIndex: benchSlot,
+        items: [],
+      });
+      return true;
+    }
+    const boardSlot = findBestBoardSlot(this.units, champId);
+    if (boardSlot) {
+      this.units.push({
+        uid: this.nextUid('u'),
+        champId,
+        star,
+        location: 'board',
+        col: boardSlot.col,
+        row: boardSlot.row,
+        benchIndex: -1,
+        items: [],
+      });
+      return true;
+    }
+    return false;
+  }
+
+  private pickRandom<T>(arr: T[], rng: () => number): T | undefined {
+    if (arr.length === 0) return undefined;
+    return arr[Math.min(arr.length - 1, Math.floor(rng() * arr.length))];
+  }
+
+  private completedPool(): ItemId[] {
+    return COMPLETED_ITEM_IDS.filter((id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable);
+  }
+
+  private componentPool(): ItemId[] {
+    return COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
+  }
+
+  private grantRandomCompleted(count = 1): string[] {
+    const names: string[] = [];
+    const pool = this.completedPool();
+    for (let i = 0; i < count; i++) {
+      const id = this.pickRandom(pool, Math.random);
+      if (!id) break;
+      this.grantItemToBench(id);
+      names.push(ITEMS[id].name);
+    }
+    return names;
+  }
+
+  private grantRandomComponents(count = 1): string[] {
+    const names: string[] = [];
+    const pool = this.componentPool();
+    for (let i = 0; i < count; i++) {
+      const id = this.pickRandom(pool, Math.random);
+      if (!id) break;
+      this.grantItemToBench(id);
+      names.push(ITEMS[id].name);
+    }
+    return names;
+  }
+
+  private grantRandomRadiant(count = 1): string[] {
+    const names: string[] = [];
+    const pool = RADIANT_ITEM_IDS.filter((id) => ITEMS[id] && id !== 'DA_ThiefsGlovesRadiant');
+    for (let i = 0; i < count; i++) {
+      const id = this.pickRandom(pool, Math.random);
+      if (!id) continue;
+      this.grantItemToBench(id);
+      names.push(ITEMS[id].name);
+    }
+    return names;
+  }
+
+  private grantRandomArtifact(pool: ItemId[] = ARTIFACT_ANVIL_POOL): string[] {
+    const names: string[] = [];
+    const valid = pool.filter((id) => ITEMS[id]?.isArtifact);
+    if (valid.length === 0) return names;
+    const id = this.pickRandom(valid, Math.random);
+    if (!id) return names;
+    this.grantItemToBench(id);
+    names.push(ITEMS[id].name);
+    return names;
+  }
+
+  private openArtifactAnvil(count = 1): string[] {
+    const names: string[] = [];
+    for (let i = 0; i < count; i++) names.push(...this.grantRandomArtifact());
+    return names;
+  }
+
+  private recommendedItemFromPool(champId: string, pool: ItemId[]): ItemId | undefined {
+    const def = CHAMPIONS[champId];
+    if (!def || pool.length === 0) return this.pickRandom(pool, Math.random);
+    const isMage = def.archetype === 'mage' || def.range >= 3 && def.damageType === 'magic';
+    const isTank = def.range <= 1 && ['knight', 'paladin', 'beast', 'golem'].includes(def.archetype);
+    const scored = pool.map((id) => {
+      const it = ITEMS[id];
+      let score = Math.random() * 0.4;
+      if (isMage) score += (it.apPct ?? 0) * 4 + (it.manaRegen ?? 0) * 0.15 + (it.manaRegen ? 0.4 : 0);
+      else if (isTank) score += ((it.hp ?? 0) / 300) + (it.armor ?? 0) / 25 + (it.mr ?? 0) / 25 + (it.durability ?? 0) * 3;
+      else score += (it.adPct ?? 0) * 3 + (it.attackSpeed ?? 0) * 3 + (it.critChance ?? 0) * 2;
+      return { id, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0]?.id;
+  }
+
+  /** Pandora's Items: bench items reroll into another item of the same category at round start. */
+  private applyPandoraItems(): void {
+    const hasPandora = this.augments.some((a) => a.id.startsWith('DA_PandorasItems'));
+    if (!hasPandora || this.itemBench.length === 0) return;
+    let changed = 0;
+    this.itemBench = this.itemBench.map((id) => {
+      const it = ITEMS[id];
+      if (!it || it.isConsumable || it.isEmblem || it.isUnique) return id;
+      let pool: ItemId[] = [];
+      if (it.isRadiant) pool = RADIANT_ITEM_IDS.filter((x) => ITEMS[x]?.isRadiant && x !== id);
+      else if (it.isArtifact) pool = ARTIFACT_ANVIL_POOL.filter((x) => x !== id);
+      else if (it.isComponent) pool = COMPONENT_ITEM_IDS.filter((x) => x !== id);
+      else pool = this.completedPool().filter((x) => x !== id);
+      const pick = this.pickRandom(pool, Math.random);
+      if (!pick) return id;
+      changed += 1;
+      return pick;
+    });
+    if (changed > 0) this.showToast(`판도라의 아이템: 대기석 아이템 ${changed}개가 변했습니다.`);
+  }
+
+  /** Living Forge / Latent Forge: artifact anvil after PvP combat counts. */
+  private tickForgeAugments(): void {
+    const ids = new Set(this.augments.map((a) => a.id));
+    if (ids.has('DA_LivingForge')) {
+      this.livingForgeCounter += 1;
+      if (this.livingForgeCounter >= 10) {
+        this.livingForgeCounter = 0;
+        const names = this.openArtifactAnvil(1);
+        audio.artifactAnvil();
+        this.showToast(`간이 대장간: 유물 모루 → ${names.join(', ')}`);
+      }
+    }
+    if (ids.has('DA_LatentForge') && !this.latentForgeDone) {
+      this.latentForgeCounter += 1;
+      if (this.latentForgeCounter >= 8) {
+        this.latentForgeDone = true;
+        const names = this.openArtifactAnvil(1);
+        audio.artifactAnvil();
+        this.showToast(`신중한 제작: 유물 모루 → ${names.join(', ')}`);
+      }
+    }
+    if (ids.has('DA_ShimmerscaleEssence') && !this.shimmerscaleDone) {
+      this.shimmerscaleCounter += 1;
+      if (this.shimmerscaleCounter >= 6) {
+        this.shimmerscaleDone = true;
+        this.grantItemToBench('DA_Artifact_MogulsMail');
+        audio.artifactAnvil();
+        this.showToast(`빛비늘 정수: 6번째 전투 후 거물의 갑옷 획득`);
+      }
+    }
+    if (ids.has('DA_WorldTour')) {
+      this.worldTourCounter += 1;
+      if (this.worldTourCounter >= 7) {
+        this.worldTourCounter = 0;
+        const names = this.grantRandomCompleted(1);
+        audio.chestOpen();
+        this.showToast(`월드 투어: 완성 아이템 모루 → ${names.join(', ')}`);
+      }
+    }
+  }
+
+  /** Level-up augment triggers (Caretaker's Favor, Epic Rolldown, Upward Mobility, Shopping Spree, Birthday Present, Caretaker's Ally). */
+  private handleLevelUp(prevLevel: number, newLevel: number): void {
+    if (newLevel <= prevLevel) return;
+    this.maybeGrantCaretakersFavor(prevLevel, newLevel);
+    const has = (id: string): boolean => this.augments.some((a) => a.id === id);
+    for (let lv = prevLevel + 1; lv <= newLevel; lv++) {
+      if (has('DA_EpicRolldown') && lv >= 8 && !this.epicRolldownDone) {
+        this.epicRolldownDone = true;
+        this.freeRerolls += 20;
+        this.showToast('서사적 새로고침: 8레벨 도달 → 무료 새로고침 +20');
+      }
+      if (has('DA_UpwardMobility')) {
+        this.playerHp = Math.min(100, this.playerHp + 2);
+        this.freeRerolls += 2;
+      }
+      if (has('DA_ShoppingSpree')) {
+        this.freeRerolls += lv;
+      }
+      if (has('DA_BirthdayPresent')) {
+        const cost = Math.max(1, Math.min(5, this.level - 4));
+        const got = this.grantChampionOfCost(cost, 1, 2);
+        this.gold += 1;
+        this.showToast(`생일 선물: ${got.join(', ') || `${cost}단계 챔피언`} + 1G`);
+      }
+      if (has('DA_CaretakersAlly') && this.caretakersAllyChampId) {
+        this.addUnitToRoster(this.caretakersAllyChampId);
+      }
+      if (has('DA_BirthdayReunion') && lv === 6) {
+        this.grantRandomComponents(1);
+        this.showToast('생일 모임: 6레벨 도달 → 조합 아이템 1개');
+      }
+      if (has('DA_BirthdayReunion') && lv === 9) {
+        const got = this.grantChampionOfCost(5, 1, 2);
+        this.showToast(`생일 모임: 9레벨 도달 → ${got.join(', ')}`);
+      }
+    }
+    this.runAutoMerges();
+  }
+
+  /** Caretaker's Favor: component anvil at levels 5, 6, 7 and 8. */
+  private maybeGrantCaretakersFavor(prevLevel: number, newLevel: number): void {
+    if (!this.augments.some((a) => a.id === 'DA_CaretakersFavor')) return;
+    for (let lv = Math.max(5, prevLevel + 1); lv <= Math.min(8, newLevel); lv++) {
+      if (this.caretakersGiven.has(lv)) continue;
+      this.caretakersGiven.add(lv);
+      const comp = this.grantRandomComponents(1);
+      audio.chestOpen();
+      this.showToast(`수호자의 호의: ${lv}레벨 도달 → 조합 아이템 모루 (${comp.join(', ')})`);
+    }
+  }
+
+  /** Forged in Strength: at 35 player HP or less, gain extra artifact + completed item + 3 components. */
+  private maybeTriggerForgedInStrength(): void {
+    if (this.forgedExtraGiven || this.playerHp > 35 || this.playerHp <= 0) return;
+    const hasAug = this.augments.some((a) => a.id === 'DA_ForgedInStrength');
+    if (!hasAug) return;
+    this.forgedExtraGiven = true;
+    const artifact = this.grantRandomArtifact();
+    const completed = this.grantRandomCompleted(1);
+    const comps = this.grantRandomComponents(3);
+    const parts = [...artifact, ...completed, ...comps];
+    audio.artifactAnvil();
+    this.showBanner('힘을 실은 제련!', `체력 35 이하 — ${parts.join(', ')}`, 'gold', 3.4);
+  }
+
+  private grantChampionOfCost(cost: number, count = 1, star: 1 | 2 | 3 | 4 = 1): string[] {
+    const names: string[] = [];
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+    for (let i = 0; i < count && pool.length > 0; i++) {
+      const id = this.pickRandom(pool, Math.random);
+      if (!id) break;
+      if (this.addUnitToRoster(id, star)) {
+        names.push(`${CHAMPIONS[id].name}${star > 1 ? ` ${star}성` : ''}`);
+      }
+    }
+    return names;
+  }
+
+  private grantRandomAugmentOfTier(tier: AugmentTier): string {
+    const owned = new Set(this.augments.map((a) => a.id));
+    const pool = AUGMENTS.filter((a) => a.tier === tier && !owned.has(a.id));
+    const pick = this.pickRandom(pool, Math.random);
+    if (!pick) return '';
+    this.augments.push(pick);
+    return pick.name;
+  }
+
+  private grantChampionPack(minCost = 2): void {
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+      const c = CHAMPIONS[id];
+      return c && c.cost >= minCost && c.cost <= 5;
+    });
+    const id = this.pickRandom(pool, Math.random);
+    if (id) this.addUnitToRoster(id);
+  }
+
+  private grantDiceReward(diceCount: number, label: string): void {
+    let sum = 0;
+    for (let i = 0; i < diceCount; i++) sum += 1 + Math.floor(Math.random() * 6);
+    this.gold += 2;
+    const parts = ['+2G'];
+    if (sum >= diceCount * 4) {
+      const got = this.grantRandomCompleted(1);
+      parts.push(...got);
+    } else if (sum >= diceCount * 3) {
+      const comp = this.grantRandomComponents(1);
+      parts.push(...comp);
+      this.gold += 2;
+      parts.push('+2G');
+    } else {
+      this.gold += 1;
+      parts.push('+1G');
+    }
+    this.showToast(`${label} (합 ${sum}): ${parts.join(', ')}`);
+  }
+
+  /** K/DA 21★: K/DA champions ascend to 4★ (permanent for this match). */
+  private checkKdaAscension(): void {
+    if (this.phase === 'combat' || this.phase === 'resolution' || this.phase === 'augment') return;
+    const board = this.units.filter((u) => u.location === 'board');
+    if (getKdaStarTotal(board) < 21) return;
+    let changed = false;
+    this.units = this.units.map((u) => {
+      if (u.location !== 'board' || u.star >= 4) return u;
+      if (!getUnitTraits(u).includes('K/DA')) return u;
+      changed = true;
+      return { ...u, star: 4 as const };
+    });
+    if (!changed) return;
+    audio.levelUp();
+    this.showBanner('K/DA 21★', 'K/DA 챔피언이 4성으로 승급했습니다!', 'gold', 3.0);
+    this.showToast('K/DA 21★: K/DA 챔피언 4성 승급');
+  }
+
+  /** Seraphine Indie: transforms between Indie / Rising Star / Superstar on 3-star champions. */
+  private updateSeraphineForm(): void {
+    const serUnits = this.units.filter((u) => SERAPHINE_ALL_IDS.includes(u.champId));
+    if (serUnits.length === 0) return;
+    const threeStarChamps = new Set(
+      this.units.filter((u) => u.star >= 3 && !SERAPHINE_ALL_IDS.includes(u.champId)).map((u) => u.champId),
+    );
+    const target = threeStarChamps.size >= 4 ? 'SeraphineSuperstar' : threeStarChamps.size >= 1 ? 'SeraphineRisingStar' : 'DA_Seraphine19_Indie';
+    if (target === 'SeraphineSuperstar') this.seraphineRisingGiven = true;
+    let changed = false;
+    for (const u of this.units) {
+      if (SERAPHINE_ALL_IDS.includes(u.champId) && u.champId !== target) {
+        u.champId = target;
+        changed = true;
+      }
+    }
+    if (changed) {
+      audio.levelUp();
+      this.showBanner('세라핀 변신!', `${CHAMPIONS[target]?.name ?? '세라핀'} — 스킬이 강화되었습니다`, 'gold', 2.8);
+    }
+    if (target !== 'DA_Seraphine19_Indie' && !this.seraphineRisingGiven) {
+      this.seraphineRisingGiven = true;
+      this.grantItemToBench(LESSER_DUPLICATOR_ID);
+      this.showToast('라이징 스타 구독자 보상: 하급 챔피언 복제기');
+    }
+    if (target === 'SeraphineSuperstar' && !this.seraphineSuperstarGiven) {
+      this.seraphineSuperstarGiven = true;
+      const comp = this.grantRandomComponents(1);
+      this.gold += 5;
+      this.showBanner(
+        '슈퍼스타 세라핀!',
+        `구독자 보상: 조합 아이템 모루(${comp.join(', ') || '조합 아이템'}) + 5G`,
+        'gold',
+        3.0,
+      );
+    }
+  }
+
+  private onUnitsMerged(merged: Array<{ champId: string; newStar: 2 | 3 | 4 }>): void {
+    const has = (id: string): boolean => this.augments.some((a) => a.id === id);
+    for (const m of merged) {
+      if (m.newStar === 4) {
+        audio.levelUp();
+        this.showBanner('4★ 전설 승급!', `${CHAMPIONS[m.champId]?.name ?? m.champId} 4성 달성!`, 'gold', 3.4);
+        continue;
+      }
+      if (m.newStar !== 3) continue;
+      if (has('DA_CountingStars')) {
+        const distinct3 = new Set(this.units.filter((u) => u.star === 3).map((u) => u.champId)).size;
+        const bonus = 5 * distinct3;
+        this.gold += bonus;
+        this.showToast(`별 헤아리기: 3성 ${distinct3}명 → +${bonus}G`);
+      }
+      if (has('DA_18_WeightTheWorth')) {
+        const prev = this.weightTheWorth.get(m.champId) ?? 0;
+        if (prev === 0) {
+          this.weightTheWorth.set(m.champId, 1);
+          this.showToast(`미학의 기다림: ${CHAMPIONS[m.champId]?.name ?? m.champId} 3성 — 매 라운드 복사본 1개`);
+        } else {
+          this.weightTheWorth.set(m.champId, prev + 1);
+          this.addUnitToRoster(m.champId);
+          this.showToast(`미학의 기다림: ${CHAMPIONS[m.champId]?.name ?? m.champId} 재3성 — 복사본 추가`);
+        }
+      }
+      if (has('DA_DoubleTrouble')) {
+        this.addUnitToRoster(m.champId, 2);
+        this.showToast(`문제가 두 배: ${CHAMPIONS[m.champId]?.name ?? m.champId} 2성 복사본 획득`);
+      }
+    }
+    this.updateSeraphineForm();
+  }
+
+  private grantSeraphineGift(stage: number, round: number): void {
+    if (!this.seraphineFielded) return;
+    this.seraphineFielded = false;
+    if (!this.units.some((u) => SERAPHINE_ALL_IDS.includes(u.champId))) return;
+    const contrib = stage <= 2 ? 1 : stage <= 4 ? 1.5 : stage === 5 ? 2 : 2.5;
+    this.seraphineBank += contrib;
+    const before32 = stage < 3 || (stage === 3 && round < 2);
+    const recent = new Set(this.seraphineGiftHistory.slice(-4));
+    const ownedCount = (cid: string): number =>
+      this.units.filter((u) => u.champId === cid).reduce((sum, u) => sum + (u.star === 1 ? 1 : u.star === 2 ? 3 : 9), 0);
+    const tailoredCost = (cost: number): number => (cost === 1 ? 1.5 : cost === 2 ? 3 : cost === 3 ? 4 : cost === 4 ? 5 : 6);
+    let chosen: string | null = null;
+    let costPaid = 0;
+    if (!before32) {
+      const tailoredOdds = stage === 2 ? 0 : stage === 3 ? 0.4 : stage === 4 ? 0.5 : stage === 5 ? 0.55 : 0.6;
+      if (Math.random() < tailoredOdds) {
+        const seen = new Set<string>();
+        const cands: string[] = [];
+        for (const u of this.units) {
+          if (u.location !== 'board' || SERAPHINE_ALL_IDS.includes(u.champId)) continue;
+          if (seen.has(u.champId) || recent.has(u.champId)) continue;
+          const def = CHAMPIONS[u.champId];
+          if (!def) continue;
+          if (this.seraphineBank < tailoredCost(def.cost)) continue;
+          const owned = ownedCount(u.champId);
+          if (def.cost <= 3 ? owned >= 7 : owned >= 2) continue;
+          seen.add(u.champId);
+          cands.push(u.champId);
+        }
+        const pick = this.pickRandom(cands, Math.random);
+        if (pick) {
+          chosen = pick;
+          costPaid = tailoredCost(CHAMPIONS[pick].cost);
+        }
+      }
+      if (!chosen) {
+        const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+          if (recent.has(id) || ownedCount(id) > 0) return false;
+          const cost = CHAMPIONS[id].cost;
+          return cost === 1 ? this.seraphineBank >= 1 : this.seraphineBank >= cost * 2;
+        });
+        const pick = this.pickRandom(pool, Math.random) ?? null;
+        if (pick) {
+          chosen = pick;
+          costPaid = CHAMPIONS[pick].cost;
+        }
+      }
+    }
+    if (!chosen) {
+      const pool = STANDARD_CHAMPION_IDS.filter(
+        (id) => CHAMPIONS[id]?.cost === 1 && ownedCount(id) === 0 && !recent.has(id),
+      );
+      const fallback = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 1 && !recent.has(id));
+      const pick = this.pickRandom(pool.length > 0 ? pool : fallback, Math.random) ?? null;
+      if (pick) {
+        chosen = pick;
+        costPaid = 1;
+      }
+    }
+    if (!chosen) return;
+    this.seraphineBank = Math.max(0, this.seraphineBank - costPaid);
+    this.seraphineGiftHistory.push(chosen);
+    if (this.seraphineGiftHistory.length > 8) this.seraphineGiftHistory.shift();
+    this.addUnitToRoster(chosen);
+    this.runAutoMerges();
+    this.showToast(`세라핀의 선물: ${CHAMPIONS[chosen].name} (은행 ${this.seraphineBank.toFixed(1)})`);
+  }
+
+  private resolveTwistedFatePassive(): void {
+    const tf = this.combatActors.find((a) => a.team === 'player' && a.champId === 'DA_TwistedFate19');
+    if (!tf) return;
+    const cards = this.shop.filter((s) => s.champId && !s.purchased).map((s) => s.champId as string);
+    if (cards.length === 0) return;
+    const idCounts = new Map<string, number>();
+    const costCounts = new Map<number, number>();
+    for (const c of cards) {
+      idCounts.set(c, (idCounts.get(c) ?? 0) + 1);
+      const cost = CHAMPIONS[c]?.cost ?? 1;
+      costCounts.set(cost, (costCounts.get(cost) ?? 0) + 1);
+    }
+    if (!this.shopRerolledThisRound) {
+      this.showToast(`트위스티드 페이트: ${cards.length}장 뽑음 (상점 새로고침 없음 — 보상 없음)`);
+      return;
+    }
+    const parts: string[] = [];
+    const addGold = (g: number): void => {
+      this.gold += g;
+      parts.push(`+${g}G`);
+    };
+    const grantRandomChamp = (cost: number): void => {
+      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const id = this.pickRandom(pool, Math.random);
+      if (id) {
+        this.addUnitToRoster(id);
+        parts.push(CHAMPIONS[id].name);
+      }
+    };
+    const maxCostCount = Math.max(...costCounts.values());
+    const maxIdCount = Math.max(...idCounts.values());
+    const gravesId = Object.values(CHAMPIONS).find((c) => c.name === '그레이브스')?.id ?? 'DA_Graves19';
+    const jhinCount = idCounts.get('DA_Jhin19') ?? 0;
+    const gravesCount = idCounts.get(gravesId) ?? 0;
+    const tfCount = idCounts.get('DA_TwistedFate19') ?? 0;
+    const royalIds = new Set([
+      'DA_Ashe19',
+      'DA_Viego19',
+      'DA_Qiyana19',
+      'DA_Wukong19',
+      'DA_Elise19',
+      'DA_BaronNashor19',
+      'DA_Swain19',
+      'DA_Mel19',
+    ]);
+    const uniqueRoyals = new Set(cards.filter((c) => royalIds.has(c))).size;
+    let hand = '';
+    if (tfCount >= 5) {
+      hand = '조커 한 다발';
+      for (let i = 0; i < 2; i++) this.addUnitToRoster('DA_TwistedFate19');
+      parts.push('트위스티드 페이트 ×2');
+      addGold(20);
+    } else if (maxIdCount >= 5) {
+      hand = '퍼펙트 파이브';
+      const cid = [...idCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      for (let i = 0; i < 9; i++) this.addUnitToRoster(cid);
+      parts.push(`${CHAMPIONS[cid]?.name ?? cid} 3성`);
+      parts.push(...this.grantRandomCompleted(1));
+    } else if (gravesCount >= 4) {
+      hand = '공범자';
+      this.addUnitToRoster(gravesId, 2);
+      parts.push('그레이브스 2성');
+      this.grantItemToBench('DA_Oceansong19_Emblem');
+      this.grantItemToBench(REFORGER_ID);
+      this.grantItemToBench('DA_Artifact_EternalPact');
+      parts.push('비치 팝 상징 · 재조합기 · 영원한 서약');
+    } else if (jhinCount >= 4) {
+      hand = 'FOUR!';
+      for (let i = 0; i < 4; i++) this.grantItemToBench('DA_Component_BFSword');
+      this.freeRerolls += 4;
+      addGold(4);
+      parts.push('B.F. 대검 ×4 · 무료 새로고침 +4');
+    } else if ([...costCounts.entries()].some(([cost, n]) => cost === 7 && n >= 3)) {
+      hand = '럭키 세븐';
+      addGold(40);
+    } else if (uniqueRoyals >= 5) {
+      hand = '로열 플러시';
+      this.grantItemToBench('DA_TacticiansCrown');
+      parts.push('전략가의 왕관');
+    } else if (maxCostCount >= 5) {
+      hand = '파이브 오브 어 카인드';
+      this.tfFiveOfKindCount += 1;
+      if (this.tfFiveOfKindCount === 1) {
+        const roll = Math.floor(Math.random() * 3);
+        if (roll === 0) parts.push(...this.grantRandomCompleted(1));
+        else if (roll === 1) addGold(12);
+        else {
+          parts.push(...this.grantRandomComponents(2));
+          addGold(5);
+        }
+      } else {
+        const roll = Math.floor(Math.random() * 3);
+        if (roll === 0) grantRandomChamp(1 + Math.floor(Math.random() * 4));
+        else if (roll === 1) addGold(12);
+        else {
+          grantRandomChamp(5);
+          addGold(6);
+        }
+      }
+    } else if (maxCostCount === 4) {
+      hand = '포 오브 어 카인드';
+      const roll = Math.floor(Math.random() * 3);
+      if (roll === 0) grantRandomChamp(4);
+      else if (roll === 1) addGold(8);
+      else parts.push(...this.grantRandomComponents(1));
+    } else if (maxCostCount === 3) {
+      hand = '쓰리 오브 어 카인드';
+      const r = Math.random();
+      grantRandomChamp(r < 0.75 ? 3 : r < 0.95 ? 4 : 5);
+    } else {
+      hand = '원/투 오브 어 카인드';
+      addGold(tf.star >= 3 ? 100 : 1);
+    }
+    this.runAutoMerges();
+    this.showToast(`트위스티드 페이트 — ${hand}: ${parts.join(', ')}`);
+  }
+
+  private rollEncounter(): OpeningEncounterDef {
+    // Lobby-wide encounter: every client in a room derives the same roll from the room code.
+    const rng = this.mpRoomCode
+      ? mulberry32(hashSeed(`${this.mpRoomCode}:opening-encounter`))
+      : Math.random;
+    return rollOpeningEncounter(rng);
+  }
+
+  private isUnitLocked(unit: OwnedUnit): boolean {
+    if (!unit.lockedUntil) return false;
+    const unlockIdx = ROUND_SCHEDULE.findIndex((r) => r.label === unit.lockedUntil);
+    return unlockIdx >= 0 && this.scheduleIndex < unlockIdx;
+  }
+
+  private grantStartingUnit(champId: string, star: 1 | 2 | 3 | 4, items: ItemId[] = [], lockedUntil?: string): void {
+    if (!CHAMPIONS[champId]) return;
+    // Real TFT: the opening-encounter champion is placed on the board (center) so it
+    // fights in the first PvE round instead of sitting on the bench. Locked units
+    // (e.g. Star Attraction 5-cost, gated until 4-6) stay on the bench.
+    if (!lockedUntil) {
+      const boardSlot = findBestBoardSlot(this.units, champId);
+      if (boardSlot) {
+        this.units.push({
+          uid: this.nextUid('u'),
+          champId,
+          star,
+          location: 'board',
+          col: boardSlot.col,
+          row: boardSlot.row,
+          benchIndex: -1,
+          items: [...items],
+        });
+        return;
+      }
+    }
+    const benchSlot = findEmptyBenchSlot(this.units);
+    if (benchSlot !== -1) {
+      this.units.push({
+        uid: this.nextUid('u'),
+        champId,
+        star,
+        location: 'bench',
+        col: 0,
+        row: 0,
+        benchIndex: benchSlot,
+        items: [...items],
+        ...(lockedUntil ? { lockedUntil } : {}),
+      });
+      return;
+    }
+    this.addUnitToRoster(champId, star);
+  }
+
+  private recommendedItemFor(champId: string): ItemId {
+    const def = CHAMPIONS[champId];
+    if (!def) return 'DA_InfinityEdge';
+    if (def.damageType === 'physical') return def.range >= 2 ? 'DA_InfinityEdge' : 'DA_Bloodthirster';
+    return 'DA_JeweledGauntlet';
+  }
+
+  private buildBotStartingUnits(
+    enc: OpeningEncounterDef | null,
+    rng: () => number,
+    prefix: string,
+  ): OwnedUnit[] {
+    const start = getEncounterStartingChampions(enc, rng);
+    const spots: Array<[number, number]> = [[3, 3], [2, 2], [4, 2]];
+    return start.ids.slice(0, 3).map((champId, i) => ({
+      uid: `${prefix}_${i}`,
+      champId,
+      star: start.star,
+      location: 'board',
+      col: spots[i]?.[0] ?? 3,
+      row: spots[i]?.[1] ?? 3,
+      benchIndex: -1,
+      items: [],
+    }));
+  }
+
+  // Real Set 19 Opening Encounter: one encounter is rolled per game (25 entries, real odds).
+  // Default start = 1 random 1-cost champion on the bench (no items, no carousel).
+  private unlockChampionInShop(champId: string, title: string, desc: string): void {
+    if (this.unlockedSet19Champs.has(champId) || !CHAMPIONS[champId]) return;
+    this.unlockedSet19Champs.add(champId);
+    if (this.shop.length > 0) {
+      const lastIdx = this.shop.length - 1;
+      this.shop[lastIdx] = { slotIndex: lastIdx, champId, purchased: false };
+    }
+    audio.questComplete();
+    this.showBanner(title, desc, 'gold', 3.4);
+    this.showToast(`${CHAMPIONS[champId].name} 해금 완료! 상점 우측 슬롯 등장`);
+  }
+
+  private checkSet19ChampionUnlocks(): void {
+    const board = this.units.filter((u) => u.location === 'board');
+    const activeTraitCount = computeActiveTraits(board).filter((t) => t.tier > 0).length;
+    if (board.some((u) => u.champId === 'DA_Xayah19')) {
+      this.xayahAllyDamage += this.combatDealt;
+      if (this.level >= 7 && this.xayahAllyDamage >= 25000) {
+        this.unlockChampionInShop('DA_Wukong19', '오공 해금!', '자야 출전 중 아군 피해량 25,000 달성 — 상점 우측 슬롯에 오공 등장!');
+      }
+    }
+    if (this.level >= 8 && (this.streak >= 4 || this.streak <= -3)) {
+      this.unlockChampionInShop('DA_Rakan19', '라칸 해금!', '연승 4회 또는 연패 3회 달성 — 상점 우측 슬롯에 라칸 등장!');
+    }
+    if (this.level >= 9 && activeTraitCount >= 9) {
+      this.unlockChampionInShop('DA_Smeech19', '스미치 해금!', '레벨 9 + 활성 시너지 9개 달성 — 상점 우측 슬롯에 스미치 등장!');
+    }
+    if (this.level >= 10 && this.teamCollabHits.player >= 20) {
+      this.unlockChampionInShop('DA_Sona19', '소나 해금!', '레벨 10 + 콜라보 영감 20회 달성 — 상점 우측 슬롯에 소나 등장!');
+    }
+  }
+
+  private grantStartingRemovers(): void {
+    for (let i = 0; i < 5; i++) {
+      this.grantItemToBench(MAGNETIC_REMOVER_ID);
+    }
+  }
+
+  private grantOpeningEncounter(): void {
+    this.grantStartingRemovers();
+    const enc = this.encounter;
+    if (!enc) return;
+    const rng = this.mpRoomCode
+      ? mulberry32(hashSeed(`${this.mpRoomCode}:start:${this.mpSelfId ?? 'self'}`))
+      : Math.random;
+    const start = getEncounterStartingChampions(enc, rng);
+    for (const id of start.ids) this.grantStartingUnit(id, start.star);
+    this.startChampionId = start.ids[0] ?? null;
+
+    const completedPool = COMPLETED_ITEM_IDS.filter(
+      (id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable,
+    );
+    const componentPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
+    for (let i = 0; i < (enc.startCompletedAnvil ?? 0); i++) {
+      const it = this.pickRandom(completedPool, rng);
+      if (it) this.grantItemToBench(it);
+    }
+    for (let i = 0; i < (enc.startComponentAnvils ?? 0); i++) {
+      const it = this.pickRandom(componentPool, rng);
+      if (it) this.grantItemToBench(it);
+    }
+    for (let i = 0; i < (enc.startEmblems ?? 0); i++) {
+      const it = this.pickRandom(EMBLEM_ITEM_IDS, rng);
+      if (it) this.grantItemToBench(it);
+    }
+    if (enc.starAttraction) {
+      const fivePool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 5);
+      const id = this.pickRandom(fivePool, rng);
+      if (id) this.grantStartingUnit(id, 1, [this.recommendedItemFor(id)], '4-6');
+    }
+    this.runAutoMerges();
+    this.showBanner(`시작 조우자 · ${enc.name}`, `${enc.presenter} — ${enc.desc}`, 'gold', 4.0);
   }
 
   public setPlayerName(name: string): void {
     this.playerName = name;
+    const humanSummary = this.players.find((p) => p.isHuman);
+    if (humanSummary) humanSummary.name = name.trim() || '전략가';
     const h = this.players.find((p) => p.isHuman);
     if (h) h.name = name.trim() || '전략가';
     this.hudDirty = true;
@@ -312,11 +1422,12 @@ export class TftGameEngine {
     if (name !== undefined) this.playerName = name.trim() || '전략가';
     this.screen = 'playing';
     this.scheduleIndex = 0;
-    this.phase = 'carousel';
+    // Set 19: 1-1 is the opening round (Opening Encounter) - there is NO opening carousel.
+    this.phase = 'planning';
     this.timerSec = ROUND_SCHEDULE[0].durationSec;
     this.timerTotalSec = ROUND_SCHEDULE[0].durationSec;
     this.gold = 0;
-    this.level = 1; // Real TFT starts at 0G / Level 1 on 1-1 Carousel, then +2G / +2 XP entering 1-2
+    this.level = 1; // Real TFT starts at 0G / Level 1 on the 1-1 opening round, then +2G / +2 XP entering 1-2
     this.xp = 0;
     this.streak = 0;
     this.playerHp = 100;
@@ -325,7 +1436,6 @@ export class TftGameEngine {
     this.shopLocked = false;
     this.units = [];
     this.itemBench = [];
-    this.carouselPickTimer = 3.2;
     this.selectedItemIndex = null;
     this.selectedUnitUid = null;
     this.augments = [];
@@ -334,8 +1444,12 @@ export class TftGameEngine {
     this.scoutingId = null;
     this.endGame = null;
     this.combatActors = [];
-    this.carouselOffers = this.generateCarouselOffers();
-    this.players = this.createPlayers();
+    this.ahriFoxfires.clear();
+    this.ahriFlow.clear();
+    this.akaliPainted.clear();
+    this.lockedTargetUid.clear();
+    // Set 19: no carousel on 1-1 — offers are rolled when a carousel round (x-4) begins.
+    this.carouselOffers = [];
     this.rollShopSlots();
     this.roundBanner = null;
     this.bannerTimer = 0;
@@ -344,6 +1458,98 @@ export class TftGameEngine {
     this.mpSelfId = null;
     this.mpHumanIds.clear();
     this.mpHooks = null;
+    this.liveStartedAt = null;
+    this.isLiveRoom = false;
+    this.mpNow = null;
+    this.mpTimeline = false;
+    this.carouselPicked = false;
+    this.pendingCarouselOfferId = null;
+    this.grantedCarouselOffers.clear();
+    this.carouselElapsed = 0;
+    this.carouselRunTargetId = null;
+    this.carouselBotPicked.clear();
+    this.quests = [];
+    this.encounter = null;
+    this.augmentRerolls = 0;
+    this.pendingAutoMerge = false;
+    this.liveFinished = false;
+    this.startChampionId = null;
+    this.superstarCombats = 0;
+    this.beatDropGiven = false;
+    this.gwenGiftGiven = false;
+    this.itemForgeGiven = false;
+    this.luckyTreasureGiven = false;
+    this.forgedExtraGiven = false;
+    this.livingForgeCounter = 0;
+    this.latentForgeCounter = 0;
+    this.latentForgeDone = false;
+    this.shimmerscaleCounter = 0;
+    this.shimmerscaleDone = false;
+    this.worldTourCounter = 0;
+    this.caretakersGiven = new Set<number>();
+    this.shopRerolledThisRound = false;
+    this.purchasedThisRound = false;
+    this.purchasedLastRound = false;
+    this.pvpCombatsPlayed = 0;
+    this.tfFiveOfKindCount = 0;
+    this.seraphineBank = 0;
+    this.seraphineGiftHistory = [];
+    this.seraphineRisingGiven = false;
+    this.seraphineSuperstarGiven = false;
+    this.seraphineFielded = false;
+    this.malzaharInstruments = 0;
+    this.malzaharDamage = 0;
+    this.mundoContractHp = 0;
+    this.collabInspirationRewardCounter = 0;
+    this.malzaharBaronGiven = false;
+    this.rerollsBeforeStage2Carousel = 0;
+    this.seraphineUnlocked = false;
+    this.xayahAllyDamage = 0;
+    this.unlockedSet19Champs.clear();
+    this.bitScore = 0;
+    this.bitTierIndex = 0;
+    this.delayedChampGrants = [];
+    this.caretakersAllyChampId = null;
+    this.worthTheWaitId = null;
+    this.worthTheWaitCopies = 1;
+    this.futureFocusedCounter = 0;
+    this.futureFocusedDone = false;
+    this.epicRolldownDone = false;
+    this.weightTheWorth.clear();
+    this.starOfShowChampId = null;
+    this.starOfShowGranted = false;
+    this.carvePhysicalDealt = 0;
+    this.carveExtraGiven = false;
+    this.nextOneCostThreeStar = false;
+    this.augmentTierUp = false;
+    this.augmentTierDown = false;
+    this.boosterBoxPending = 0;
+    this.buriedPending = 0;
+    this.corruptionTimer = 0;
+    this.ascensionTimer = 0;
+    this.ascensionGiven = false;
+    this.heartsteelDamageDealt = 0;
+    this.hsMitigated = 0;
+    this.hsHealed = 0;
+    this.pentaMaxLevel = 0;
+    this.freeRerolls = 0;
+    this.roundResult = null;
+    this.roundResultTimer = 0;
+    this.combatDealt = 0;
+    this.combatTaken = 0;
+    this.combatDamageByUid.clear();
+    this.pveLootPlans.clear();
+    this.top4Reached = false;
+    this.finalStandings = [];
+    this.teamDiscoCasts = { player: 0, enemy: 0 };
+    this.teamExecutions = { player: 0, enemy: 0 };
+    this.teamCollabHits = { player: 0, enemy: 0 };
+    this.combatPlayerTraits = [];
+    this.combatEnemyTraits = [];
+    this.encounter = this.rollEncounter();
+    this.augmentRerolls = this.encounter.augmentRerolls ?? 0;
+    this.players = this.createPlayers();
+    this.grantOpeningEncounter();
     audio.startMusic();
     audio.roundStart();
     this.syncBodyState();
@@ -363,10 +1569,101 @@ export class TftGameEngine {
     this.mpSelfId = selfId;
     this.mpHumanIds = new Set(room.players.map((p) => p.id));
     this.mpHooks = hooks;
+    this.isLiveRoom = Boolean(room.isLive);
+    // Multiplayer rooms own their AI-fill setting (set by the host in the lobby).
+    this.aiFill = Boolean(room.aiFill);
+    this.liveStartedAt = room.startedAt ?? room.startAt ?? Date.now();
+    this.mpNow = hooks.now ?? (() => Date.now());
+    this.mpTimeline = Boolean(room.startedAt);
+    this.carouselPicked = false;
+    this.pendingCarouselOfferId = null;
+    this.grantedCarouselOffers.clear();
+    this.carouselElapsed = 0;
+    this.carouselRunTargetId = null;
+    this.carouselBotPicked.clear();
+    this.quests = [];
+    this.encounter = null;
+    this.augmentRerolls = 0;
+    this.pendingAutoMerge = false;
+    this.liveFinished = false;
+    this.startChampionId = null;
+    this.superstarCombats = 0;
+    this.beatDropGiven = false;
+    this.gwenGiftGiven = false;
+    this.itemForgeGiven = false;
+    this.luckyTreasureGiven = false;
+    this.forgedExtraGiven = false;
+    this.livingForgeCounter = 0;
+    this.latentForgeCounter = 0;
+    this.latentForgeDone = false;
+    this.shimmerscaleCounter = 0;
+    this.shimmerscaleDone = false;
+    this.worldTourCounter = 0;
+    this.caretakersGiven = new Set<number>();
+    this.shopRerolledThisRound = false;
+    this.purchasedThisRound = false;
+    this.purchasedLastRound = false;
+    this.pvpCombatsPlayed = 0;
+    this.tfFiveOfKindCount = 0;
+    this.seraphineBank = 0;
+    this.seraphineGiftHistory = [];
+    this.seraphineRisingGiven = false;
+    this.seraphineSuperstarGiven = false;
+    this.seraphineFielded = false;
+    this.malzaharInstruments = 0;
+    this.malzaharDamage = 0;
+    this.mundoContractHp = 0;
+    this.collabInspirationRewardCounter = 0;
+    this.malzaharBaronGiven = false;
+    this.rerollsBeforeStage2Carousel = 0;
+    this.seraphineUnlocked = false;
+    this.xayahAllyDamage = 0;
+    this.unlockedSet19Champs.clear();
+    this.bitScore = 0;
+    this.bitTierIndex = 0;
+    this.delayedChampGrants = [];
+    this.caretakersAllyChampId = null;
+    this.worthTheWaitId = null;
+    this.worthTheWaitCopies = 1;
+    this.futureFocusedCounter = 0;
+    this.futureFocusedDone = false;
+    this.epicRolldownDone = false;
+    this.weightTheWorth.clear();
+    this.starOfShowChampId = null;
+    this.starOfShowGranted = false;
+    this.carvePhysicalDealt = 0;
+    this.carveExtraGiven = false;
+    this.nextOneCostThreeStar = false;
+    this.augmentTierUp = false;
+    this.augmentTierDown = false;
+    this.boosterBoxPending = 0;
+    this.buriedPending = 0;
+    this.corruptionTimer = 0;
+    this.ascensionTimer = 0;
+    this.ascensionGiven = false;
+    this.heartsteelDamageDealt = 0;
+    this.hsMitigated = 0;
+    this.hsHealed = 0;
+    this.pentaMaxLevel = 0;
+    this.freeRerolls = 0;
+    this.roundResult = null;
+    this.roundResultTimer = 0;
+    this.combatDealt = 0;
+    this.combatTaken = 0;
+    this.combatDamageByUid.clear();
+    this.pveLootPlans.clear();
+    this.top4Reached = false;
+    this.finalStandings = [];
+    this.teamDiscoCasts = { player: 0, enemy: 0 };
+    this.teamExecutions = { player: 0, enemy: 0 };
+    this.teamCollabHits = { player: 0, enemy: 0 };
+    this.combatPlayerTraits = [];
+    this.combatEnemyTraits = [];
 
     this.screen = 'playing';
     this.scheduleIndex = 0;
-    this.phase = 'carousel';
+    // Set 19: 1-1 is the opening round (Opening Encounter) - there is NO opening carousel.
+    this.phase = 'planning';
     this.timerSec = ROUND_SCHEDULE[0].durationSec;
     this.timerTotalSec = ROUND_SCHEDULE[0].durationSec;
     this.gold = 0;
@@ -379,7 +1676,6 @@ export class TftGameEngine {
     this.shopLocked = false;
     this.units = [];
     this.itemBench = [];
-    this.carouselPickTimer = 0;
     this.selectedItemIndex = null;
     this.selectedUnitUid = null;
     this.augments = [];
@@ -389,16 +1685,24 @@ export class TftGameEngine {
     this.endGame = null;
     this.combatActors = [];
     this.carouselOffers = room.carouselOffers.map((o) => ({ ...o }));
+    this.encounter = this.rollEncounter();
+    this.augmentRerolls = this.encounter.augmentRerolls ?? 0;
     this.players = this.buildPlayersFromRoom(room, selfId);
     this.rollShopSlots();
     this.roundBanner = null;
     this.bannerTimer = 0;
+    this.grantOpeningEncounter();
     audio.startMusic();
     audio.roundStart();
     this.syncBodyState();
     this.pushSceneAll();
     this.pushMpState(true);
     this.emitHud(true);
+    if (this.mpTimeline) {
+      // Late join / reconnect: jump to the shared live timeline position.
+      this.tickLive(0);
+      this.emitHud(true);
+    }
   }
 
   private buildPlayersFromRoom(room: MultiplayerRoomState, selfId: string): PlayerSummary[] {
@@ -416,7 +1720,8 @@ export class TftGameEngine {
       avatarUrl: p.avatarUrl,
       boardUnits: p.boardUnits.map((u) => ({ ...u, items: [...u.items] })),
     }));
-    const botsNeeded = Math.max(0, 8 - humans.length);
+    // Always field at least 7 AI opponents when a room has only one human (no phantom challenger).
+    const botsNeeded = this.aiFill || humans.length < 2 ? Math.max(0, 8 - humans.length) : 0;
     const bots: PlayerSummary[] = AI_NAMES.slice(0, botsNeeded).map((bot, idx) => ({
       id: `bot_${idx}`,
       name: bot.name,
@@ -429,7 +1734,11 @@ export class TftGameEngine {
       eliminated: false,
       avatarColor: bot.color,
       avatarUrl: bot.avatarUrl,
-      boardUnits: generateAiBoard(1),
+      boardUnits: this.buildBotStartingUnits(
+        this.encounter,
+        mulberry32(hashSeed(`mpbot_start_${idx}:${this.encounter?.id ?? 'none'}`)),
+        `mpbotstart_${idx}`,
+      ),
     }));
     return [...humans, ...bots];
   }
@@ -438,6 +1747,7 @@ export class TftGameEngine {
     if (!this.mpRoomCode || room.code !== this.mpRoomCode) return;
     this.mpRoomName = room.name;
     this.mpHumanIds = new Set(room.players.map((p) => p.id));
+    this.aiFill = Boolean(room.aiFill);
 
     if (this.phase === 'carousel') {
       this.carouselOffers = room.carouselOffers.map((o) => ({ ...o }));
@@ -478,8 +1788,9 @@ export class TftGameEngine {
         boardUnits: rp.boardUnits.map((u) => ({ ...u, items: [...u.items] })),
       };
     });
-    const botsNeeded = Math.max(0, 8 - nextHumans.length);
-    this.players = [...nextHumans, ...existingBots.slice(0, botsNeeded)];
+    // Only keep AI bots when the AI-fill toggle is on; otherwise match real participants only.
+    const keepBots = this.aiFill || nextHumans.length < 2 ? existingBots.slice(0, Math.max(0, 8 - nextHumans.length)) : [];
+    this.players = [...nextHumans, ...keepBots];
 
     if (this.scoutingId && remoteMap.has(this.scoutingId) && this.scoutingId !== this.mpSelfId) {
       const target = remoteMap.get(this.scoutingId);
@@ -498,6 +1809,10 @@ export class TftGameEngine {
     this.mpSelfId = null;
     this.mpHumanIds.clear();
     this.mpHooks = null;
+    this.liveStartedAt = null;
+    this.isLiveRoom = false;
+    this.mpNow = null;
+    this.mpTimeline = false;
     this.returnToTitle();
   }
 
@@ -572,31 +1887,212 @@ export class TftGameEngine {
     }));
   }
 
-  public pickCarousel(offerId: string): void {
-    if (this.phase !== 'carousel') return;
-    const offer = this.carouselOffers.find((o) => o.id === offerId && !o.taken);
-    if (!offer) return;
+  private grantCarouselOffer(offer: CarouselOffer): void {
     offer.taken = true;
     offer.takenBy = this.playerName;
-    if (this.mpHooks && this.mpRoomCode) {
-      this.mpHooks.onClaimCarousel(offer.id);
-    }
+    this.carouselPicked = true;
     audio.carouselPick();
-
-    const unit: OwnedUnit = {
-      uid: this.nextUid('u'),
-      champId: offer.champId,
-      star: 1,
-      location: 'board',
-      col: 3,
-      row: CHAMPIONS[offer.champId].range >= 2 ? 6 : 4,
-      benchIndex: -1,
-      items: [offer.itemId],
-    };
+        const def = CHAMPIONS[offer.champId];
+    const pickedItem = offer.itemId && ITEMS[offer.itemId] ? offer.itemId : null;
+    // Real TFT: carousel gives the champion on the bench AND the held item separately in the item bench.
+    const benchSlot = findEmptyBenchSlot(this.units);
+    const boardSlot = benchSlot === -1 ? findBestBoardSlot(this.units, offer.champId) : null;
+    const unit: OwnedUnit =
+      benchSlot !== -1
+        ? {
+            uid: this.nextUid('u'),
+            champId: offer.champId,
+            star: 1,
+            location: 'bench',
+            col: 0,
+            row: 0,
+            benchIndex: benchSlot,
+            items: [],
+          }
+        : {
+            uid: this.nextUid('u'),
+            champId: offer.champId,
+            star: 1,
+            location: 'board',
+            col: boardSlot?.col ?? 3,
+            row: boardSlot?.row ?? (def.range >= 2 ? 6 : 4),
+            benchIndex: -1,
+            items: [],
+          };
     this.units.push(unit);
+    let itemNote = '';
+    if (pickedItem) {
+      if (this.itemBench.length < this.maxItemBench) {
+        this.itemBench.push(pickedItem);
+        itemNote = ` + ${ITEMS[pickedItem].name}`;
+      } else {
+        this.gold += 1;
+        itemNote = ` + ${ITEMS[pickedItem].name}(벤치 만석 → +1G)`;
+      }
+    }
+    this.runAutoMerges();
     this.syncHumanSummary();
-    this.showToast(`공동 선택 획득: ${CHAMPIONS[offer.champId].name} (${ITEMS[offer.itemId].name})`);
+
+    this.showToast(`공동 선택 획득: ${def.name}${itemNote}`);
+  }
+
+  /** Alive participants ordered by HP (lowest first); ties keep seat order (same as the room server). */
+  private getCarouselReleaseOrder(): PlayerSummary[] {
+    const alive = this.players.filter((p) => !p.eliminated);
+    return [...alive].sort((a, b) => a.hp - b.hp);
+  }
+
+  private getCarouselElapsed(): number {
+    if (this.mpTimeline) return Math.max(0, this.timerTotalSec - this.timerSec);
+    return this.carouselElapsed;
+  }
+
+  /** Seconds until the human player is released to run for a champion (lowest HP goes first). */
+  public getCarouselReleaseRemaining(): number {
+    if (this.phase !== 'carousel') return 0;
+    const order = this.getCarouselReleaseOrder();
+    const idx = order.findIndex((p) => p.isHuman);
+    if (idx < 0) return 0;
+    const delay = idx * CAROUSEL_RELEASE_STEP_SEC;
+    return Math.max(0, delay - this.getCarouselElapsed());
+  }
+
+  public getCarouselOrderInfo(): { position: number; total: number } | null {
+    if (this.phase !== 'carousel') return null;
+    const order = this.getCarouselReleaseOrder();
+    const idx = order.findIndex((p) => p.isHuman);
+    if (idx < 0) return null;
+    return { position: idx + 1, total: order.length };
+  }
+
+  /** AI bots are released in the same lowest-HP-first order and grab a champion + item after their release delay. */
+  private simulateCarouselBots(elapsed: number): void {
+    const order = this.getCarouselReleaseOrder();
+    let changed = false;
+    for (let i = 0; i < order.length; i++) {
+      const p = order[i];
+      if (p.isHuman || this.carouselBotPicked.has(p.id)) continue;
+      if (elapsed < i * CAROUSEL_RELEASE_STEP_SEC + 0.85) continue;
+      const available = this.carouselOffers.filter((o) => !o.taken);
+      const humanStillWaiting = order.some((q) => q.isHuman) && !this.carouselPicked;
+      if (available.length <= (humanStillWaiting ? 1 : 0)) continue;
+      const rng = mulberry32(
+        hashSeed(`${this.mpRoomCode ?? 'solo'}:carbot:${this.scheduleIndex}:${p.id}:${Math.floor(elapsed * 2)}:${available.map((o) => o.id).join(',')}`),
+      );
+      const pick = available[Math.floor(rng() * available.length) % available.length];
+      pick.taken = true;
+      pick.takenBy = p.name;
+      this.carouselBotPicked.add(p.id);
+      // The AI actually receives both the champion (added to its board/bench pool) and the item.
+      const slot = this.findBotBoardSlot(p);
+      if (slot) {
+        p.boardUnits.push({
+          uid: `botcar_${this.nextUid('b')}`,
+          champId: pick.champId,
+          star: 1,
+          location: 'board',
+          col: slot.col,
+          row: slot.row,
+          benchIndex: -1,
+          items: [],
+        });
+      }
+      if (pick.itemId && ITEMS[pick.itemId]) {
+        // Bots equip their own picked item on their strongest unit (separate from the champion grant).
+        const host = [...p.boardUnits].sort(
+          (a, b) => (CHAMPIONS[b.champId]?.cost ?? 1) - (CHAMPIONS[a.champId]?.cost ?? 1),
+        )[0];
+        if (host && host.items.length < 3) host.items = [...host.items, pick.itemId];
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.bridge?.onSyncCarousel(this.carouselOffers);
+      this.hudDirty = true;
+    }
+  }
+
+  private findBotBoardSlot(p: PlayerSummary): { col: number; row: number } | null {
+    const used = new Set(p.boardUnits.filter((u) => u.location === 'board').map((u) => `${u.col},${u.row}`));
+    for (const row of [3, 2, 1, 0]) {
+      for (const col of [3, 2, 4, 1, 5, 0, 6]) {
+        if (!used.has(`${col},${row}`)) return { col, row };
+      }
+    }
+    return null;
+  }
+
+  /** Click on a carousel champion: the Tactician runs to it and grabs it on touch (not an instant click-pick). */
+  public requestCarouselPick(offerId: string): boolean {
+    if (this.screen !== 'playing' || this.phase !== 'carousel') return false;
+    const offer = this.carouselOffers.find((o) => o.id === offerId && !o.taken);
+    if (!offer) return false;
+    const wait = this.getCarouselReleaseRemaining();
+    if (wait > 0) {
+      this.showToast(`체력이 낮은 순서대로 출전합니다 · ${Math.ceil(wait)}초 후 출전`);
+      return false;
+    }
+    if (this.pendingCarouselOfferId) return false;
+    this.carouselRunTargetId = offer.id;
+    this.bridge?.onCarouselRunTarget(offer.id);
+    return true;
+  }
+
+  public pickCarousel(offerId: string): void {
+    if (this.screen !== 'playing' || this.phase !== 'carousel') return;
+    const offer = this.carouselOffers.find((o) => o.id === offerId && !o.taken);
+    if (!offer) return;
+    if (this.getCarouselReleaseRemaining() > 0 && this.carouselRunTargetId !== offerId) {
+      this.showToast(`체력이 낮은 순서대로 출전합니다 · ${Math.ceil(this.getCarouselReleaseRemaining())}초 후 출전`);
+      return;
+    }
+    if (this.mpRoomCode && this.mpHooks) {
+      // Shared carousel: the server accepts the first claim in real time. Wait for the confirmation
+      // so two players can never both receive the same champion.
+      if (this.pendingCarouselOfferId) return;
+      this.pendingCarouselOfferId = offer.id;
+      this.mpHooks.onClaimCarousel(offer.id);
+      return;
+    }
+    this.carouselRunTargetId = null;
+    this.bridge?.onCarouselRunTarget(null);
+    this.bridge?.onCarouselSuck?.(offer.id);
+    this.grantCarouselOffer(offer);
     this.advanceToNextRound(true);
+  }
+
+  /** Server confirmed our shared-carousel claim: grant the champion and move to planning. */
+  public confirmCarouselClaim(offerId: string): void {
+    if (this.screen !== 'playing' || this.phase !== 'carousel') return;
+    if (this.pendingCarouselOfferId !== offerId) return;
+    this.pendingCarouselOfferId = null;
+    this.carouselRunTargetId = null;
+    this.bridge?.onCarouselRunTarget(null);
+    if (this.grantedCarouselOffers.has(offerId)) return;
+    const offer = this.carouselOffers.find((o) => o.id === offerId);
+    if (!offer || !offer.taken) return;
+    this.grantedCarouselOffers.add(offerId);
+    this.bridge?.onCarouselSuck?.(offerId);
+    this.grantCarouselOffer(offer);
+    this.phase = 'planning';
+    if (this.mpTimeline) {
+      // The shared live timeline owns the remaining countdown until the next round.
+      this.tickLive(0);
+    } else {
+      this.advanceToNextRound(true);
+      return;
+    }
+    this.pushSceneAll();
+    this.emitHud(true);
+  }
+
+  /** Another player grabbed the offer first. */
+  public rejectCarouselClaim(offerId: string): void {
+    if (this.pendingCarouselOfferId === offerId) this.pendingCarouselOfferId = null;
+    this.carouselRunTargetId = null;
+    this.bridge?.onCarouselRunTarget(null);
+    this.showToast('이미 다른 플레이어가 가져간 챔피언입니다.');
+    this.emitHud(true);
   }
 
   public buyShopSlot(slotIndex: number): void {
@@ -619,12 +2115,19 @@ export class TftGameEngine {
 
     this.gold -= def.cost;
     slot.purchased = true;
+    this.purchasedThisRound = true;
     audio.buy();
+    let buyStar: 1 | 2 | 3 = 1;
+    if (def.cost === 1 && this.nextOneCostThreeStar) {
+      buyStar = 3;
+      this.nextOneCostThreeStar = false;
+      this.showToast(`${def.name} — 3성으로 구매!`);
+    }
 
     const newUnit: OwnedUnit = {
       uid: this.nextUid('u'),
       champId: def.id,
-      star: 1,
+      star: buyStar,
       location: 'bench',
       col: 0,
       row: 0,
@@ -632,23 +2135,36 @@ export class TftGameEngine {
       items: [],
     };
     this.units.push(newUnit);
-    this.runAutoMerges();
+    // Avoid overlapping benchIndex 0 during combat when the bench was full and a 3rd copy completes a merge.
+    this.runAutoMerges(benchSlot === -1 && ownedSame >= 2);
     this.syncHumanSummary();
     this.pushScenePlanning();
     this.emitHud(true);
   }
 
-  private runAutoMerges(): void {
+  private runAutoMerges(force = false): void {
+    // TFT merges only during planning: purchases/items during combat queue the merge.
+    if (!force && (this.phase === 'combat' || this.phase === 'resolution')) {
+      this.pendingAutoMerge = true;
+      return;
+    }
     const res = resolveAutoMerges(this.units);
     this.units = res.units;
     if (res.overflowItems.length > 0) {
-      this.itemBench.push(...res.overflowItems.slice(0, Math.max(0, 10 - this.itemBench.length)));
+      this.itemBench.push(...res.overflowItems.slice(0, Math.max(0, this.maxItemBench - this.itemBench.length)));
     }
     for (const m of res.merged) {
       audio.merge(m.newStar);
       const target = this.units.find((u) => u.uid === m.uid);
       if (target) {
-        const pos = target.location === 'board' ? hexToWorld(target.col, target.row) : { x: 0, z: 7.5 };
+        const pos =
+          target.location === 'board'
+            ? hexToWorld(target.col, target.row)
+            : benchIndexToWorld(target.benchIndex, 'player');
+        const sources = m.sources.map((s) =>
+          s.location === 'board' ? hexToWorld(s.col, s.row) : benchIndexToWorld(s.benchIndex, 'player'),
+        );
+        this.bridge?.onMergeSuck?.(m.uid, m.champId, m.newStar, pos, sources);
         this.bridge?.onVfx({
           kind: 'merge',
           fromX: pos.x,
@@ -662,22 +2178,32 @@ export class TftGameEngine {
       }
       this.showToast(`${CHAMPIONS[m.champId].name} ${m.newStar}성 달성!`);
     }
+    if (res.merged.length > 0) {
+      this.onUnitsMerged(res.merged.map((m) => ({ champId: m.champId, newStar: m.newStar })));
+    }
+    this.checkKdaAscension();
+  }
+
+  private xpDiscount(): number {
+    return this.encounter?.xpDiscount ?? 0;
   }
 
   public buyXp(): void {
     if (this.screen !== 'playing' || this.phase === 'carousel') return;
     if (this.level >= 10) return;
-    if (this.gold < 4) {
-      this.showToast('골드가 부족합니다 (4G 필요).');
+    const xpCost = this.augments.some((a) => a.id === 'DA_UpwardMobility') ? 3 : 4;
+    if (this.gold < xpCost) {
+      this.showToast(`골드가 부족합니다 (${xpCost}G 필요).`);
       return;
     }
-    this.gold -= 4;
+    this.gold -= xpCost;
     const prevLv = this.level;
-    const next = applyXpGain(this.level, this.xp, 4);
+    const next = applyXpGain(this.level, this.xp, 4, this.xpDiscount());
     this.level = next.level;
     this.xp = next.xp;
     if (this.level > prevLv) {
       audio.levelUp();
+      this.handleLevelUp(prevLv, this.level);
       this.showToast(`레벨 업! 이제 ${this.level}명의 기물을 배치할 수 있습니다.`);
     } else {
       audio.buy();
@@ -688,12 +2214,35 @@ export class TftGameEngine {
 
   public rerollShop(): void {
     if (this.screen !== 'playing' || this.phase === 'carousel') return;
-    if (this.gold < 2) {
+    if (this.freeRerolls > 0) {
+      this.freeRerolls -= 1;
+    } else if (this.gold < 2) {
       this.showToast('골드가 부족합니다 (2G 필요).');
       return;
+    } else {
+      this.gold -= 2;
     }
-    this.gold -= 2;
     this.rollShopSlots();
+    this.shopRerolledThisRound = true;
+    const curRound = ROUND_SCHEDULE[this.scheduleIndex];
+    if (!this.seraphineUnlocked && curRound && (curRound.stage < 2 || (curRound.stage === 2 && curRound.round < 4))) {
+      this.rerollsBeforeStage2Carousel += 1;
+      if (this.rerollsBeforeStage2Carousel >= 4) {
+        this.seraphineUnlocked = true;
+        if (this.shop.length > 0 && CHAMPIONS['DA_Seraphine19_Indie']) {
+          const lastIdx = this.shop.length - 1;
+          this.shop[lastIdx] = { slotIndex: lastIdx, champId: 'DA_Seraphine19_Indie', purchased: false };
+        }
+        audio.questComplete();
+        this.showBanner('세라핀 해금!', '2-4 공동선택 전 새로고침 4회 달성 — 상점 우측 슬롯에 세라핀 등장!', 'gold', 3.4);
+      } else {
+        this.showToast(`세라핀 해금 퀘스트: 새로고침 ${this.rerollsBeforeStage2Carousel}/4`);
+      }
+    }
+    if (this.augments.some((a) => a.id === 'DA_PrismaticTicket') && Math.random() < 0.45) {
+      this.freeRerolls += 1;
+      this.showToast('프리즘 티켓: 무료 새로고침 +1');
+    }
     audio.reroll();
     this.syncHumanSummary();
     this.emitHud(true);
@@ -726,6 +2275,256 @@ export class TftGameEngine {
     if (!itemId) return;
     const idx = this.units.findIndex((u) => u.uid === uid);
     if (idx === -1) return;
+    // Item equip on fielded champions waits for planning; bench units are allowed during combat.
+    if (this.phase !== 'planning' && this.units[idx].location === 'board') {
+      this.showToast('전투 중에는 대기석 챔피언에게만 아이템을 사용할 수 있습니다.');
+      return;
+    }
+
+    // Consumable: Magnetic Remover / Item Remover unequips every item from the target champion.
+    if (itemId === MAGNETIC_REMOVER_ID || itemId === ITEM_REMOVER_EXTRA_ID) {
+      const target = this.units[idx];
+      if (target.items.length === 0) {
+        this.showToast('제거할 아이템이 없습니다.');
+        return;
+      }
+      if (this.phase === 'combat' && target.location === 'board') {
+        this.showToast('전투 중인 챔피언에게는 자석 제거기를 사용할 수 없습니다.');
+        return;
+      }
+      if (this.itemBench.length - 1 + target.items.length > this.maxItemBench) {
+        this.showToast('아이템 칸이 부족합니다.');
+        return;
+      }
+      const removed = [...target.items];
+      this.units[idx] = { ...target, items: [] };
+      this.itemBench.splice(itemIndex, 1);
+      this.itemBench.push(...removed);
+      this.selectedItemIndex = null;
+      audio.equip();
+      this.showToast(
+        `${ITEMS[itemId].name} 사용: ${CHAMPIONS[target.champId].name}의 아이템 ${removed.length}개를 제거했습니다.`,
+      );
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Golden Item Remover is reusable and converts every Magnetic Remover into a Reforger.
+    if (itemId === GOLDEN_REMOVER_ID) {
+      const target = this.units[idx];
+      if (target.items.length === 0) {
+        this.showToast('제거할 아이템이 없습니다.');
+        return;
+      }
+      if (this.phase === 'combat' && target.location === 'board') {
+        this.showToast('전투 중인 챔피언에게는 황금 아이템 제거기를 사용할 수 없습니다.');
+        return;
+      }
+      if (this.itemBench.length + target.items.length > this.maxItemBench) {
+        this.showToast('아이템 칸이 부족합니다.');
+        return;
+      }
+      const removed = [...target.items];
+      this.units[idx] = { ...target, items: [] };
+      this.itemBench.push(...removed);
+      let converted = 0;
+      this.itemBench = this.itemBench.map((iid) => {
+        if (iid === MAGNETIC_REMOVER_ID) {
+          converted += 1;
+          return REFORGER_ID;
+        }
+        return iid;
+      });
+      this.selectedItemIndex = null;
+      audio.equip();
+      this.showToast(
+        `황금 아이템 제거기 사용: ${CHAMPIONS[target.champId].name}의 아이템 ${removed.length}개 제거` +
+          (converted > 0 ? ` · 자석 제거기 ${converted}개 → 재조합기` : ''),
+      );
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Gwen's Scissors (Scissor Salvager) removes all items and salvages craftable items into components.
+    if (itemId === SCISSOR_SALVAGER_ID) {
+      const target = this.units[idx];
+      if (target.items.length === 0) {
+        this.showToast('분해할 아이템이 없습니다.');
+        return;
+      }
+      if (this.phase === 'combat' && target.location === 'board') {
+        this.showToast('전투 중인 챔피언에게는 가위를 사용할 수 없습니다.');
+        return;
+      }
+      const salvaged: ItemId[] = [];
+      for (const iid of target.items) {
+        const it = ITEMS[iid];
+        if (!it) continue;
+        if (it.isEmblem || /Tacticians/i.test(iid) || it.isConsumable) {
+          salvaged.push(iid);
+        } else if (it.recipe && ITEMS[it.recipe[0]] && ITEMS[it.recipe[1]]) {
+          salvaged.push(it.recipe[0], it.recipe[1]);
+        } else {
+          salvaged.push(iid);
+        }
+      }
+      if (this.itemBench.length - 1 + salvaged.length > this.maxItemBench) {
+        this.showToast('아이템 칸이 부족합니다.');
+        return;
+      }
+      this.units[idx] = { ...target, items: [] };
+      this.itemBench.splice(itemIndex, 1);
+      this.itemBench.push(...salvaged);
+      this.selectedItemIndex = null;
+      audio.scissor();
+      this.showToast(
+        `그웬의 가위: ${CHAMPIONS[target.champId].name}의 아이템을 분해해 조합 아이템 ${salvaged.length}개로 만들었습니다.`,
+      );
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Lucky Item Chest / Radiant Lucky Item Chest opens a recommended armory for the champion.
+    if (itemId === LUCKY_ITEM_CHEST_ID || itemId === RADIANT_LUCKY_CHEST_ID) {
+      const target = this.units[idx];
+      const radiant = itemId === RADIANT_LUCKY_CHEST_ID;
+      const pool = radiant
+        ? RADIANT_ITEM_IDS.filter((rid) => ITEMS[rid] && rid !== 'DA_ThiefsGlovesRadiant')
+        : this.completedPool();
+      const chosen = this.recommendedItemFromPool(target.champId, pool);
+      if (!chosen) return;
+      const hadSpace = this.itemBench.length <= this.maxItemBench;
+      this.itemBench.splice(itemIndex, 1);
+      if (hadSpace) {
+        this.itemBench.push(chosen);
+      } else {
+        this.gold += 1;
+      }
+      this.selectedItemIndex = null;
+      audio.chestOpen();
+      this.showToast(
+        `${ITEMS[itemId].name} 개봉: ${CHAMPIONS[target.champId].name} 추천 아이템 → ${ITEMS[chosen].name}` +
+          (hadSpace ? '' : ' (아이템 칸이 가득 차 +1G)'),
+      );
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Masterwork Upgrade upgrades a craftable completed item to its Radiant form and unequips it.
+    if (itemId === MASTERWORK_UPGRADE_ID) {
+      const target = this.units[idx];
+      if (this.phase === 'combat' && target.location === 'board') {
+        this.showToast('전투 중인 챔피언에게는 걸작 업그레이드를 사용할 수 없습니다.');
+        return;
+      }
+      const upIdx = target.items.findIndex((iid) => Boolean(getRadiantVersion(iid)));
+      if (upIdx === -1) {
+        this.showToast('업그레이드할 수 있는 완성 아이템을 장착하고 있지 않습니다.');
+        return;
+      }
+      const baseId = target.items[upIdx];
+      const radiantId = getRadiantVersion(baseId)!;
+      const items = [...target.items];
+      items.splice(upIdx, 1);
+      this.units[idx] = { ...target, items };
+      this.itemBench.splice(itemIndex, 1);
+      this.itemBench.push(radiantId);
+      this.selectedItemIndex = null;
+      audio.artifactAnvil();
+      this.showToast(`걸작 업그레이드: ${ITEMS[baseId].name} → ${ITEMS[radiantId].name} (장착 해제됨)`);
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Reforger rerolls every item on the item bench into a different item of the same tier.
+    if (itemId === REFORGER_ID) {
+      if (this.itemBench.length <= 1) {
+        this.showToast('재조합할 아이템이 없습니다.');
+        return;
+      }
+      const compPool = COMPONENT_ITEM_IDS.filter((c) => c !== itemId);
+      const fullPool = COMPLETED_ITEM_IDS.filter((c) => ITEMS[c] && !ITEMS[c].isEmblem && !ITEMS[c].isConsumable);
+      const nextBench: ItemId[] = [];
+      const replaced: string[] = [];
+      for (let i = 0; i < this.itemBench.length; i++) {
+        if (i === itemIndex) continue;
+        const curId = this.itemBench[i];
+        const it = ITEMS[curId];
+        if (!it || it.isConsumable || it.isEmblem) {
+          nextBench.push(curId);
+          continue;
+        }
+        const pool = it.isComponent ? compPool.filter((c) => c !== curId) : fullPool.filter((c) => c !== curId);
+        if (pool.length === 0) {
+          nextBench.push(curId);
+          continue;
+        }
+        const pick = pool[Math.floor(Math.random() * pool.length) % pool.length];
+        nextBench.push(pick);
+        replaced.push(`${it.name}→${ITEMS[pick].name}`);
+      }
+      this.itemBench = nextBench;
+      this.selectedItemIndex = null;
+      audio.equip();
+      this.showToast(`재조합기: ${replaced.join(', ') || '재조합할 아이템 없음'}`);
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
+    // Consumable: Champion Duplicator / Lesser Duplicator create a 1-star copy on the bench.
+    if (itemId === LESSER_DUPLICATOR_ID || itemId === CHAMPION_DUPLICATOR_ID) {
+      const target = this.units[idx];
+      const def = CHAMPIONS[target.champId];
+      if (!def) return;
+      if (itemId === LESSER_DUPLICATOR_ID && def.cost > 3) {
+        this.showToast('하급 챔피언 복제기는 3코스트 이하 챔피언에게만 사용할 수 있습니다.');
+        return;
+      }
+      const free = findEmptyBenchSlot(this.units);
+      if (free === -1) {
+        this.showToast('대기석이 가득 찼습니다.');
+        return;
+      }
+      this.units.push({
+        uid: this.nextUid('u'),
+        champId: target.champId,
+        star: 1,
+        location: 'bench',
+        col: 0,
+        row: 0,
+        benchIndex: free,
+        items: [],
+      });
+      this.itemBench.splice(itemIndex, 1);
+      this.selectedItemIndex = null;
+      audio.equip();
+      this.showToast(`${ITEMS[itemId].name} 사용: ${def.name} 1성 복사본 생성`);
+      this.runAutoMerges();
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.syncHumanSummary();
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
+
     const res = equipItemOnUnit(this.units[idx], itemId);
     if (!res.consumed) {
       this.showToast('이 챔피언은 이미 아이템 3개를 장착했습니다.');
@@ -737,10 +2536,18 @@ export class TftGameEngine {
     audio.equip();
     if (res.crafted) {
       this.showToast(`아이템 완성: ${ITEMS[res.crafted].name}!`);
+      if (this.augments.some((a) => a.id === 'DA_CraftedCrafting')) {
+        this.freeRerolls += 2;
+        this.showToast('정교한 공예: 완성 아이템 제작 → 무료 새로고침 +2');
+      }
     } else {
       this.showToast(`${CHAMPIONS[res.unit.champId].name}에게 ${ITEMS[itemId].name} 장착`);
     }
     this.bridge?.onSelection(this.selectedUnitUid, false);
+    this.bridge?.onEquipSuck?.(
+      uid,
+      (res.crafted ? ITEMS[res.crafted] : ITEMS[itemId])?.color ?? '#ffd966',
+    );
     this.syncHumanSummary();
     this.pushScenePlanning();
     this.emitHud(true);
@@ -752,7 +2559,7 @@ export class TftGameEngine {
     if (unitIndex === -1) return;
     const itemId = this.units[unitIndex].items[itemIndex];
     if (!itemId) return;
-    if (this.itemBench.length >= 10) {
+    if (this.itemBench.length >= this.maxItemBench) {
       this.showToast('아이템 대기칸이 가득 찼습니다.');
       return;
     }
@@ -777,12 +2584,21 @@ export class TftGameEngine {
     if (!unit) return;
 
     if (dest.location === 'board') {
+      if (this.isUnitLocked(unit)) {
+        this.showToast(`이 유닛은 스테이지 ${unit.lockedUntil}부터 배치할 수 있습니다.`);
+        this.pushScenePlanning();
+        return;
+      }
       const occupant = this.units.find(
         (u) => u.uid !== uid && u.location === 'board' && u.col === dest.col && u.row === dest.row,
       );
       const boardCount = this.units.filter((u) => u.location === 'board').length;
-      if (unit.location === 'bench' && !occupant && boardCount >= this.level) {
-        this.showToast(`최대 배치 수(${this.level}명)에 도달했습니다. XP 구매(F)로 확장하세요.`);
+      const teamSizeBonus =
+        this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0) +
+        this.units.reduce((sum, u) => sum + u.items.reduce((si, iid) => si + (ITEMS[iid]?.teamSize ?? 0), 0), 0);
+      const boardCap = this.level + teamSizeBonus;
+      if (unit.location === 'bench' && !occupant && boardCount >= boardCap) {
+        this.showToast(`최대 배치 수(${boardCap}명)에 도달했습니다. XP 구매(F)로 확장하세요.`);
         this.pushScenePlanning();
         return;
       }
@@ -843,9 +2659,19 @@ export class TftGameEngine {
     }
   }
 
-  public sellSelectedUnit(): void {
-    if (!this.selectedUnitUid) return;
-    const idx = this.units.findIndex((u) => u.uid === this.selectedUnitUid);
+  public getUnitSellInfo(uid: string): { name: string; sellValue: number } | null {
+    const unit = this.units.find((u) => u.uid === uid);
+    if (!unit) return null;
+    if (this.phase !== 'planning' && unit.location !== 'bench') return null;
+    const def = CHAMPIONS[unit.champId];
+    return {
+      name: def?.name ?? unit.champId,
+      sellValue: getUnitSellValue(unit),
+    };
+  }
+
+  public sellUnitByUid(uid: string): void {
+    const idx = this.units.findIndex((u) => u.uid === uid);
     if (idx === -1) return;
     const unit = this.units[idx];
     if (this.phase !== 'planning' && unit.location !== 'bench') {
@@ -855,50 +2681,31 @@ export class TftGameEngine {
     const value = getUnitSellValue(unit);
     this.gold += value;
     for (const it of unit.items) {
-      if (this.itemBench.length < 10) this.itemBench.push(it);
+      if (this.itemBench.length < this.maxItemBench) this.itemBench.push(it);
     }
     this.units.splice(idx, 1);
-    this.selectedUnitUid = null;
+    if (this.selectedUnitUid === uid) this.selectedUnitUid = null;
     audio.sell();
     this.showToast(`${CHAMPIONS[unit.champId].name} 판매 (+${value}G)`);
-    this.bridge?.onSelection(null, this.selectedItemIndex !== null);
+    this.bridge?.onSelection(this.selectedUnitUid, this.selectedItemIndex !== null);
     this.syncHumanSummary();
     if (this.phase === 'planning') this.pushScenePlanning();
     else this.bridge?.onRemoveUnit(unit.uid);
     this.emitHud(true);
   }
 
+  public sellSelectedUnit(): void {
+    if (!this.selectedUnitUid) return;
+    this.sellUnitByUid(this.selectedUnitUid);
+  }
+
   public pickupOrb(orbId: string): void {
     const orb = this.lootOrbs.find((o) => o.id === orbId && !o.collected);
     if (!orb) return;
-    orb.collected = true;
+    this.bridge?.onOrbSuck?.(orbId);
     audio.orbPickup();
-    const parts: string[] = [];
-    if (orb.gold > 0) {
-      this.gold += orb.gold;
-      parts.push(`+${orb.gold}G`);
-    }
-    if (orb.itemId && this.itemBench.length < 10) {
-      this.itemBench.push(orb.itemId);
-      parts.push(ITEMS[orb.itemId].name);
-    }
-    if (orb.champId) {
-      const slot = findEmptyBenchSlot(this.units);
-      if (slot !== -1) {
-        this.units.push({
-          uid: this.nextUid('u'),
-          champId: orb.champId,
-          star: 1,
-          location: 'bench',
-          col: 0,
-          row: 0,
-          benchIndex: slot,
-          items: [],
-        });
-        this.runAutoMerges();
-        parts.push(CHAMPIONS[orb.champId].name);
-      }
-    }
+    const parts = this.collectOrbLoot(orb);
+    this.runAutoMerges();
     const pos = hexToWorld(orb.col, orb.row);
     const orbColor =
       orb.rarity === 'prismatic'
@@ -936,35 +2743,495 @@ export class TftGameEngine {
     if (e.gold) this.gold += e.gold;
     if (e.playerHp) this.playerHp = Math.min(100, this.playerHp + e.playerHp);
     if (e.xp) {
-      const next = applyXpGain(this.level, this.xp, e.xp);
+      const prevLv = this.level;
+      const next = applyXpGain(this.level, this.xp, e.xp, this.xpDiscount());
       this.level = next.level;
       this.xp = next.xp;
+      this.handleLevelUp(prevLv, this.level);
+    }
+    if (e.freeRolls) {
+      this.freeRerolls += e.freeRolls;
     }
     if (e.rerolls) {
       this.gold += e.rerolls * 2;
     }
     if (e.completedItems) {
       for (let i = 0; i < e.completedItems; i++) {
-        if (this.itemBench.length < 10 && COMPLETED_ITEM_IDS.length > 0) {
+        if (this.itemBench.length < this.maxItemBench && COMPLETED_ITEM_IDS.length > 0) {
           this.itemBench.push(COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)]);
         }
       }
     }
     if (e.components) {
       for (let i = 0; i < e.components; i++) {
-        if (this.itemBench.length < 10 && COMPONENT_ITEM_IDS.length > 0) {
+        if (this.itemBench.length < this.maxItemBench && COMPONENT_ITEM_IDS.length > 0) {
           this.itemBench.push(COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)]);
         }
       }
     }
+    // Real Set 19 Radiant / Artifact rewards parsed from the augment wording.
+    const rewardParts: string[] = [];
+    if (e.gamble) {
+      const heads = Math.random() < 0.5;
+      if (heads) {
+        const got = this.grantRandomRadiant(1);
+        rewardParts.push(`앞면! 찬란한 행운의 아이템 상자 → ${got.join(', ')}`);
+      } else {
+        const got = this.grantRandomCompleted(2);
+        rewardParts.push(`뒷면! 완성 아이템 모루 → ${got.join(', ')}`);
+      }
+      audio.chestOpen();
+    }
+    if (e.radiantItems) {
+      const got = this.grantRandomRadiant(e.radiantItems);
+      rewardParts.push(`찬란한 아이템: ${got.join(', ')}`);
+      audio.chestOpen();
+    }
+    if (e.radiantChoice) {
+      const got = this.grantRandomRadiant(1);
+      rewardParts.push(`찬란한 아이템 선택: ${got.join(', ')}`);
+      audio.chestOpen();
+    }
+    if (e.artifacts) {
+      const got = this.grantRandomArtifact(ARTIFACT_ANVIL_POOL);
+      for (let i = 1; i < e.artifacts; i++) got.push(...this.grantRandomArtifact(ARTIFACT_ANVIL_POOL));
+      rewardParts.push(`유물 아이템: ${got.join(', ')}`);
+      audio.artifactAnvil();
+    }
+    if (e.artifactAnvils) {
+      for (let i = 0; i < e.artifactAnvils; i++) {
+        const got = this.openArtifactAnvil(1);
+        rewardParts.push(`유물 모루: ${got.join(', ')}`);
+      }
+      audio.artifactAnvil();
+    }
+    if (e.artifactChoice) {
+      const pool = aug.id.startsWith('DA_AllThatShimmers') ? GOLD_ARTIFACT_POOL : ARTIFACT_ANVIL_POOL;
+      const got = this.grantRandomArtifact(pool);
+      rewardParts.push(`유물 아이템 선택: ${got.join(', ')}`);
+      audio.artifactAnvil();
+    }
+    if (aug.id.startsWith('DA_NestingAnvils')) {
+      const comp = this.grantRandomComponents(1);
+      const nestedGold = aug.id.includes('Plus') ? 8 : 6;
+      this.gold += nestedGold;
+      rewardParts.push(`마트료시카 모루 → 조합 아이템 모루(${comp.join(', ')}) + ${nestedGold}G`);
+    }
+    if (rewardParts.length > 0) {
+      this.showToast(`${aug.name}: ${rewardParts.join(' · ')}`);
+    }
+    const hasNamedRemover = (e.grantItems ?? []).some(
+      (g) => g.itemId === MAGNETIC_REMOVER_ID || g.itemId === GOLDEN_REMOVER_ID || g.itemId === ITEM_REMOVER_EXTRA_ID,
+    );
+    if (e.removers && !hasNamedRemover) {
+      for (let i = 0; i < e.removers; i++) this.grantItemToBench(MAGNETIC_REMOVER_ID);
+    }
+    if (e.grantItems) {
+      for (const grant of e.grantItems) {
+        for (let i = 0; i < grant.count; i++) this.grantItemToBench(grant.itemId);
+      }
+    }
+    if (e.randomEmblems) {
+      const pool = EMBLEM_ITEM_IDS.filter((id) => ITEMS[id]);
+      for (let i = 0; i < e.randomEmblems && pool.length > 0; i++) {
+        const pick = pool[Math.floor(Math.random() * pool.length) % pool.length];
+        this.grantItemToBench(pick);
+      }
+    }
+    if (e.grantChamps) {
+      for (const champId of e.grantChamps) {
+        if (CHAMPIONS[champId]) this.addUnitToRoster(champId);
+      }
+    }
+
+    // Set 19 special augment rewards whose wording is conditional or delayed.
+    const grantParts: string[] = [];
+    if (aug.id === 'DA_ThreeFourTime' || aug.id === 'DA_FourFourTime') {
+      this.delayedChampGrants.push({
+        roundsLeft: 4,
+        cost: aug.id === 'DA_ThreeFourTime' ? 3 : 4,
+        count: 1,
+        label: aug.name,
+      });
+    }
+    if (aug.id === 'DA_ChampDelivery' || aug.id === 'DA_ChampDeliveryPlus' || aug.id === 'DA_ChampDeliveryPlusPlus') {
+      const cost = aug.id === 'DA_ChampDelivery' ? 2 : aug.id === 'DA_ChampDeliveryPlus' ? 3 : 4;
+      const got = this.grantChampionOfCost(cost, 3);
+      this.delayedChampGrants.push({ roundsLeft: 6, cost, count: 3, label: aug.name });
+      grantParts.push(`챔피언 ${got.join(', ')}`);
+    }
+    if (aug.id === 'DA_CaretakersAlly') {
+      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 2);
+      const id = this.pickRandom(pool, Math.random) ?? null;
+      this.caretakersAllyChampId = id;
+      if (id) {
+        this.addUnitToRoster(id);
+        grantParts.push(CHAMPIONS[id].name);
+      }
+    }
+    if (aug.id === 'DA_WorththeWait' || aug.id === 'DA_WorththeWaitII') {
+      const cost = aug.id === 'DA_WorththeWait' ? 1 : 2;
+      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const id = this.pickRandom(pool, Math.random) ?? null;
+      if (id) {
+        this.worthTheWaitId = id;
+        const initialCopies = aug.id === 'DA_WorththeWait' ? 1 : 2;
+        this.worthTheWaitCopies = 1;
+        for (let i = 0; i < initialCopies; i++) this.addUnitToRoster(id);
+        grantParts.push(`${CHAMPIONS[id].name}${initialCopies > 1 ? ` ×${initialCopies}` : ''}`);
+      }
+    }
+    if (aug.id === 'DA_OneTwosThree') {
+      const got = [
+        ...this.grantChampionOfCost(1, 2),
+        ...this.grantChampionOfCost(2, 2),
+        ...this.grantChampionOfCost(3, 1),
+      ];
+      grantParts.push(got.join(', '));
+    }
+    if (aug.id === 'DA_MissedConnections') {
+      const distinct = Array.from(
+        new Set(this.units.filter((u) => CHAMPIONS[u.champId]?.cost === 1).map((u) => u.champId)),
+      );
+      for (const cid of distinct) this.addUnitToRoster(cid);
+      grantParts.push(`1단계 복사본 ${distinct.length}명`);
+    }
+    if (aug.id === 'DA_BuildABud') {
+      const id = this.pickRandom(
+        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 1),
+        Math.random,
+      );
+      if (id) {
+        this.addUnitToRoster(id, 3);
+        grantParts.push(`${CHAMPIONS[id].name} 3성`);
+      }
+    }
+    if (aug.id === 'DA_CognitiveOverload') {
+      const got = [
+        ...this.grantChampionOfCost(1, 1, 2),
+        ...this.grantChampionOfCost(2, 1),
+        ...this.grantChampionOfCost(3, 2),
+      ];
+      grantParts.push(got.join(', '));
+    }
+    if (aug.id === 'DA_GoodFOURtune') {
+      const id = this.pickRandom(
+        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 4),
+        Math.random,
+      );
+      if (id) {
+        this.addUnitToRoster(id, 2);
+        grantParts.push(`${CHAMPIONS[id].name} 2성`);
+      }
+    }
+    if (aug.id === 'DA_FutureFocused') {
+      this.playerHp = Math.max(1, this.playerHp - 20);
+    }
+    if (aug.id === 'DA_CarveAPath') {
+      this.grantItemToBench('DA_Component_BFSword');
+      this.carvePhysicalDealt = 0;
+      this.carveExtraGiven = false;
+      grantParts.push('B.F. 대검 +1');
+    }
+    if (aug.id === 'DA_ClutteredMind') {
+      grantParts.push(...this.grantChampionOfCost(1, 4));
+    }
+    if (aug.id === 'DA_FeelingLucky' || aug.id === 'DA_FeelingLuckyPlus') {
+      const extra = aug.id === 'DA_FeelingLucky' ? 4 : 6;
+      if (Math.random() < 0.5) {
+        this.gold += extra;
+        grantParts.push(`앞면! +${extra}G`);
+      } else {
+        grantParts.push('뒷면');
+      }
+      audio.chestOpen();
+    }
+    if (aug.id === 'DA_ExpectedUnexpectedness') {
+      this.grantDiceReward(3, aug.name);
+      this.diceStagePending = 2;
+    }
+    if (aug.id === 'DA_MagicRoll') this.grantDiceReward(3, aug.name);
+    if (aug.id === 'DA_SlightlyMagicRoll') this.grantDiceReward(1, aug.name);
+    if (aug.id === 'DA_CallToChaos') {
+      const roll = Math.floor(Math.random() * 3);
+      if (roll === 0) {
+        this.gold += 15;
+        grantParts.push('+15G');
+      } else if (roll === 1) {
+        grantParts.push(...this.grantRandomCompleted(1));
+      } else {
+        const id = this.pickRandom(
+          STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 4),
+          Math.random,
+        );
+        if (id) {
+          this.addUnitToRoster(id, 2);
+          grantParts.push(`${CHAMPIONS[id].name} 2성`);
+        }
+      }
+    }
+    if (aug.id === 'DA_BoosterBox') {
+      this.grantChampionPack(2);
+      this.boosterBoxPending = 2;
+      grantParts.push('챔피언 팩');
+    }
+    if (aug.id === 'DA_BoosterPack' || aug.id === 'DA_BoosterPackPlus' || aug.id === 'DA_BoosterPackPlusPlus') {
+      const minCost = aug.id === 'DA_BoosterPack' ? 1 : aug.id === 'DA_BoosterPackPlus' ? 2 : 3;
+      const topCost = aug.id === 'DA_BoosterPack' ? 3 : aug.id === 'DA_BoosterPackPlus' ? 4 : 5;
+      const topId = this.pickRandom(
+        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === topCost),
+        Math.random,
+      );
+      if (topId) {
+        this.addUnitToRoster(topId);
+        grantParts.push(`${CHAMPIONS[topId].name} (${topCost}단계)`);
+      }
+      grantParts.push(...this.grantChampionOfCost(minCost, aug.id === 'DA_BoosterPack' ? 1 : 2));
+    }
+    if (aug.id === 'DA_BuriedTreasuresIII') this.buriedPending = 6;
+    if (aug.id === 'DA_ConstructACompanion' || aug.id === 'DA_ForgeAFriend') {
+      this.nextOneCostThreeStar = true;
+    }
+    if (aug.id === 'DA_SilverDestiny' || aug.id === 'DA_GoldDestiny' || aug.id === 'DA_BlindBox' || aug.id === 'DA_BlindBoxII') {
+      const tier: AugmentTier = aug.id === 'DA_SilverDestiny' ? 'silver' : aug.id === 'DA_BlindBoxII' ? 'prismatic' : 'gold';
+      const name = this.grantRandomAugmentOfTier(tier);
+      if (name) grantParts.push(`무작위 증강: ${name}`);
+    }
+    if (aug.id === 'DA_AugmentedPower') this.augmentTierUp = true;
+    if (aug.id === 'DA_AdvancedLoan' || aug.id === 'DA_AdvancedLoanPlus') this.augmentTierDown = true;
+    if (aug.id === 'DA_BacklineBlueprint' || aug.id === 'DA_FrontlineFoundation' || aug.id === 'DA_StarOfTheShow') {
+      const wantTank = aug.id === 'DA_FrontlineFoundation';
+      const cost = aug.id === 'DA_BacklineBlueprint' ? 3 : 1;
+      const pool = STANDARD_CHAMPION_IDS.filter((cid) => {
+        const c = CHAMPIONS[cid];
+        if (!c || c.cost !== cost) return false;
+        const tanky = c.range <= 1 && ['knight', 'paladin', 'beast', 'golem'].includes(c.archetype);
+        return wantTank ? tanky : !tanky;
+      });
+      const fallbackPool = STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === cost);
+      const id = this.pickRandom(pool.length > 0 ? pool : fallbackPool, Math.random) ?? null;
+      if (id) {
+        const star: 1 | 2 = aug.id === 'DA_BacklineBlueprint' ? 1 : 2;
+        this.addUnitToRoster(id, star);
+        grantParts.push(`${CHAMPIONS[id].name}${star === 2 ? ' 2성' : ''}`);
+        let emblemTrait: string | undefined;
+        if (aug.id === 'DA_StarOfTheShow') {
+          emblemTrait = CHAMPIONS[id].traits[0];
+          this.starOfShowChampId = id;
+          this.starOfShowGranted = false;
+        } else {
+          const classTraits = CHAMPIONS[id].traits.filter((t) =>
+            ['경호대', '전쟁기계', '프론트맨', '비전 마법사', '신동', '앙코르', '학살자', '무법자', '재주꾼', '신속타격대', '안무가'].includes(t),
+          );
+          emblemTrait = classTraits[0] ?? CHAMPIONS[id].traits[0];
+        }
+        const emblemId = EMBLEM_ITEM_IDS.find((eid) => ITEMS[eid]?.grantedTrait === emblemTrait);
+        if (emblemId) {
+          this.grantItemToBench(emblemId);
+          grantParts.push(ITEMS[emblemId].name);
+        }
+      }
+    }
+    if (aug.id === 'DA_BirthdayReunion' || aug.id === 'DA_KickStart') {
+      grantParts.push(...this.grantChampionOfCost(2, 1, 2));
+    }
+    if (grantParts.length > 0) this.showToast(`${aug.name}: ${grantParts.join(' · ')}`);
+    this.runAutoMerges();
+
+    this.maybeStartQuestAugment(aug);
 
     this.phase = 'planning';
-    this.timerSec = ROUND_SCHEDULE[this.scheduleIndex]?.durationSec ?? 25;
-    this.timerTotalSec = this.timerSec;
+    if (!this.mpTimeline) {
+      this.timerSec = ROUND_SCHEDULE[this.scheduleIndex]?.durationSec ?? 25;
+      this.timerTotalSec = this.timerSec;
+    }
     this.showToast(`증강 선택: ${aug.name}`);
     this.syncHumanSummary();
     this.pushSceneAll();
     this.emitHud(true);
+  }
+
+  // Prismatic trait quest augments (Set 19 Prismatic Tour): immediate grants + a tracked quest
+  // whose completion plays a quest-complete banner, VFX pillar burst and reward items.
+  private maybeStartQuestAugment(aug: AugmentDef): void {
+    const QUEST_DEFS: Record<string, { trait: TraitId; goal: number; unit: string; desc: string }> = {
+      DA_19_HeartsteelPrismaticTour: {
+        trait: 'HEARTSTEEL',
+        goal: 30000,
+        unit: '누적 기여도',
+        desc: 'HEARTSTEEL을 활성화한 상태에서 HEARTSTEEL 아군으로 피해를 입히고, 피해를 막고 체력을 회복하세요!',
+      },
+      DA_19_HeartsteelPrismaticTourPlus: {
+        trait: 'HEARTSTEEL',
+        goal: 30000,
+        unit: '누적 기여도',
+        desc: 'HEARTSTEEL을 활성화한 상태에서 HEARTSTEEL 아군으로 피해를 입히고, 피해를 막고 체력을 회복하세요!',
+      },
+      DA_19_IonicSparkPrismaticTour: {
+        trait: 'Ionic Spark',
+        goal: 10,
+        unit: '라운드',
+        desc: 'Ionic Spark를 활성화하고 10라운드 동안 앨범 사인을 수집하세요!',
+      },
+      DA_19_IonicSparkPrismaticTourPlus: {
+        trait: 'Ionic Spark',
+        goal: 10,
+        unit: '라운드',
+        desc: 'Ionic Spark를 활성화하고 10라운드 동안 앨범 사인을 수집하세요!',
+      },
+      DA_19_KDAPrismaticTour: {
+        trait: 'K/DA',
+        goal: 21,
+        unit: '별 레벨 합',
+        desc: 'K/DA 챔피언 별 레벨 총합 21 달성!',
+      },
+      DA_19_KDAPrismaticTourPlus: {
+        trait: 'K/DA',
+        goal: 21,
+        unit: '별 레벨 합',
+        desc: 'K/DA 챔피언 별 레벨 총합 21 달성!',
+      },
+      DA_19_PentakillPrismaticTour: {
+        trait: '펜타킬',
+        goal: 10,
+        unit: '레벨',
+        desc: '펜타킬이 활성화된 상태에서 10레벨에 도달하세요!',
+      },
+      DA_19_PentakillPrismaticTourPlus: {
+        trait: '펜타킬',
+        goal: 10,
+        unit: '레벨',
+        desc: '펜타킬이 활성화된 상태에서 10레벨에 도달하세요!',
+      },
+      DA_19_TrueDamagePrismaticTour: {
+        trait: 'True Damage',
+        goal: 5,
+        unit: '승패 교차',
+        desc: 'True Damage가 활성화된 상태에서 승리와 패배를 올바른 순서로 달성하세요!',
+      },
+      DA_19_TrueDamagePrismaticTourPlus: {
+        trait: 'True Damage',
+        goal: 5,
+        unit: '승패 교차',
+        desc: 'True Damage가 활성화된 상태에서 승리와 패배를 올바른 순서로 달성하세요!',
+      },
+    };
+    const def = QUEST_DEFS[aug.id];
+    if (!def) return;
+    // Use the exact in-game quest goal sentence (the paragraph after the reward line in the augment text).
+    const rawDesc = aug.desc ?? '';
+    const exactGoal = rawDesc.includes('\n\n') ? rawDesc.split('\n\n').slice(1).join('\n\n').trim() : '';
+    const quest: AugmentQuest = {
+      id: `quest_${this.quests.length + 1}`,
+      augmentId: aug.id,
+      augmentName: aug.name,
+      trait: def.trait,
+      traitName: TRAITS[def.trait]?.name ?? def.trait,
+      desc: exactGoal || def.desc,
+      progress: 0,
+      goal: def.goal,
+      unit: def.unit,
+      done: false,
+    };
+    this.quests.push(quest);
+
+    // Immediate gold / items / rolls are already granted by chooseAugment via parsed real augment effects.
+    // Only trait-champion grants written as "X 챔피언 N명" are handled here.
+    const desc = aug.desc;
+    const traitPicks = desc.match(/(K\/DA|펜타킬|HEARTSTEEL|True Damage|Ionic Spark)\s*챔피언\s*(\d+)\s*명/);
+    if (traitPicks) {
+      const traitKey = traitPicks[1] as TraitId;
+      const want = Math.min(5, Number(traitPicks[2]) || 3);
+      const pool = Object.values(CHAMPIONS)
+        .filter((c) => !c.isPvE && c.traits.includes(traitKey))
+        .map((c) => c.id);
+      for (let i = 0; i < want && pool.length > 0; i++) {
+        const id = pool[Math.floor(Math.random() * pool.length)];
+        if (this.addUnitToRoster(id)) {
+          const idx = pool.indexOf(id);
+          if (idx >= 0) pool.splice(idx, 1);
+        }
+      }
+    }
+    this.runAutoMerges();
+    this.updateQuestProgress(null);
+    this.showToast(`프리즘 퀘스트 시작: ${quest.traitName} — ${quest.desc}`);
+  }
+
+  private hasHeartsteelQuest(): boolean {
+    return this.quests.some((q) => !q.done && q.trait === 'HEARTSTEEL');
+  }
+
+  private completeQuest(q: AugmentQuest): void {
+    if (q.done) return;
+    q.done = true;
+    q.progress = q.goal;
+    this.gold += 8;
+    this.freeRerolls += 2;
+    if (this.itemBench.length < this.maxItemBench && COMPLETED_ITEM_IDS.length > 0) {
+      this.itemBench.push(COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)]);
+    }
+    audio.questComplete();
+    this.bridge?.onVfx({
+      kind: 'quest',
+      fromX: 0,
+      fromZ: 4.2,
+      toX: 0,
+      toZ: 4.2,
+      color: '#ffe066',
+      text: '프리즘 퀘스트 완료!',
+      isCrit: true,
+    });
+    this.showBanner(
+      '프리즘 퀘스트 완료!',
+      `${q.traitName} 프리즘 퀘스트 완성 — 보상 +8G · 완성 아이템 · 무료 새로고침 +2`,
+      'gold',
+      3.4,
+    );
+    this.hudDirty = true;
+  }
+
+  private updateQuestProgress(roundResult: { won: boolean; activeTraits: Set<string> } | null): void {
+    if (this.quests.length === 0) {
+      this.resetQuestCombatStats();
+      return;
+    }
+    for (const q of this.quests) {
+      if (q.done) continue;
+      if (q.trait === 'K/DA') {
+        const sum = getKdaStarTotal(this.units.filter((u) => u.location === 'board'));
+        q.progress = Math.min(q.goal, sum);
+      } else if (roundResult) {
+        const isActive = roundResult.activeTraits.has(q.trait);
+        if (q.trait === 'Ionic Spark') {
+          // Collecting album signatures: one round counts each round (simplified from trait-gated play).
+          q.progress += 1;
+        } else if (q.trait === '펜타킬') {
+          if (isActive) this.pentaMaxLevel = Math.max(this.pentaMaxLevel, this.level);
+          q.progress = Math.min(q.goal, this.pentaMaxLevel);
+        } else if (q.trait === 'True Damage') {
+          if (isActive) {
+            // Quest order: 승리 → 패배 → 승리 → 패배 → 승리
+            const expectWin = q.progress % 2 === 0;
+            if (roundResult.won === expectWin) q.progress += 1;
+            else q.progress = roundResult.won ? 1 : 0;
+          }
+        } else if (q.trait === 'HEARTSTEEL') {
+          if (isActive) {
+            q.progress += Math.round(this.heartsteelDamageDealt + this.hsMitigated + this.hsHealed);
+          }
+        }
+      }
+      if (!q.done && q.progress >= q.goal) this.completeQuest(q);
+    }
+    if (roundResult) this.resetQuestCombatStats();
+    this.hudDirty = true;
+  }
+
+  private resetQuestCombatStats(): void {
+    this.heartsteelDamageDealt = 0;
+    this.hsMitigated = 0;
+    this.hsHealed = 0;
   }
 
   public scoutPlayer(id: string | null): void {
@@ -983,6 +3250,9 @@ export class TftGameEngine {
 
   public startCombat(): void {
     if (this.screen !== 'playing' || this.phase !== 'planning') return;
+    const schedEntry = ROUND_SCHEDULE[this.scheduleIndex];
+    // Opening round (1-1) and carousel rounds never start a player combat.
+    if (!schedEntry || schedEntry.type === 'opening' || schedEntry.type === 'carousel') return;
     this.scoutingId = null;
 
     // Auto-deploy bench units if board has free slots and player hasn't placed them
@@ -990,6 +3260,7 @@ export class TftGameEngine {
     if (boardCount === 0) {
       const bench = this.units.filter((u) => u.location === 'bench');
       for (const u of bench) {
+        if (this.isUnitLocked(u)) continue;
         if (boardCount >= this.level) break;
         const slot = findBestBoardSlot(this.units, u.champId);
         if (!slot) break;
@@ -1004,23 +3275,235 @@ export class TftGameEngine {
     const pBoard = this.units.filter((u) => u.location === 'board');
     const pTraits = computeActiveTraits(pBoard);
     const eTraits = computeActiveTraits(this.currentEnemyUnits);
+    this.combatPlayerTraits = pTraits;
+    this.combatEnemyTraits = eTraits;
+    this.teamDiscoCasts = { player: 0, enemy: 0 };
+    this.teamExecutions = { player: 0, enemy: 0 };
+    this.teamCollabHits = { player: 0, enemy: 0 };
 
+    const stage = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+    const playerLevelCtx = this.level;
+    const enemyLevelCtx = Math.max(1, stage + 1);
     this.combatActors = [
-      ...pBoard.map((u) => this.spawnCombatActor(u, 'player', pTraits, this.augments)),
-      ...this.currentEnemyUnits.map((u) => this.spawnCombatActor(u, 'enemy', eTraits, [])),
+      ...pBoard.map((u) =>
+        this.spawnCombatActor(u, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp),
+      ),
+      ...this.currentEnemyUnits.map((u) =>
+        this.spawnCombatActor(u, 'enemy', eTraits, [], this.currentEnemyUnits, enemyLevelCtx, 100),
+      ),
     ];
 
+    // K/DA star-level song thresholds: 13★ stuns all enemies 0.8s, 15★ burns every 8s.
+    for (const team of ['player', 'enemy'] as const) {
+      const traits = team === 'player' ? pTraits : eTraits;
+      const kdaActive = (traits.find((t) => t.id === 'K/DA')?.count ?? 0) >= 3;
+      if (!kdaActive) continue;
+      const allies = this.combatActors.filter((a) => a.team === team);
+      const foes = this.combatActors.filter((a) => a.team !== team);
+      const kdaMembers = allies.filter((a) => a.traits.includes('K/DA'));
+      if (kdaMembers.length === 0) continue;
+      const starSum = team === 'player'
+        ? getKdaStarTotal(pBoard)
+        : getKdaStarTotal(this.currentEnemyUnits);
+      if (starSum >= 13) {
+        for (const f of foes) {
+          this.applyStun(null, f, 0.8);
+        }
+      }
+    }
+    // Boy Band (Rakan 7-cost): spawn 2 clones (50% max HP, 30% damage, copied items).
+    const rakanBases = this.combatActors.filter((a) => a.champId === 'DA_Rakan19' && !a.isClone);
+    for (const rakan of rakanBases) {
+      const sourceBoard = rakan.team === 'player' ? pBoard : this.currentEnemyUnits;
+      const sourceUnit = sourceBoard.find((u) => u.uid === rakan.uid);
+      if (!sourceUnit) continue;
+      for (let ci = 1; ci <= 2; ci++) {
+        const cloneUnit: OwnedUnit = {
+          uid: `${rakan.uid}_bb${ci}`,
+          champId: rakan.champId,
+          star: rakan.star,
+          location: 'board',
+          col: Math.max(0, Math.min(6, sourceUnit.col + (ci === 1 ? -1 : 1))),
+          row: sourceUnit.row,
+          benchIndex: -1,
+          items: [...sourceUnit.items],
+        };
+        const cloneTraits = rakan.team === 'player' ? pTraits : eTraits;
+        const cloneAugs = rakan.team === 'player' ? this.augments : [];
+        const cloneLvl = rakan.team === 'player' ? playerLevelCtx : enemyLevelCtx;
+        const cloneHpCtx = rakan.team === 'player' ? this.playerHp : 100;
+        const cloneActor = this.spawnCombatActor(cloneUnit, rakan.team, cloneTraits, cloneAugs, sourceBoard, cloneLvl, cloneHpCtx);
+        cloneActor.isClone = true;
+        cloneActor.maxHp = Math.max(1, Math.round(cloneActor.maxHp * 0.5));
+        cloneActor.baseMaxHp = cloneActor.maxHp;
+        cloneActor.hp = cloneActor.maxHp;
+        cloneActor.baseAd = Math.max(1, cloneActor.baseAd * 0.3);
+        cloneActor.outgoingScale = 0.3;
+        this.refreshActorDerived(cloneActor);
+        this.combatActors.push(cloneActor);
+      }
+    }
+    // Record Executive (Dr. Mundo): apply accumulated permanent bonus HP at combat start.
+    if (this.mundoContractHp > 0) {
+      for (const a of this.combatActors) {
+        if (a.team === 'player' && a.champId === 'DA_DrMundo19') {
+          a.maxHp += this.mundoContractHp;
+          a.baseMaxHp += this.mundoContractHp;
+          a.hp += this.mundoContractHp;
+        }
+      }
+    }
+    // Zz'Rot Portal: summon a stage-scaling Voidspawn beside each wearer.
+    const zzrotUsers = pBoard.filter((u) => u.items.includes('DA_ZZRotPortal'));
+    zzrotUsers.forEach((u, i) => {
+      const voidUnit: OwnedUnit = {
+        uid: `zzrot_${u.uid}_${i}`,
+        champId: 'pve_voidspawn',
+        star: stage >= 5 ? 3 : stage >= 3 ? 2 : 1,
+        location: 'board',
+        col: Math.max(0, Math.min(6, u.col + (i % 2 === 0 ? 0 : 1))),
+        row: Math.min(7, u.row + 1),
+        benchIndex: -1,
+        items: [],
+      };
+      this.combatActors.push(this.spawnCombatActor(voidUnit, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp));
+    });
+    // Eternal Pact: bond each wearer to the highest-max-HP ally on the same team.
+    for (const a of this.combatActors) {
+      if (!a.items.includes('DA_Artifact_EternalPact')) continue;
+      let best: SimCombatActor | null = null;
+      for (const f of this.combatActors) {
+        if (f.uid === a.uid || f.team !== a.team || !f.alive) continue;
+        if (!best || f.maxHp > best.maxHp) best = f;
+      }
+      a.bondUid = best?.uid ?? null;
+    }
+    // Evenshroud (base 2 hex / Radiant 3 hex): sunder 30% and temporary resist bonus.
+    for (const a of this.combatActors) {
+      const base = a.items.includes('DA_Evenshroud');
+      const radiant = a.items.includes('DA_EvenshroudRadiant');
+      if (!base && !radiant) continue;
+      const radius = radiant ? 3 : 2;
+      const duration = radiant ? 20 : 15;
+      for (const f of this.combatActors) {
+        if (f.team === a.team || !f.alive) continue;
+        if (hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= radius) {
+          f.armorShredPct = Math.max(f.armorShredPct, 0.3);
+          f.armorShredTimer = Math.max(f.armorShredTimer, duration);
+          f.mrShredPct = Math.max(f.mrShredPct, 0.3);
+          f.mrShredTimer = Math.max(f.mrShredTimer, duration);
+        }
+      }
+    }
+    this.bridge?.onScuttleParty?.(Boolean(this.encounter?.scuttleParty && schedEntry.type === 'pve'));
+    this.refreshAllActors();
+    this.seraphineFielded = pBoard.some((u) => SERAPHINE_ALL_IDS.includes(u.champId));
+    this.setupSpecialCombatStart();
+
     this.phase = 'combat';
+    this.overtime = false;
+    this.pendingCasts = [];
     this.timerSec = 32;
     this.timerTotalSec = 32;
     this.regenTickTimer = 0;
-    this.selectedUnitUid = null;
+    this.combatDealt = 0;
+    this.combatTaken = 0;
+    this.combatDamageByUid.clear();
+    // Keep the selected unit during combat so its live stats/stacks stay visible.
+    if (this.selectedUnitUid && !this.combatActors.some((a) => a.uid === this.selectedUnitUid)) {
+      this.selectedUnitUid = null;
+    }
+    this.refreshAllActors();
     this.bridge?.onPhaseChange('combat', false);
-    this.bridge?.onSelection(null, false);
+    this.bridge?.onSelection(this.selectedUnitUid, false);
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
     audio.roundStart();
     this.showBanner(`전투 개시!`, `상대: ${this.currentEnemyName}`, 'teal', 2.2);
     this.emitHud(true);
+  }
+
+  /** Set 19 unique-trait combat start effects: Tango, TF passive, Gwen mist, Janna tornado, Rakan clones. */
+  private setupSpecialCombatStart(): void {
+    for (const team of ['player', 'enemy'] as const) {
+      const tf = this.combatActors.find((a) => a.team === team && a.champId === 'DA_TwistedFate19');
+      if (!tf) continue;
+      let partner: SimCombatActor | null = null;
+      let best = Infinity;
+      for (const a of this.combatActors) {
+        if (a.uid === tf.uid || a.team !== team) continue;
+        const d = worldDistance(tf.x, tf.z, a.x, a.z);
+        if (d < best) {
+          best = d;
+          partner = a;
+        }
+      }
+      tf.tangoActive = true;
+      if (partner) partner.tangoActive = true;
+    }
+    this.resolveTwistedFatePassive();
+    for (const team of ['player', 'enemy'] as const) {
+      const gwen = this.combatActors.find(
+        (a) => a.team === team && a.champId === 'DA_Gwen19' && a.traits.includes('선율의 심장'),
+      );
+      if (!gwen) continue;
+      gwen.untargetableTimer = 12;
+      for (const a of this.combatActors) {
+        if (a.alive && a.team === team && hexDistance({ col: gwen.col, row: gwen.row }, { col: a.col, row: a.row }) <= 2) {
+          a.durability += 0.10;
+        }
+      }
+    }
+    for (const team of ['player', 'enemy'] as const) {
+      const janna = this.combatActors.find(
+        (a) => a.team === team && a.champId === 'DA_Janna19' && a.traits.includes('바람의 축복'),
+      );
+      if (!janna) continue;
+      const dur = janna.star >= 3 ? 99 : janna.star === 2 ? 1.75 : 1.25;
+      const foes = this.combatActors
+        .filter((f) => f.alive && f.team !== team)
+        .sort((a, b) => worldDistance(janna.x, janna.z, a.x, a.z) - worldDistance(janna.x, janna.z, b.x, b.z))
+        .slice(0, 3);
+      for (const f of foes) this.applyStun(null, f, dur);
+    }
+    // Rakan (Boy Band): enters with 2 clones (50% HP, 30% damage, copies completed/radiant/emblem items).
+    const rakanActors = this.combatActors.filter(
+      (a) => a.champId === 'DA_Rakan19' && !a.uid.startsWith('rakanclone_'),
+    );
+    for (const rakan of rakanActors) {
+      for (let i = 0; i < 2; i++) {
+        const itemsCopy = rakan.items.filter((iid) => {
+          const it = ITEMS[iid];
+          return Boolean(it) && !it.isComponent && !it.isConsumable && !it.isArtifact && !it.isSupport && !it.isUnique;
+        });
+        const cloneUnit: OwnedUnit = {
+          uid: `rakanclone_${rakan.uid}_${i}`,
+          champId: 'DA_Rakan19',
+          star: rakan.star,
+          location: 'board',
+          col: Math.max(0, Math.min(6, rakan.col + (i === 0 ? 1 : -1))),
+          row: Math.max(0, Math.min(7, rakan.row + (rakan.team === 'player' ? 1 : -1))),
+          benchIndex: -1,
+          items: itemsCopy,
+        };
+        const boardForStats =
+          rakan.team === 'player' ? this.units.filter((u) => u.location === 'board') : this.currentEnemyUnits;
+        const teamTraits = rakan.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+        const clone = this.spawnCombatActor(
+          cloneUnit,
+          rakan.team,
+          teamTraits,
+          rakan.team === 'player' ? this.augments : [],
+          boardForStats,
+          rakan.team === 'player' ? this.level : Math.max(1, (ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1) + 1),
+          this.playerHp,
+        );
+        clone.maxHp = Math.max(1, Math.round(clone.maxHp * 0.5));
+        clone.hp = clone.maxHp;
+        clone.baseMaxHp = clone.maxHp;
+        clone.outgoingScale = 0.3;
+        this.combatActors.push(clone);
+      }
+    }
   }
 
   private spawnCombatActor(
@@ -1028,11 +3511,90 @@ export class TftGameEngine {
     team: 'player' | 'enemy',
     traits: ReturnType<typeof computeActiveTraits>,
     augs: AugmentDef[],
+    boardUnits: OwnedUnit[],
+    playerLevelCtx: number,
+    playerHpCtx: number,
   ): SimCombatActor {
     const def = CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
-    const stats = computeUnitStats(u, traits, augs);
+    // Thief's Gloves: grants 2 random completed (Radiant Gloves: 2 random Radiant) items for this combat only.
+    const combatUnit: OwnedUnit = { ...u, items: [...u.items] };
+    const tgIdx = combatUnit.items.indexOf('DA_ThiefsGloves');
+    const rtgIdx = combatUnit.items.indexOf('DA_ThiefsGlovesRadiant');
+    if (tgIdx !== -1 || rtgIdx !== -1) {
+      const radiantGloves = rtgIdx !== -1;
+      const tgRng = this.mpRoomCode
+        ? mulberry32(hashSeed(`${this.mpRoomCode}:tg:${u.uid}:${this.scheduleIndex}`))
+        : mulberry32(hashSeed(`tg:${u.uid}:${this.scheduleIndex}`));
+      const pool = (radiantGloves
+        ? RADIANT_ITEM_IDS.filter((id) => ITEMS[id]?.isRadiant && id !== 'DA_ThiefsGlovesRadiant')
+        : COMPLETED_ITEM_IDS.filter((id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable));
+      const extra: ItemId[] = [];
+      for (let i = 0; i < 2 && pool.length > 0; i++) {
+        const pick = pool[Math.floor(tgRng() * pool.length) % pool.length];
+        if (!combatUnit.items.includes(pick) && !extra.includes(pick)) extra.push(pick);
+      }
+      combatUnit.items = [radiantGloves ? 'DA_ThiefsGlovesRadiant' : 'DA_ThiefsGloves', ...extra] as ItemId[];
+    }
+    const stats = computeUnitStats(combatUnit, traits, augs, {
+      playerLevel: playerLevelCtx,
+      playerHp: playerHpCtx,
+      boardUnits,
+      unitSide: team,
+      pvpCombats: this.pvpCombatsPlayed,
+      malzaharInstruments: team === 'player' ? this.malzaharInstruments : 0,
+    });
+    const hasPlayerAug = (id: string): boolean => team === 'player' && augs.some((a) => a.id === id);
+    const excessShieldCap = team === 'player'
+      ? augs.reduce((sum, a) => sum + (a.effects.excessHealShield ?? 0), 0)
+      : 0;
     const pos = hexToWorld(u.col, u.row);
-    return {
+    const traitsOfUnit = getUnitTraits(combatUnit);
+    const items = [...combatUnit.items];
+    const has = (id: string): boolean => items.includes(id);
+    const anyItem = (...ids: string[]): boolean => ids.some((id) => has(id));
+    const traitCount = (id: string): number => traits.find((t) => t.id === id)?.count ?? 0;
+    const traitIdx = (c: number, min: number): number => Math.max(0, Math.min(2, c - min));
+
+    // Split out Slayer's missing-HP scaling and Juggernaut's missing-HP DR from the static stats.
+    let slayerAsBase = 0;
+    let slayerOmniBase = 0;
+    const slayerCount = traitCount('학살자');
+    if (slayerCount >= 2 && traitsOfUnit.includes('학살자')) {
+      const idx = slayerCount >= 6 ? 2 : slayerCount >= 4 ? 1 : 0;
+      slayerAsBase = [0.2, 0.35, 0.55][traitIdx(idx + 2, 2)];
+      slayerOmniBase = [0.08, 0.1, 0.12][traitIdx(idx + 2, 2)];
+    }
+    const asPctBase = stats.asPct - slayerAsBase + (has('DA_Artifact_GamblersBlade') ? Math.min(30, Math.max(0, this.gold)) * 0.01 : 0);
+    let juggExtra = 0;
+    const juggCount = traitCount('전쟁기계');
+    if (juggCount >= 2 && traitsOfUnit.includes('전쟁기계')) {
+      const idx = juggCount >= 6 ? 2 : juggCount >= 4 ? 1 : 0;
+      const minDr = [0.18, 0.28, 0.35][idx];
+      const maxDr = [0.25, 0.35, 0.48][idx];
+      juggExtra = maxDr - minDr;
+    }
+    const swiftCount = traitCount('신속타격대');
+    const swiftAsPer = swiftCount >= 2 && traitsOfUnit.includes('신속타격대')
+      ? [0.05, 0.08, 0.15, 0.22][Math.min(3, swiftCount - 2)]
+      : 0;
+    const kdaCount = traitCount('K/DA');
+    let kdaAsBonus = 0;
+    let kdaAsTimer = 0;
+    let kda15Timer = 0;
+    if (kdaCount >= 3 && traitsOfUnit.includes('K/DA')) {
+      const starSum = getKdaStarTotal(boardUnits);
+      const boost = starSum >= 10 ? 1.25 : 1;
+      if (starSum >= 7) {
+        kdaAsBonus = 0.45 * boost;
+        kdaAsTimer = 8;
+      }
+      if (starSum >= 15) kda15Timer = 8;
+    }
+    const itemsWithLifesteal = stats.lifesteal + (has('DA_Bloodthirster') ? 0.15 : 0) + (has('DA_HextechGunblade') ? 0.15 : 0);
+    const baseLifesteal = itemsWithLifesteal - slayerOmniBase;
+    const evenshroudBonus = has('DA_EvenshroudRadiant') ? 50 : has('DA_Evenshroud') ? 15 : 0;
+    const extraRange = (has('DA_Artifact_Fishbones') ? 2 : 0) + (has('DA_Artifact_RapidFireCannon') ? 1 : 0);
+    const actor: SimCombatActor = {
       uid: u.uid,
       champId: u.champId,
       team,
@@ -1044,23 +3606,244 @@ export class TftGameEngine {
       facing: team === 'player' ? Math.PI : 0,
       hp: stats.maxHp,
       maxHp: stats.maxHp,
-      shield: stats.startShield,
+      baseMaxHp: stats.maxHp,
+      hpPct: 0,
+      shield:
+        stats.startShield +
+        (has('DA_CrownguardRadiant')
+          ? Math.round(stats.maxHp * 0.30)
+          : has('DA_Crownguard')
+            ? Math.round(stats.maxHp * 0.25)
+            : 0),
       mana: stats.startMana,
       maxMana: stats.maxMana,
+      baseAd: def.adByStar?.[Math.max(0, Math.min(2, u.star - 1))] ?? def.ad,
+      baseAp: 100,
+      baseAs: def.attackSpeed,
+      adPct: stats.adPct,
+      apPct: stats.apPct,
+      asPct: asPctBase,
       ad: stats.ad,
       ap: stats.ap,
-      armor: stats.armor,
-      mr: stats.mr,
+      armor: stats.armor + evenshroudBonus,
+      mr: stats.mr + evenshroudBonus,
+      baseArmor: stats.armor + evenshroudBonus,
+      baseMr: stats.mr + evenshroudBonus,
       attackSpeed: stats.attackSpeed,
-      rangeWorld: Math.max(1.85, stats.range * 2.05),
+      rangeWorld: Math.max(1.85, (stats.range + extraRange) * 2.05),
       critChance: stats.critChance,
-      lifesteal: stats.lifesteal,
-      regenPct: stats.regenPct,
+      critMultiplier: stats.critMultiplier,
+      baseLifesteal,
+      lifesteal: itemsWithLifesteal,
+      manaRegen: stats.manaRegen,
+      durability: stats.durability,
+      dmgAmp: stats.dmgAmp,
+      healShieldPower: stats.healShieldPower + (has('DA_SpiritVisage') ? 0.25 : 0),
       trueDmgBonus: stats.trueDmgBonus,
+      precision: stats.precision,
+      skillDurability: stats.skillDurability,
+      regenPct: 0,
       cooldown: 0.2 + Math.random() * 0.25,
       alive: true,
-      items: [...u.items],
+      items,
+      traits: traitsOfUnit,
+      hasHoJ: anyItem('DA_HandOfJustice', 'DA_HandOfJusticeRadiant'),
+      hasGuinsoo: anyItem('DA_GuinsoosRageblade', 'DA_GuinsoosRagebladeRadiant'),
+      hasArchangel: anyItem('DA_ArchangelsStaff', 'DA_ArchangelsStaffRadiant'),
+      hasQuicksilver: anyItem('DA_Quicksilver', 'DA_QuicksilverRadiant'),
+      hasKraken: anyItem('DA_KrakenSlayer', 'DA_KrakensFury', 'DA_KrakensFury_Radiant'),
+      hasTitans: anyItem('DA_TitansResolve', 'DA_TitansResolve_Radiant'),
+      hasStrikers: anyItem('DA_StrikersFlail', 'DA_StrikersFlailRadiant'),
+      hasGiantSlayer: anyItem('DA_GiantSlayer', 'DA_GiantSlayer_Radiant'),
+      hasWhisper: anyItem('DA_LastWhisper', 'DA_LastWhisperRadiant'),
+      hasVoid: anyItem('DA_VoidStaff', 'DA_VoidStaffRadiant'),
+      hasIonicItem: has('DA_IonicSpark'),
+      hasSunfire: anyItem('DA_SunfireCape', 'DA_SunfireCape_Radiant'),
+      hasMorello: anyItem('DA_Morellonomicon', 'DA_MorellonomiconRadiant'),
+      hasRedBuff: anyItem('DA_RedBuff', 'DA_RedBuffRadiant'),
+      hasDClaw: anyItem('DA_DragonsClaw', 'DA_DragonsClawRadiant'),
+      hasSpiritVisage: anyItem('DA_SpiritVisage', 'DA_SpiritVisage_Radiant'),
+      hasCrownguard: anyItem('DA_Crownguard', 'DA_CrownguardRadiant'),
+      hasBT: anyItem('DA_Bloodthirster', 'DA_BloodthirsterRadiant'),
+      hasGunblade: anyItem('DA_HextechGunblade', 'DA_HextechGunbladeRadiant'),
+      hasSterak: anyItem('DA_SteraksGage', 'DA_SteraksGageRadiant'),
+      hasEdge: anyItem('DA_EdgeOfNight', 'DA_EdgeOfNightRadiant'),
+      hasBramble: anyItem('DA_BrambleVest', 'DA_BrambleVestRadiant'),
+      hasGargoyle: anyItem('DA_GargoyleStoneplate', 'DA_GargoyleStoneplate_Radiant'),
+      hasProtectorsVow: anyItem('DA_ProtectorsVow', 'DA_ProtectorsVowRadiant'),
+      hasBlueBuff: anyItem('DA_BlueBuff', 'DA_BlueBuffRadiant'),
+      hasShojin: anyItem('DA_SpearOfShojin', 'DA_SpearOfShojinRadiant'),
+      hasNashor: anyItem('DA_NashorsTooth', 'DA_NashorsToothRadiant'),
+      hasAdaptiveHelm: anyItem('DA_AdaptiveHelm', 'DA_AdaptiveHelm_Radiant'),
+      hasWarmog: anyItem('DA_WarmogsArmor', 'DA_WarmogsArmorRadiant'),
+      hasSteadfast: anyItem('DA_SteadfastHeart', 'DA_SteadfastHeartRadiant'),
+      guinsooStacks: 0,
+      archangelStacks: 0,
+      archangelTimer: 0,
+      quicksilverTimer: has('DA_QuicksilverRadiant') ? 45 : has('DA_Quicksilver') ? 18 : 0,
+      quicksilverAs: 0,
+      krakenStacks: 0,
+      titansStacks: 0,
+      strikersStacks: 0,
+      swiftStacks: 0,
+      swiftTimer: 0,
+      swiftAsPer,
+      kdaAsTimer,
+      kdaAsBonus,
+      kda15Timer,
+      discoBuff: false,
+      slayerAsBase,
+      slayerOmniBase,
+      juggExtra,
+      frontmanCast: false,
+      sterakUsed: false,
+      vowUsed: false,
+      edgeUsed: false,
+      edgeShieldTimer: 0,
+      btShieldUsed: false,
+      stunTimer: 0,
+      castLockTimer: 0,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnDmgPerSec: 0,
+      woundTimer: 0,
+      armorShredTimer: 0,
+      mrShredTimer: 0,
+      armorShredPct: 0,
+      mrShredPct: 0,
+      targetCount: 0,
+      spellCastCount: 0,
+      lastSpellDamage: 0,
+      dclawTimer: 0,
+      beachTimer: 0,
+      ionicTraitTimer: 0,
+      invulnTimer: 0,
+      lichArmed: false,
+      manazaneUsed: false,
+      manazaneTimer: 0,
+      dawnTimer: 0,
+      duskTimer: 0,
+      lightshieldTimer: 0,
+      mogulStacks: 0,
+      mogulTimer: 0,
+      delayedDmg: 0,
+      talismanTimer: 0,
+      talismanDone: false,
+      zhonyaUsed: false,
+      rfcStacks: 0,
+      seekerStacks: 0,
+      cappaHats: 0,
+      statikkCount: 0,
+      navoriCount: 0,
+      navoriStacks: 0,
+      voidStored: has('DA_Artifact_VoidGauntlet') ? Math.round(stats.maxHp * 0.30) : 0,
+      bondUid: null,
+      dawncoreCasts: 0,
+      titansMaxed: false,
+      ccImmune:
+        has('DA_Artifact_TheIndomitable') || has('DA_Artifact_SilvermereDawn') || u.champId === 'DA_BaronNashor19' || u.champId === 'DA_Sona19',
+      brambleCd: 0,
+      sunfireTimer: 0,
+      spiritTimer: 0,
+      eternalTimer: 0,
+      tfCardsLeft: 0,
+      tangoActive: false,
+      outgoingScale: 1,
+      untargetableTimer: 0,
+      akaliCount: 0,
+      rellMounted: false,
+      rellHealLeft: 0,
+      rellAttackCount: 0,
+      synthShieldBank: 0,
+      synthUsed: false,
+      zeriStolen: false,
+      baronStolen: false,
+      soulStacks: 0,
+      soulTimer: 0,
+      soulMaxed: false,
+      hasSoulAwakening: hasPlayerAug('DA_SoulAwakening'),
+      electroHits: 0,
+      electroCd: 0,
+      electroTier: hasPlayerAug('DA_ElectrochargeII') ? 2 : hasPlayerAug('DA_ElectrochargeI') ? 1 : 0,
+      ascensionDone: false,
+      hasPlotArmor: hasPlayerAug('DA_PlotArmor'),
+      plotArmorTriggered: false,
+      excessShieldCap,
+      focusedFireTimer: 0,
+      focusedFireStacks: 0,
+      hasFocusedFire: hasPlayerAug('DA_FocusedFire'),
+      sonaTimer: 0,
+      nidaleeCougar: false,
+      collabHits: 0,
+      collabInspired: false,
+      managerTimer: 0,
     };
+    return actor;
+  }
+
+  /** Computes live stats from stacks/buffs/debuffs; called every tick and before actions. */
+  private refreshActorDerived(a: SimCombatActor): void {
+    const item = (id: string): boolean => a.items.includes(id);
+    const missing = 1 - a.hp / Math.max(1, a.maxHp);
+    const hpRatio = a.hp / Math.max(1, a.maxHp);
+    const titansRate = item('DA_TitansResolve_Radiant') ? 0.04 : 0.02;
+    const krakenRate = item('DA_KrakensFury_Radiant') ? 0.07 : 0.035;
+    const archangelRate = item('DA_ArchangelsStaffRadiant') ? 0.4 : 0.2;
+    let adPct = a.adPct + a.titansStacks * titansRate + a.krakenStacks * krakenRate;
+    let apPct = a.apPct + a.titansStacks * titansRate + a.archangelStacks * archangelRate;
+    // Artifact / Radiant stacking stats.
+    const navStacks = Math.floor(a.navoriCount / 3);
+    adPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.soulStacks * 0.015;
+    apPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.seekerStacks * 0.20 + a.soulStacks * 0.015;
+    if (a.hasFocusedFire) adPct += a.focusedFireStacks * 0.04;
+    if (a.hasHoJ && hpRatio <= 0.5) {
+      const hojDelta = item('DA_HandOfJusticeRadiant') ? 0.35 : 0.18;
+      adPct -= hojDelta;
+      apPct -= hojDelta;
+    }
+    a.ad = Math.round(a.baseAd * (1 + adPct));
+    a.ap = Math.round(a.baseAp * (1 + apPct));
+    if (this.overtime) a.ap = Math.round(a.ap * 2);
+    let asPct =
+      a.asPct +
+      a.guinsooStacks * (item('DA_GuinsoosRagebladeRadiant') ? 0.16 : 0.07) +
+      a.quicksilverAs +
+      a.swiftStacks * a.swiftAsPer +
+      a.navoriStacks * 0.04;
+    if (a.krakenStacks >= 15) asPct += item('DA_KrakensFury_Radiant') ? 0.30 : 0.15;
+    if (item('DA_Artifact_HellfireHatchet')) asPct += missing * 1.5;
+    if (a.slayerAsBase > 0) asPct += a.slayerAsBase * missing;
+    if (a.kdaAsTimer > 0) asPct += a.kdaAsBonus * Math.max(0, Math.min(1, a.kdaAsTimer / 8));
+    if (a.discoBuff) asPct += 1.25;
+    if (a.tangoActive) asPct += 0.15;
+    if (a.tfCardsLeft > 0) asPct += 1.0;
+    a.attackSpeed = Math.min(5, Number((a.baseAs * (1 + asPct)).toFixed(3)));
+    if (item('DA_Artifact_SilvermereDawn')) a.attackSpeed = 0.5;
+    if (this.overtime) a.attackSpeed = Math.min(10, Number((a.attackSpeed * 4).toFixed(3)));
+    const gargoylePer = item('DA_GargoyleStoneplate_Radiant') ? 20 : 10;
+    let armor = a.baseArmor + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
+    let mr = a.baseMr + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
+    if (a.armorShredTimer > 0 && a.armorShredPct > 0) armor *= 1 - a.armorShredPct;
+    if (a.mrShredTimer > 0 && a.mrShredPct > 0) mr *= 1 - a.mrShredPct;
+    a.armor = Math.max(0, Math.round(armor));
+    a.mr = Math.max(0, Math.round(mr));
+    const hojLifesteal = item('DA_HandOfJusticeRadiant') ? 0.25 : 0.12;
+    let ls = a.baseLifesteal + (a.hasHoJ && hpRatio <= 0.5 ? hojLifesteal : 0);
+    if (item('DA_BloodthirsterRadiant') && a.btShieldUsed) ls += 0.30;
+    if (a.slayerOmniBase > 0) ls += a.slayerOmniBase * missing;
+    a.lifesteal = ls;
+    // Rapid Firecannon / Fishbones range bonuses (RF range grows per takedown).
+    const defRange = CHAMPIONS[a.champId]?.range ?? 1;
+    let extraRange = 0;
+    if (item('DA_Artifact_Fishbones')) extraRange += 2;
+    if (item('DA_Artifact_RapidFireCannon')) extraRange += 1 + a.rfcStacks;
+    a.rangeWorld = Math.max(1.85, (defRange + extraRange) * 2.05);
+  }
+
+  private refreshAllActors(): void {
+    for (const a of this.combatActors) {
+      if (a.alive) this.refreshActorDerived(a);
+    }
   }
 
   private toCombatSnapshots(): CombatUnitSnapshot[] {
@@ -1081,7 +3864,33 @@ export class TftGameEngine {
       maxMana: a.maxMana,
       alive: a.alive,
       items: a.items,
+      ad: a.ad,
+      ap: a.ap,
+      armor: a.armor,
+      mr: a.mr,
+      attackSpeed: a.attackSpeed,
+      critChance: Math.round(a.critChance * 100) / 100,
+      durability: a.durability + a.juggExtra * (1 - a.hp / Math.max(1, a.maxHp)),
+      lifesteal: a.lifesteal,
+      dynamicStacks: this.getActorStacks(a),
     }));
+  }
+
+  private getActorStacks(a: SimCombatActor): Array<{ label: string; value: string }> {
+    const out: Array<{ label: string; value: string }> = [];
+    if (a.hasGuinsoo) out.push({ label: '격노검 공격속도', value: `+${Math.round(a.guinsooStacks * 7)}% (${a.guinsooStacks}/25)` });
+    if (a.hasArchangel) out.push({ label: '대천사 주문력', value: `+${Math.round(a.archangelStacks * 20)}% (${a.archangelStacks}중첩)` });
+    if (a.hasKraken) out.push({ label: '크라켄 공격력', value: `+${Math.round(a.krakenStacks * 3.5 * 10) / 10}% (${a.krakenStacks}/15)` });
+    if (a.hasTitans) out.push({ label: '거인 결의', value: `+${Math.round(a.titansStacks * 2)}% AD/AP (${a.titansStacks}/25)` });
+    if (a.hasStrikers) out.push({ label: '선봉대 채찍', value: `+${Math.round(a.strikersStacks * 5)}% 피해증폭 (${a.strikersStacks}/4)` });
+    if (a.swiftAsPer > 0) out.push({ label: '신속타격대', value: `+${Math.round(a.swiftStacks * a.swiftAsPer * 100)}% 공속 (${a.swiftStacks}/5)` });
+    if (a.hasQuicksilver) out.push({ label: '수은 장식띠', value: a.quicksilverTimer > 0 ? `${a.quicksilverAs.toFixed(2)} 공속 · ${Math.ceil(a.quicksilverTimer)}초` : '종료' });
+    if (a.hasHoJ) out.push({ label: '정의의 손길', value: a.hp / Math.max(1, a.maxHp) <= 0.5 ? '흡혈 12%' : 'AD/AP +36%' });
+    if (a.kdaAsTimer > 0) out.push({ label: 'K/DA 공속', value: `+${Math.round(a.kdaAsBonus * 100)}% (${Math.ceil(a.kdaAsTimer)}초)` });
+    if (a.discoBuff) out.push({ label: '디스코', value: '공속 +125%' });
+    if (a.slayerAsBase > 0) out.push({ label: '학살자', value: `잃은 체력 비례 최대 2배` });
+    if (a.spellCastCount > 0) out.push({ label: '시전 횟수', value: `${a.spellCastCount}회` });
+    return out;
   }
 
   public tick(dt: number): void {
@@ -1099,44 +3908,57 @@ export class TftGameEngine {
         this.hudDirty = true;
       }
     }
+    if (this.roundResultTimer > 0) {
+      this.roundResultTimer -= dt;
+      if (this.roundResultTimer <= 0) {
+        this.roundResult = null;
+        this.hudDirty = true;
+      }
+    }
 
     if (this.screen !== 'playing') return;
 
+    if (this.mpTimeline) {
+      this.tickLive(dt);
+      const liveNow = performance.now();
+      if (this.hudDirty && liveNow - this.lastHudEmit > 110) this.emitHud(false);
+      return;
+    }
+
+    // Only push HUD updates when the visible timer second changes: avoids 60fps React re-renders.
+    if (this.phase !== 'resolution') {
+      const timerSecond = Math.ceil(this.timerSec);
+      if (timerSecond !== this.lastHudSec) {
+        this.lastHudSec = timerSecond;
+        this.hudDirty = true;
+      }
+    }
+
     if (this.phase === 'carousel') {
       this.timerSec -= dt;
-      // Solo mode: simulate AI bots gradually picking carousel offers so the ring feels alive
-      if (!this.mpRoomCode) {
-        this.carouselPickTimer -= dt;
-        if (this.carouselPickTimer <= 0) {
-          const available = this.carouselOffers.filter((o) => !o.taken);
-          if (available.length > 2) {
-            const pick = available[Math.floor(Math.random() * available.length)];
-            const takenNames = new Set(this.carouselOffers.map((o) => o.takenBy).filter(Boolean));
-            const bot = this.players.find((p) => !p.isHuman && !takenNames.has(p.name));
-            if (pick && bot) {
-              pick.taken = true;
-              pick.takenBy = bot.name;
-              this.bridge?.onSyncCarousel(this.carouselOffers);
-            }
-          }
-          this.carouselPickTimer = 2.6 + Math.random() * 1.4;
-        }
-      }
+      this.carouselElapsed += dt;
+      // Solo mode: AI bots are released in HP order and grab champions after their release delay.
+      if (!this.mpRoomCode) this.simulateCarouselBots(this.carouselElapsed);
       if (this.timerSec <= 0) {
         const first = this.carouselOffers.find((o) => !o.taken);
-        if (first) this.pickCarousel(first.id);
+        if (first) {
+          this.carouselRunTargetId = first.id;
+          this.pickCarousel(first.id);
+        }
       }
-      this.hudDirty = true;
     } else if (this.phase === 'planning') {
       this.timerSec -= dt;
       if (this.timerSec <= 0) {
-        this.startCombat();
+        const curEntry = ROUND_SCHEDULE[this.scheduleIndex];
+        if (curEntry?.type === 'opening') {
+          this.advanceToNextRound(false);
+        } else {
+          this.startCombat();
+        }
       }
-      this.hudDirty = true;
     } else if (this.phase === 'combat') {
       this.timerSec -= dt;
       this.tickCombat(dt);
-      this.hudDirty = true;
     } else if (this.phase === 'resolution') {
       this.resolutionTimer -= dt;
       if (this.resolutionTimer <= 0) {
@@ -1150,44 +3972,516 @@ export class TftGameEngine {
     }
   }
 
+  // Live multiplayer: every client follows the same server-time timeline (round / phase / countdown).
+  private tickLive(dt: number): void {
+    const startedAt = this.liveStartedAt ?? Date.now();
+    const nowMs = this.mpNow ? this.mpNow() : Date.now();
+    const elapsed = Math.max(0, (nowMs - startedAt) / 1000);
+    const tl = getLiveTimelineState(elapsed);
+
+    if (tl.phase === 'done') {
+      if (this.liveFinished) return;
+      this.liveFinished = true;
+      if (this.phase === 'combat') {
+        const enemies = this.combatActors.filter((a) => a.team === 'enemy' && a.alive).length;
+        const players = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
+        this.finishCombat(enemies === 0 || players > enemies, enemies);
+      }
+      if (this.screen === 'playing') {
+        const aliveOthers = this.players.filter((p) => !p.isHuman && !p.eliminated && p.hp > 0);
+        const victory = this.playerHp > 0 && (aliveOthers.length === 0 || aliveOthers.every((p) => p.hp <= this.playerHp));
+        this.triggerGameOver(victory);
+      }
+      return;
+    }
+
+    if (tl.index > this.scheduleIndex) {
+      // The shared clock already moved on: close the current round, then catch up round by round.
+      if (this.phase === 'carousel') {
+        // The shared carousel clock ran out (or skipped ahead): take the first remaining champion.
+        const first = this.carouselOffers.find((o) => !o.taken);
+        if (first) {
+          this.grantedCarouselOffers.add(first.id);
+          this.grantCarouselOffer(first);
+        }
+        this.carouselRunTargetId = null;
+        this.bridge?.onCarouselRunTarget(null);
+      } else if (this.phase === 'combat') {
+        const enemies = this.combatActors.filter((a) => a.team === 'enemy' && a.alive).length;
+        const players = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
+        this.finishCombat(enemies === 0 || players > enemies, enemies);
+      }
+      if (this.screen !== 'playing') return;
+      while (this.scheduleIndex < tl.index && this.screen === 'playing') {
+        this.advanceToNextRound(false);
+      }
+      if (this.screen !== 'playing') return;
+      if (tl.phase === 'combat' && this.phase !== 'combat') {
+        if (this.phase === 'augment' && this.augmentChoices.length > 0) {
+          this.chooseAugment(this.augmentChoices[0].id);
+        }
+        if (this.phase === 'planning') this.startCombat();
+      }
+    } else if (tl.index === this.scheduleIndex) {
+      if (tl.phase === 'combat' && this.phase !== 'combat' && this.phase !== 'resolution') {
+        if (this.phase === 'augment' && this.augmentChoices.length > 0) {
+          this.chooseAugment(this.augmentChoices[0].id);
+        }
+        if (this.phase === 'planning') this.startCombat();
+      }
+    }
+
+    // The shared clock owns the visible countdown in live matches.
+    this.timerSec = Math.max(0, tl.remainingSec);
+    this.timerTotalSec = Math.max(1, tl.totalSec);
+
+    if (this.phase === 'carousel' && tl.phase === 'carousel') {
+      this.carouselElapsed = Math.max(0, tl.totalSec - tl.remainingSec);
+      this.simulateCarouselBots(this.carouselElapsed);
+    }
+
+    if (this.phase === 'combat') {
+      this.tickCombat(dt);
+    } else if (
+      this.phase === 'augment' &&
+      tl.phase === 'planning' &&
+      tl.remainingSec <= Math.max(0, tl.totalSec - 7)
+    ) {
+      // If the player waits, auto-pick an augment so the shared round keeps moving.
+      if (this.augmentChoices.length > 0) this.chooseAugment(this.augmentChoices[0].id);
+    }
+
+    const sec = Math.ceil(this.timerSec);
+    if (sec !== this.lastHudSec) {
+      this.lastHudSec = sec;
+      this.hudDirty = true;
+    }
+  }
+
+  private pickCombatTarget(actor: SimCombatActor, foes: SimCombatActor[]): SimCombatActor | null {
+    const targetable = foes.filter((f) => f.alive && f.untargetableTimer <= 0);
+    const pool = targetable.length > 0 ? targetable : foes.filter((f) => f.alive);
+    if (pool.length === 0) return null;
+
+    // Authentic TFT targeting: stay locked on the current target until it dies or becomes untargetable.
+    const lockedId = this.lockedTargetUid.get(actor.uid);
+    if (lockedId) {
+      const existing = pool.find((f) => f.uid === lockedId);
+      if (existing) return existing;
+    }
+
+    // Acquire the nearest living targetable enemy (distance-first, no tick-by-tick snapping to low-HP backliners).
+    let best: SimCombatActor | null = null;
+    let bestDist = Infinity;
+    for (const f of pool) {
+      const d = worldDistance(actor.x, actor.z, f.x, f.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = f;
+      }
+    }
+    if (best) this.lockedTargetUid.set(actor.uid, best.uid);
+    return best;
+  }
+
   private tickCombat(dt: number): void {
     const alivePlayers = this.combatActors.filter((a) => a.team === 'player' && a.alive);
     const aliveEnemies = this.combatActors.filter((a) => a.team === 'enemy' && a.alive);
 
-    if (alivePlayers.length === 0 || aliveEnemies.length === 0 || this.timerSec <= 0) {
+    const bothAlive = alivePlayers.length > 0 && aliveEnemies.length > 0;
+    if (!bothAlive) {
       this.finishCombat(alivePlayers.length > 0 && aliveEnemies.length === 0, aliveEnemies.length);
       return;
     }
+    if (this.timerSec <= 0) {
+      if (!this.overtime && !this.mpTimeline) {
+        this.beginOvertime();
+      } else {
+        // Overtime expired with both boards still alive: the round is a draw and counts as a loss for the player.
+        this.finishCombat(false, aliveEnemies.length);
+        return;
+      }
+    }
 
+    for (const a of this.combatActors) {
+      if (!a.alive) continue;
+      if (a.stunTimer > 0) a.stunTimer = Math.max(0, a.stunTimer - dt);
+      if (a.burnTimer > 0) {
+        a.burnTimer -= dt;
+        if (a.burnTimer <= 0) a.burnDmgPerSec = 0;
+      }
+      if (a.woundTimer > 0) a.woundTimer = Math.max(0, a.woundTimer - dt);
+      if (a.armorShredTimer > 0) a.armorShredTimer = Math.max(0, a.armorShredTimer - dt);
+      if (a.mrShredTimer > 0) a.mrShredTimer = Math.max(0, a.mrShredTimer - dt);
+      if (a.edgeShieldTimer > 0) a.edgeShieldTimer = Math.max(0, a.edgeShieldTimer - dt);
+      if (a.kdaAsTimer > 0) a.kdaAsTimer = Math.max(0, a.kdaAsTimer - dt);
+      if (a.hasArchangel) {
+        a.archangelTimer += dt;
+        if (a.archangelTimer >= 5) {
+          a.archangelTimer -= 5;
+          a.archangelStacks += 1;
+          const radiantArch = a.items.includes('DA_ArchangelsStaffRadiant');
+          this.bridge?.onVfx({
+            kind: 'spell',
+            fromX: a.x,
+            fromZ: a.z,
+            toX: a.x,
+            toZ: a.z,
+            color: '#9b7bff',
+            text: radiantArch ? '주문력 +40%' : '주문력 +20%',
+          });
+        }
+      }
+      if (a.hasQuicksilver && a.quicksilverTimer > 0) {
+        a.quicksilverTimer = Math.max(0, a.quicksilverTimer - dt);
+        const qsRadiant = a.items.includes('DA_QuicksilverRadiant');
+        const qsPerSec = qsRadiant ? 0.06 : 0.03;
+        a.quicksilverAs = Math.min(qsRadiant ? 2.7 : 0.54, a.quicksilverAs + qsPerSec * dt);
+      }
+      if (a.hasDClaw) {
+        a.dclawTimer += dt;
+        if (a.dclawTimer >= 2) {
+          a.dclawTimer -= 2;
+          this.healActor(a, a, a.maxHp * (a.items.includes('DA_DragonsClawRadiant') ? 0.05 : 0.025), true);
+        }
+      }
+      if (a.swiftAsPer > 0) {
+        a.swiftTimer += dt;
+        if (a.swiftTimer >= 2) {
+          a.swiftTimer -= 2;
+          if (a.swiftStacks < 5) a.swiftStacks += 1;
+        }
+      }
+      if (a.kda15Timer > 0) {
+        a.kda15Timer -= dt;
+        if (a.kda15Timer <= 0) {
+          a.kda15Timer = 8;
+          const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
+          for (const f of foes) this.applyDamage(a, f, f.maxHp * 0.08, 'magic', { isSkill: true });
+          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff7bd5', text: 'K/DA 15★' });
+        }
+      }
+      // Special champion timers (Gwen mist, Rell mount heal, Soul Awakening, Focused Fire, Electro cooldown).
+      if (a.untargetableTimer > 0) a.untargetableTimer = Math.max(0, a.untargetableTimer - dt);
+      if (a.electroCd > 0) a.electroCd = Math.max(0, a.electroCd - dt);
+      if (a.rellHealLeft > 0) {
+        const healAmt = Math.min(a.rellHealLeft, a.maxHp * (dt / 1.5));
+        const healed = this.healActor(a, a, healAmt, false);
+        a.rellHealLeft = Math.max(0, a.rellHealLeft - healed);
+      }
+      if (a.hasSoulAwakening && !a.soulMaxed) {
+        a.soulTimer += dt;
+        if (a.soulTimer >= 1) {
+          a.soulTimer -= 1;
+          if (a.soulStacks < 10) {
+            a.soulStacks += 1;
+            if (a.soulStacks >= 10) {
+              a.soulMaxed = true;
+              a.trueDmgBonus += 0.10;
+              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#9b7bff', text: '영혼 각성 최대!' });
+            }
+            this.refreshActorDerived(a);
+          }
+        }
+      }
+      if (a.hasFocusedFire) {
+        a.focusedFireTimer += dt;
+        if (a.focusedFireTimer >= 5 && a.focusedFireStacks < 5) {
+          a.focusedFireTimer -= 5;
+          a.focusedFireStacks += 1;
+          this.refreshActorDerived(a);
+        }
+      }
+      // Producer Sona passive: every 3s gain mana, hit the nearest 3/3/10 enemies, shield 2/2/5 allies.
+      if (a.champId === 'DA_Sona19' && a.alive) {
+        a.sonaTimer += dt;
+        if (a.sonaTimer >= 3 && a.stunTimer <= 0) {
+          a.sonaTimer -= 3;
+          const si = Math.max(0, Math.min(2, a.star - 1));
+          a.mana = Math.min(a.maxMana, a.mana + [30, 30, 100][si]);
+          const apScale = a.ap / 100;
+          const bolt = Math.max(1, Math.round([120, 180, 1000][si] * apScale));
+          const nearFoes = this.combatActors
+            .filter((f) => f.alive && f.team !== a.team)
+            .sort((x, y) => worldDistance(a.x, a.z, x.x, x.z) - worldDistance(a.x, a.z, y.x, y.z))
+            .slice(0, a.star >= 3 ? 10 : 3);
+          for (const f of nearFoes) this.applyDamage(a, f, bolt, 'magic', { isSkill: true });
+          const lowAllies = this.combatActors
+            .filter((x) => x.alive && x.team === a.team)
+            .sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))
+            .slice(0, a.star >= 3 ? 5 : 2);
+          const shieldAmt = Math.max(1, Math.round([40, 65, 9999][si] * apScale));
+          for (const x of lowAllies) this.addShield(a, x, shieldAmt, '소나');
+          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7fd7ff', text: 'feat. 소나' });
+        }
+      }
+      // Artifact / Radiant timers and passives.
+      if (a.invulnTimer > 0) a.invulnTimer = Math.max(0, a.invulnTimer - dt);
+      if (a.brambleCd > 0) a.brambleCd = Math.max(0, a.brambleCd - dt);
+      if (a.lightshieldTimer > 0) a.lightshieldTimer = Math.max(0, a.lightshieldTimer - dt);
+      if (a.items.includes('DA_Artifact_VoidGauntlet')) {
+        a.voidStored += a.maxHp * 0.025 * dt;
+      }
+      if (a.items.includes('DA_Artifact_MogulsMail') && a.mogulStacks >= 35) {
+        a.mogulTimer += dt;
+        if (a.mogulTimer >= 11) {
+          a.mogulTimer -= 11;
+          if (a.team === 'player') {
+            this.gold += 1;
+            this.bridge?.onVfx({ kind: 'hit', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b', text: '거물의 갑옷 +1G' });
+          }
+        }
+      }
+      if (a.items.includes('DA_Item_Artifact_TalismanOfAscension') && !a.talismanDone) {
+        a.talismanTimer += dt;
+        if (a.talismanTimer >= 22) {
+          a.talismanDone = true;
+          const bonusHp = Math.round(a.maxHp * 1.0);
+          a.maxHp += bonusHp;
+          a.hp += bonusHp;
+          a.manaRegen += 12;
+          a.dmgAmp += 1.2;
+          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b', text: '승천! +100% 체력' });
+        }
+      }
+      if (a.manazaneTimer > 0) {
+        const manaGain = Math.min(a.manazaneTimer, dt) * 22;
+        a.manazaneTimer = Math.max(0, a.manazaneTimer - dt);
+        a.mana = Math.min(a.maxMana, a.mana + manaGain);
+      }
+      if (a.items.includes('DA_Artifact_DeathsDefiance') && a.delayedDmg > 0.5) {
+        const drain = Math.min(Math.max(0, a.hp - 1), a.delayedDmg * 0.25 * dt);
+        a.hp -= drain;
+        a.delayedDmg = Math.max(0, a.delayedDmg - drain);
+      }
+      const hasDawnShield = a.items.includes('DA_Artifact_AegisOfDawn');
+      const hasDuskShield = a.items.includes('DA_Artifact_AegisOfDusk');
+      if (hasDawnShield || hasDuskShield) {
+        const interval = hasDawnShield && hasDuskShield ? 1.25 : 2.5;
+        const stageNow = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+        if (hasDawnShield) {
+          a.dawnTimer += dt;
+          if (a.dawnTimer >= interval) {
+            a.dawnTimer -= interval;
+            const adjacent = this.combatActors.filter(
+              (f) => f.alive && f.team !== a.team && hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= 1,
+            );
+            for (const f of adjacent.slice(0, 3)) {
+              f.baseArmor = Math.max(0, f.baseArmor - 3);
+              a.baseArmor += 3;
+            }
+            this.refreshActorDerived(a);
+            const healAmt = Math.round(a.armor * 1.2 + stageNow * 30);
+            const ally = this.combatActors
+              .filter((x) => x.alive && x.team === a.team)
+              .sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))[0] ?? a;
+            this.healActor(a, ally, healAmt, true);
+          }
+        }
+        if (hasDuskShield) {
+          a.duskTimer += dt;
+          if (a.duskTimer >= interval) {
+            a.duskTimer -= interval;
+            const adjacent = this.combatActors.filter(
+              (f) => f.alive && f.team !== a.team && hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= 1,
+            );
+            for (const f of adjacent.slice(0, 3)) {
+              f.baseMr = Math.max(0, f.baseMr - 3);
+              a.baseMr += 3;
+            }
+            for (const f of adjacent.slice(0, 2)) {
+              this.applyDamage(a, f, a.baseMr * 0.3 + stageNow * 35, 'magic', { isSkill: true });
+            }
+          }
+        }
+      }
+      if (a.items.includes('DA_Artifact_LightshieldCrest')) {
+        a.lightshieldTimer += dt;
+        if (a.lightshieldTimer >= 3) {
+          a.lightshieldTimer -= 3;
+          const ally = this.combatActors
+            .filter((x) => x.alive && x.team === a.team)
+            .sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))[0];
+          if (ally) this.addShield(a, ally, (a.armor + a.mr) * 0.7, '라이트실드');
+        }
+      }
+      if (a.items.includes('DA_Artifact_EternalPact')) {
+        a.eternalTimer += dt;
+        if (a.eternalTimer >= 6) {
+          a.eternalTimer -= 6;
+          const bond = this.combatActors.find((x) => x.uid === a.bondUid && x.alive);
+          if (bond) this.addShield(a, bond, a.ap * 2, '서약');
+        }
+      }
+      if (a.items.includes('DA_SpiritVisage_Radiant')) {
+        a.spiritTimer += dt;
+        if (a.spiritTimer >= 1) {
+          a.spiritTimer -= 1;
+          const missingHp = a.maxHp - a.hp;
+          if (missingHp > 0) this.healActor(a, a, missingHp * 0.04, false);
+        }
+      }
+      if (a.items.includes('DA_SunfireCape_Radiant')) {
+        a.sunfireTimer += dt;
+        if (a.sunfireTimer >= 2) {
+          a.sunfireTimer -= 2;
+          const near = this.combatActors
+            .filter(
+              (f) => f.alive && f.team !== a.team && hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= 2,
+            )
+            .sort((x, y) => worldDistance(a.x, a.z, x.x, x.z) - worldDistance(a.x, a.z, y.x, y.z))[0];
+          if (near) this.applyBurn(near, 0.02, true, 10);
+        }
+      }
+    }
+
+    // Augment team timers: Ascension (12s) and Corrosion (every 2s on the enemy front two rows).
+    const hasCombatAug = (id: string): boolean => this.augments.some((a) => a.id === id);
+    if (!this.ascensionGiven && (hasCombatAug('DA_Ascension') || hasCombatAug('DA_PartialAscension'))) {
+      this.ascensionTimer += dt;
+      if (this.ascensionTimer >= 12) {
+        this.ascensionGiven = true;
+        const amp = hasCombatAug('DA_Ascension') ? 0.35 : 0.20;
+        for (const a of this.combatActors) {
+          if (a.alive && a.team === 'player' && !a.ascensionDone) {
+            a.ascensionDone = true;
+            a.dmgAmp += amp;
+          }
+        }
+        this.showToast(`초월 발동: 아군 피해 증폭 +${Math.round(amp * 100)}%`);
+      }
+    }
+    if (hasCombatAug('DA_Corrosion')) {
+      this.corruptionTimer += dt;
+      if (this.corruptionTimer >= 2) {
+        this.corruptionTimer -= 2;
+        for (const f of this.combatActors) {
+          if (f.alive && f.team === 'enemy' && (f.row === 2 || f.row === 3)) {
+            f.baseArmor = Math.max(0, f.baseArmor - 3);
+            f.baseMr = Math.max(0, f.baseMr - 3);
+          }
+        }
+        this.refreshAllActors();
+      }
+    }
+    // Periodic timers: burns (0.5s), Disco regen (1s), Beach Pop (3s).
     this.regenTickTimer += dt;
-    const doRegen = this.regenTickTimer >= 1.0;
-    if (doRegen) this.regenTickTimer -= 1.0;
+    if (this.regenTickTimer >= 0.5) {
+      this.regenTickTimer -= 0.5;
+      for (const a of this.combatActors) {
+        if (!a.alive || a.burnTimer <= 0 || a.burnDmgPerSec <= 0) continue;
+        this.dealRawDamage(a, a.burnDmgPerSec * 0.5, 'true');
+      }
+    }
+    for (const team of ['player', 'enemy'] as const) {
+      const traits = team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+      const allies = this.combatActors.filter((a) => a.alive && a.team === team);
+      const discoCount = traits.find((t) => t.id === '디스코')?.count ?? 0;
+      const beachCount = traits.find((t) => t.id === '비치 팝')?.count ?? 0;
+      const managerCount = traits.find((t) => t.id === '매니저')?.count ?? 0;
+      let spotlightActor: SimCombatActor | null = null;
+      if (managerCount >= 2 && allies.length > 0) {
+        spotlightActor = allies[0];
+        for (const al of allies) {
+          const alCost = CHAMPIONS[al.champId]?.cost ?? 0;
+          const spCost = CHAMPIONS[spotlightActor.champId]?.cost ?? 0;
+          if (al.items.length > spotlightActor.items.length || (al.items.length === spotlightActor.items.length && alCost > spCost)) {
+            spotlightActor = al;
+          }
+        }
+      }
+      for (const a of allies) {
+        if (spotlightActor && a.uid === spotlightActor.uid && managerCount >= 2) {
+          a.managerTimer += dt;
+          if (a.managerTimer >= 5) {
+            a.managerTimer -= 5;
+            a.adPct += 0.06;
+            a.apPct += 0.06;
+            if (managerCount >= 3) a.mana = Math.min(a.maxMana, a.mana + 8);
+            this.refreshActorDerived(a);
+            if (managerCount >= 4 && a.team === 'player') {
+              this.gold += 1;
+              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452', text: '매니저 +1G' });
+            } else {
+              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#f0b841', text: '스포트라이트 +6%' });
+            }
+          }
+        }
+        if (discoCount >= 1 && a.traits.includes('디스코') && Math.random() < dt) {
+          this.healActor(a, a, a.maxHp * 0.008, false);
+        }
+        if (beachCount >= 3) {
+          a.beachTimer += dt;
+          if (a.beachTimer >= 3) {
+            a.beachTimer -= 3;
+            const healed = this.healActor(a, a, a.maxHp * 0.02, false);
+            if (healed > 0) {
+              this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7ff0c8', text: `+${healed}` });
+            }
+            if (a.traits.includes('비치 팝')) {
+              const manaGain = beachCount >= 5 ? 9 : 5;
+              a.mana = Math.min(a.maxMana, a.mana + manaGain);
+            }
+          }
+        }
+        if (a.hasIonicItem || a.items.includes('DA_IonicSparkRadiant')) {
+          const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
+          for (const f of foes) {
+            if (hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= 2) {
+              f.mrShredPct = Math.max(f.mrShredPct, 0.3);
+              f.mrShredTimer = Math.max(f.mrShredTimer, 0.25);
+            }
+          }
+        }
+      }
+    }
+
+    this.refreshAllActors();
+    for (const a of this.combatActors) a.targetCount = 0;
+    this.tickPendingCasts(dt);
 
     for (const actor of this.combatActors) {
       if (!actor.alive) continue;
-      if (doRegen && actor.regenPct > 0 && actor.hp < actor.maxHp) {
-        actor.hp = Math.min(actor.maxHp, actor.hp + Math.round(actor.maxHp * actor.regenPct));
+      if (actor.stunTimer > 0) continue;
+      if (actor.castLockTimer > 0) {
+        // Held in the real cast animation: no moving or auto-attacking until it finishes.
+        actor.castLockTimer = Math.max(0, actor.castLockTimer - dt);
+        continue;
       }
 
-      const foes = actor.team === 'player' ? aliveEnemies : alivePlayers;
-      let target = foes[0];
-      let bestDist = Infinity;
-      for (const f of foes) {
-        const d = worldDistance(actor.x, actor.z, f.x, f.z);
-        if (d < bestDist) {
-          bestDist = d;
-          target = f;
-        }
-      }
+      // Re-read the living enemies every actor turn: dead units are never attacked or targeted.
+      const foes = this.combatActors.filter((a) => a.alive && a.team !== actor.team);
+      if (foes.length === 0) continue;
+      const def = CHAMPIONS[actor.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
+      const target = this.pickCombatTarget(actor, foes);
       if (!target) continue;
-
+      target.targetCount += 1;
+      this.refreshActorDerived(actor);
+      const bestDist = worldDistance(actor.x, actor.z, target.x, target.z);
       actor.facing = Math.atan2(target.x - actor.x, target.z - actor.z);
 
+      const isRanged = def.range >= 2;
+      let nearestThreat: SimCombatActor | null = null;
+      let nearestThreatDist = Infinity;
+      if (isRanged) {
+        for (const f of foes) {
+          const d = worldDistance(actor.x, actor.z, f.x, f.z);
+          if (d < nearestThreatDist) {
+            nearestThreatDist = d;
+            nearestThreat = f;
+          }
+        }
+      }
+
+      const clampX = (v: number) => Math.max(-6.6, Math.min(6.6, v));
+      const clampZ = (v: number) => Math.max(-6.4, Math.min(6.4, v));
+      let moving = false;
+
+      // Authentic TFT behavior: ranged units hold their hex and attack instead of kiting backward into a corner.
       if (bestDist > actor.rangeWorld) {
-        const moveSpd = 3.2;
+        const moveSpd = 3.5;
         const dirX = (target.x - actor.x) / bestDist;
         const dirZ = (target.z - actor.z) / bestDist;
-        // Gentle lateral separation steering while approaching so melee units fan out around monsters
         let sepX = 0;
         let sepZ = 0;
         for (const other of this.combatActors) {
@@ -1204,20 +4498,32 @@ export class TftGameEngine {
         const steerX = dirX + sepX * 0.9;
         const steerZ = dirZ + sepZ * 0.9;
         const steerLen = Math.hypot(steerX, steerZ) || 1;
-        actor.x += (steerX / steerLen) * moveSpd * dt;
-        actor.z += (steerZ / steerLen) * moveSpd * dt;
-      } else {
+        actor.x = clampX(actor.x + (steerX / steerLen) * moveSpd * dt);
+        actor.z = clampZ(actor.z + (steerZ / steerLen) * moveSpd * dt);
+        moving = true;
+      }
+
+      const inRangeNow = worldDistance(actor.x, actor.z, target.x, target.z) <= actor.rangeWorld;
+      if (!moving || inRangeNow) {
         actor.cooldown -= dt;
         if (actor.cooldown <= 0) {
           if (actor.mana >= actor.maxMana) {
-            this.castSpell(actor, target, foes);
+            this.beginSpellCast(actor, target);
             actor.mana = 0;
-            actor.cooldown = Math.max(0.45, 1 / actor.attackSpeed);
+            actor.cooldown = Math.max(0.45, 0.75 / actor.attackSpeed);
           } else {
             this.performAttack(actor, target);
-            actor.mana = Math.min(actor.maxMana, actor.mana + 12);
+            const shojinGain = actor.items.includes('DA_SpearOfShojinRadiant') ? 10 : actor.hasShojin ? 5 : 0;
+            const nashorGain = actor.items.includes('DA_NashorsToothRadiant') ? 4 : actor.hasNashor ? 2 : 0;
+            const rawManaGain =
+              10 + Math.max(0, Math.round(actor.manaRegen)) + shojinGain + nashorGain;
+            const manaGain = actor.hasAdaptiveHelm
+              ? Math.round(rawManaGain * (actor.items.includes('DA_AdaptiveHelm_Radiant') ? 1.3 : 1.15))
+              : rawManaGain;
+            actor.mana = Math.min(actor.maxMana, actor.mana + manaGain);
             actor.cooldown = 1 / actor.attackSpeed;
           }
+          this.refreshActorDerived(actor);
         }
       }
     }
@@ -1225,15 +4531,159 @@ export class TftGameEngine {
     // Hard positional relaxation pass so melee champions and monsters never overlap
     separateCombatActors(this.combatActors, { minX: -6.6, maxX: 6.6, minZ: -6.4, maxZ: 6.4 }, 2);
 
+    // Live HUD refresh for the selected unit's stack numbers.
+    this.combatStatsTimer += dt;
+    if (this.combatStatsTimer >= 0.15) {
+      this.combatStatsTimer = 0;
+      if (this.selectedUnitUid) this.hudDirty = true;
+    }
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
   }
 
   private performAttack(attacker: SimCombatActor, target: SimCombatActor): void {
+    // Producer Sona cannot attack; her passive pulses at 3-second intervals instead.
+    if (attacker.champId === 'DA_Sona19') return;
     const def = CHAMPIONS[attacker.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
+    const stageNow = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+    this.refreshActorDerived(attacker);
+    // Fishbones: basic attacks target a random enemy instead of the current target.
+    if (attacker.items.includes('DA_Artifact_Fishbones')) {
+      const pool = this.combatActors.filter((a) => a.alive && a.team !== attacker.team);
+      if (pool.length > 0) target = pool[Math.floor(Math.random() * pool.length) % pool.length];
+    }
+    const starIdx = Math.max(0, Math.min(2, attacker.star - 1));
     const isCrit = Math.random() < attacker.critChance;
-    const critMult = def.critMultiplier ?? 1.4;
-    const rawDmg = attacker.ad * (isCrit ? critMult : 1);
-    const dmg = this.applyDamage(attacker, target, rawDmg, true);
+    const critMult = isCrit ? attacker.critMultiplier : 1;
+    const rawDmg = attacker.ad * critMult;
+    let dmg: number;
+    const tfCardAttack = attacker.champId === 'DA_TwistedFate19' && attacker.tfCardsLeft > 0;
+    if (tfCardAttack) {
+      // Twisted Fate active: the next 5 attacks are cards (magic damage to target + 2 nearby enemies).
+      attacker.tfCardsLeft -= 1;
+      const apScale = attacker.ap / 100;
+      const cardDmg = Math.max(1, Math.round([110, 165, 2000][starIdx] * apScale));
+      const sideDmg = Math.max(1, Math.round([30, 45, 1000][starIdx] * apScale));
+      dmg = this.applyDamage(attacker, target, cardDmg, 'magic', { isSkill: true });
+      this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `${dmg} (카드)`, spellKind: 'arrow_volley' });
+      const near = this.combatActors
+        .filter((f) => f.alive && f.team !== attacker.team && f.uid !== target.uid)
+        .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+        .slice(0, 2);
+      for (const f of near) {
+        const sd = this.applyDamage(attacker, f, sideDmg, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#ffb347', text: `${sd}` });
+      }
+      this.refreshActorDerived(attacker);
+    } else {
+      dmg = this.applyDamage(attacker, target, rawDmg, 'physical', { isBasic: true, crit: isCrit });
+    }
+    // Rell (Beat Drop): every 3rd basic attack blasts a line for a % of armor + MR.
+    if (attacker.champId === 'DA_Rell19' && attacker.traits.includes('비트의 대가') && !tfCardAttack) {
+      attacker.rellAttackCount += 1;
+      if (attacker.rellAttackCount % 3 === 0 && target.alive) {
+        const mult = attacker.star >= 3 ? 5.0 : attacker.star === 2 ? 1.05 : 0.7;
+        const lineDmg = (attacker.armor + attacker.mr) * mult;
+        const extraFoes = this.combatActors
+          .filter((f) => f.alive && f.team !== attacker.team && f.uid !== target.uid)
+          .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+          .slice(0, 2);
+        this.applyDamage(attacker, target, lineDmg, 'magic', { isSkill: true });
+        for (const f of extraFoes) this.applyDamage(attacker, f, lineDmg, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff7bd5', text: `${Math.round(lineDmg)} (비트의 대가)`, spellKind: 'arcane_nova' });
+      }
+    }
+
+    // On-attack stacking items (numbers update live in the inspector).
+    if (attacker.hasGuinsoo) attacker.guinsooStacks = Math.min(25, attacker.guinsooStacks + 1);
+    if (attacker.hasKraken) attacker.krakenStacks = Math.min(15, attacker.krakenStacks + 1);
+    if (attacker.hasTitans) {
+      attacker.titansStacks = Math.min(25, attacker.titansStacks + 1);
+      this.checkTitansMax(attacker);
+    }
+    if (attacker.hasStrikers && isCrit) attacker.strikersStacks = Math.min(4, attacker.strikersStacks + 1);
+    if (attacker.items.includes('DA_Artifact_NavoriFlickerblade')) {
+      attacker.navoriCount += 1;
+      attacker.navoriStacks = Math.min(15, attacker.navoriStacks + 1);
+    }
+    // Artifact on-hit effects.
+    if (attacker.items.includes('DA_Artifact_LichBane') && attacker.lichArmed && target.alive) {
+      attacker.lichArmed = false;
+      const lichDmg = Math.round(100 + stageNow * 45 + attacker.ap * 0.2);
+      const ld = this.applyDamage(attacker, target, lichDmg, 'magic', { isSkill: true });
+      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: `${ld} (리치베인)` });
+    }
+    if (attacker.items.includes('DA_Artifact_HellfireHatchet') && target.alive) {
+      this.applyDamage(attacker, target, attacker.maxHp * 0.03, 'physical', {});
+    }
+    if (attacker.items.includes('DA_Artifact_WitsEnd') && target.alive) {
+      const wd = this.applyDamage(attacker, target, 45 + stageNow * 25 + attacker.ap * 0.1, 'magic', {});
+      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b48cff', text: `${wd} (마법사의 최후)` });
+    }
+    if (attacker.items.includes('DA_Artifact_TitanicHydra')) {
+      const titanic = attacker.maxHp * 0.02 + attacker.ad * 0.04;
+      const splash = this.combatActors.filter(
+        (f) => f.alive && f.team !== attacker.team && f.uid !== target.uid && hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 1,
+      );
+      for (const f of splash) this.applyDamage(attacker, f, titanic, 'physical', {});
+      if (target.alive) this.applyDamage(attacker, target, titanic * 0.5, 'physical', {});
+    }
+    if (attacker.items.includes('DA_Artifact_StatikkShiv')) {
+      attacker.statikkCount += 1;
+      if (attacker.statikkCount % 3 === 0) {
+        const boltDmg = 15 + attacker.ap * 0.35;
+        const targetsBolt = this.combatActors
+          .filter((a) => a.alive && a.team !== attacker.team)
+          .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+          .slice(0, 6);
+        for (const f of targetsBolt) {
+          this.applyDamage(attacker, f, boltDmg, 'magic', {});
+          this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#7fd7ff', text: '스태틱' });
+        }
+      }
+    }
+    if (attacker.items.includes('DA_Artifact_SilvermereDawn') && target.alive) {
+      this.applyStun(attacker, target, 0.8);
+    }
+    if (attacker.items.includes('DA_Artifact_GamblersBlade') && Math.random() < 0.06) {
+      if (attacker.team === 'player') {
+        this.gold += 1;
+        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: attacker.x, toZ: attacker.z, color: '#ffd36b', text: '도박 +1G' });
+      }
+    }
+    this.refreshActorDerived(attacker);
+
+    const teamTraits = attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    // Encore: 25/50% chance to fire an extra projectile at another enemy.
+    const encoreCount = teamTraits.find((t) => t.id === '앙코르')?.count ?? 0;
+    if (attacker.traits.includes('앙코르') && encoreCount >= 2) {
+      const chance = encoreCount >= 4 ? 0.5 : 0.25;
+      if (Math.random() < chance) {
+        const extra = this.combatActors
+          .filter((a) => a.alive && a.team !== attacker.team)
+          .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))[0];
+        if (extra) {
+          const exDmg = this.applyDamage(attacker, extra, rawDmg * 0.6, 'physical', {});
+          this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: extra.x, toZ: extra.z, color: '#ff9ef0', text: `${exDmg} (앙코르)` });
+        }
+      }
+    }
+    // Trickshot: bounce to nearby enemies for a % of the attack damage.
+    const trickCount = teamTraits.find((t) => t.id === '재주꾼')?.count ?? 0;
+    if (attacker.traits.includes('재주꾼') && trickCount >= 2 && target.alive) {
+      const idx = Math.min(2, Math.max(0, trickCount - 2));
+      const pct = [0.22, 0.3, 0.3][idx];
+      const others = this.combatActors
+        .filter((a) => a.alive && a.team !== attacker.team && a.uid !== target.uid)
+        .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z));
+      const bounces = Math.min(others.length, trickCount >= 4 ? 2 : 1);
+      for (let i = 0; i < bounces; i++) {
+        const b = others[i];
+        if (!b.alive) continue;
+        const bd = this.applyDamage(attacker, b, rawDmg * pct, 'physical', {});
+        this.bridge?.onVfx({ kind: 'hit', fromX: target.x, fromZ: target.z, toX: b.x, toZ: b.z, color: '#ffd36b', text: `${bd}` });
+      }
+    }
+
     this.bridge?.onSwing(attacker.uid);
     this.bridge?.onFlash(target.uid);
     if (def.range >= 2) audio.attackRanged();
@@ -1260,49 +4710,356 @@ export class TftGameEngine {
     });
   }
 
-  private castSpell(caster: SimCombatActor, target: SimCombatActor, foes: SimCombatActor[]): void {
+  private beginOvertime(): void {
+    this.overtime = true;
+    this.timerSec = this.overtimeSeconds;
+    this.timerTotalSec = this.overtimeSeconds;
+    this.showToast('연장전! 공격 속도·주문력 대폭 증가, 군중 제어·회복 감소');
+    audio.roundStart();
+    this.refreshAllActors();
+    this.hudDirty = true;
+  }
+
+  /** Starts a skill cast: the champion is held in its real cast animation and the ability lands at the cast point. */
+  private beginSpellCast(caster: SimCombatActor, target: SimCombatActor): void {
+    const def = CHAMPIONS[caster.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
+    const timing = getCastTimingForModel(getModelViewerId(def.apiName));
+    caster.castLockTimer = timing.lockSeconds;
+    audio.spellCast(def.spellKind);
+    this.bridge?.onCast(caster.uid, def.spellKind, timing.lockSeconds);
+    this.pendingCasts.push({ casterUid: caster.uid, targetUid: target.uid, remaining: timing.hitDelaySeconds });
+  }
+
+  private tickPendingCasts(dt: number): void {
+    if (this.pendingCasts.length === 0) return;
+    const waiting: typeof this.pendingCasts = [];
+    for (const p of this.pendingCasts) {
+      p.remaining -= dt;
+      if (p.remaining > 0) {
+        waiting.push(p);
+        continue;
+      }
+      const caster = this.combatActors.find((a) => a.uid === p.casterUid);
+      if (!caster || !caster.alive) continue;
+      if (caster.stunTimer > 0) {
+        // Crowd control during the wind-up interrupts the cast; the mana is kept so it recasts once the CC ends.
+        caster.castLockTimer = 0;
+        caster.mana = caster.maxMana;
+        continue;
+      }
+      const foes = this.combatActors.filter((a) => a.alive && a.team !== caster.team);
+      if (foes.length === 0) continue;
+      const target = foes.find((f) => f.uid === p.targetUid && f.untargetableTimer <= 0) ?? this.pickCombatTarget(caster, foes);
+      if (!target) continue;
+      this.castSpell(caster, target, foes, true);
+      this.refreshActorDerived(caster);
+    }
+    this.pendingCasts = waiting;
+  }
+
+  private castSpell(caster: SimCombatActor, target: SimCombatActor, foes: SimCombatActor[], windupDone = false): void {
     const def = CHAMPIONS[caster.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
     const starIdx = Math.max(0, Math.min(2, caster.star - 1));
-    const baseDmg = def.baseDamage?.[starIdx] ?? def.spellPower;
-    const baseShield = def.baseShieldOrHeal?.[starIdx] ?? baseDmg;
-    const power = Math.round(baseDmg * (caster.ap / 100));
-    const shieldOrHealAmt = Math.round(baseShield * (caster.ap / 100));
-    const isPhysical = def.damageType === 'physical';
-    audio.spellCast();
-    this.bridge?.onCast(caster.uid, def.spellKind);
-
-    if (def.spellKind === 'shield_slam' || def.spellKind === 'sun_spear') {
-      caster.shield += shieldOrHealAmt;
+    // Artifact cast triggers: Dawncore cost reduction, Manazane mana surge, Lich Bane arming.
+    if (caster.items.includes('DA_Artifact_Dawncore')) {
+      caster.dawncoreCasts += 1;
+      if (caster.dawncoreCasts === 1) caster.maxMana = Math.max(15, caster.maxMana - 10);
+      else caster.maxMana = Math.max(15, Math.round(caster.maxMana * 0.95));
     }
-    if (def.spellKind === 'heal_bloom') {
-      const allies = this.combatActors.filter((a) => a.team === caster.team && a.alive);
-      allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
-      const low = allies[0];
-      if (low) {
-        low.hp = Math.min(low.maxHp, low.hp + shieldOrHealAmt);
+    if (caster.items.includes('DA_Artifact_Manazane') && !caster.manazaneUsed) {
+      caster.manazaneUsed = true;
+      caster.manazaneTimer = 5;
+    }
+    if (caster.items.includes('DA_Artifact_LichBane')) caster.lichArmed = true;
+    // TFT ability damage scales with Ability Power (AP); AD only scales basic attacks.
+    const scale = caster.ap / 100;
+    const healScale = caster.ap / 100;
+    if (!windupDone) {
+      audio.spellCast(def.spellKind);
+      this.bridge?.onCast(caster.uid, def.spellKind);
+    }
+    caster.spellCastCount += 1;
+    const seraForm =
+      caster.champId === 'SeraphineRisingStar'
+        ? 'rising'
+        : caster.champId === 'SeraphineSuperstar'
+          ? 'superstar'
+          : caster.champId === 'DA_Seraphine19_Indie'
+            ? 'indie'
+            : null;
+    const isTwistedFate = caster.champId === 'DA_TwistedFate19';
+    if (isTwistedFate) {
+      caster.tfCardsLeft = 5;
+      this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff5f87', text: '와일드카드 코르타도 — 다음 5회 공격' });
+    }
+    // Ahri alternates fireballs (primary) and the empowered heart (secondary) each cast.
+    const useAlt = def.name === '아리' && caster.spellCastCount % 2 === 0 && Boolean(def.secondaryDamage);
+    const activeTuple =
+      def.name === '소나'
+        ? def.secondaryDamage
+        : seraForm === 'rising' || seraForm === 'superstar'
+          ? (([520, 780, 1150] as unknown) as [number, number, number])
+          : useAlt
+            ? def.secondaryDamage
+            : def.baseDamage;
+    const baseDmg = isTwistedFate ? 0 : activeTuple?.[starIdx] ?? def.spellPower;
+    const power = Math.max(1, Math.round(baseDmg * scale));
+
+    const teamTraits = caster.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    const traitCount = (id: string): number => teamTraits.find((t) => t.id === id)?.count ?? 0;
+    const allies = (includeSelf = true): SimCombatActor[] => {
+      const list = this.combatActors.filter((a) => a.alive && a.team === caster.team && (includeSelf || a.uid !== caster.uid));
+      list.sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp) || a.hp - b.hp);
+      return list;
+    };
+    const lowestAlly = (): SimCombatActor => allies(true)[0] ?? caster;
+    const showHeal = (t: SimCombatActor, healed: number): void => {
+      if (healed > 0) {
         this.bridge?.onVfx({
           kind: 'heal',
           fromX: caster.x,
           fromZ: caster.z,
-          toX: low.x,
-          toZ: low.z,
+          toX: t.x,
+          toZ: t.z,
           color: '#64f090',
-          text: `+${shieldOrHealAmt}`,
+          text: `+${healed}`,
         });
+      }
+    };
+
+    // Frontman: first cast grants the upgraded HP bonus (25/40/60%).
+    if (caster.traits.includes('프론트맨') && !caster.frontmanCast) {
+      const c = traitCount('프론트맨');
+      if (c >= 2) {
+        caster.frontmanCast = true;
+        const extra = c >= 6 ? 0.25 : c >= 4 ? 0.18 : 0.1;
+        const inc = Math.round(caster.maxHp * extra);
+        caster.maxHp += inc;
+        caster.hp += inc;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ffd36b', text: `최대 체력 +${inc}` });
       }
     }
 
+    // Disco: after 6 team casts, all allies gain +125% attack speed.
+    if (caster.traits.includes('디스코') && traitCount('디스코') >= 1) {
+      this.teamDiscoCasts[caster.team] += 1;
+      if (this.teamDiscoCasts[caster.team] === 6) {
+        for (const a of this.combatActors) {
+          if (a.alive && a.team === caster.team) a.discoBuff = true;
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff7bd5', text: '디스코 +125% 공속!' });
+      }
+    }
+
+    // Shields from parsed ability text.
+    if (def.abilityShield?.[starIdx]) {
+      const amt = Math.round(def.abilityShield[starIdx] * healScale);
+      if (def.abilityShieldTarget === 'allAllies') {
+        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막');
+      } else {
+        this.addShield(caster, caster, amt, '보호막');
+      }
+    }
+    if (def.abilityAllyShield?.[starIdx]) {
+      const amt = Math.round(def.abilityAllyShield[starIdx] * healScale);
+      if (def.abilityShieldTarget === 'allAllies') {
+        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막');
+      } else {
+        const t = lowestAlly();
+        this.addShield(caster, t, amt, '보호막');
+      }
+    }
+    // Heals from parsed ability text.
+    if (def.abilityHeal?.[starIdx]) {
+      let amt = def.abilityHeal[starIdx] * healScale;
+      if (def.abilityHealMissingBonus) {
+        const t = def.abilityHealTarget === 'self' ? caster : lowestAlly();
+        amt *= 1 + (1 - t.hp / Math.max(1, t.maxHp));
+      }
+      if (def.abilityHealTarget === 'allAllies') {
+        for (const a of allies(true)) showHeal(a, this.healActor(caster, a, amt, false));
+      } else if (def.abilityHealTarget === 'lowestAlly') {
+        const t = lowestAlly();
+        showHeal(t, this.healActor(caster, t, amt, false));
+      } else {
+        showHeal(caster, this.healActor(caster, caster, amt, false));
+      }
+    }
+    if (def.abilityAttackHeal?.[starIdx]) {
+      const amt = Math.round(def.abilityAttackHeal[starIdx] * healScale);
+      showHeal(caster, this.healActor(caster, caster, amt, false));
+    }
+
+    // Damage targets from parsed ability tuples (physical scales with AD, magic/true with AP).
     const isAoE =
+      def.abilityAoe ||
+      (def.abilityTargets ?? 1) > 1 ||
       (def.aoeRadius ?? 0) > 0 ||
       def.spellKind === 'arcane_nova' ||
       def.spellKind === 'fire_pillar' ||
       def.spellKind === 'meteor_crash' ||
       def.spellKind === 'arrow_volley';
+    const isBespokeSpell =
+      caster.champId === 'DA_19_Ahri' ||
+      caster.champId === 'DA_Akali_TrueDamage19' ||
+      caster.champId === 'DA_AkaliKDA19' ||
+      caster.champId === 'DA_Alistar19' ||
+      caster.champId === 'DA_Yasuo19' ||
+      caster.champId === 'DA_Sett19' ||
+      caster.champId === 'DA_Jinx19' ||
+      caster.champId === 'DA_Jhin19' ||
+      caster.champId === 'DA_Aphelios19' ||
+      caster.champId === 'DA_DrMundo19' ||
+      caster.champId === 'DA_Gwen19' ||
+      caster.champId === 'DA_Janna19' ||
+      caster.champId === 'DA_LeeSin19' ||
+      caster.champId === 'DA_MissFortune19' ||
+      caster.champId === 'DA_Mordekaiser19' ||
+      caster.champId === 'DA_Nunu19' ||
+      caster.champId === 'DA_Pyke19' ||
+      caster.champId === 'DA_Rakan19' ||
+      caster.champId === 'DA_Rell19' ||
+      caster.champId === 'DA_Smeech19' ||
+      caster.champId === 'DA_Taliyah19' ||
+      caster.champId === 'DA_Teemo19' ||
+      caster.champId === 'DA_Vi19' ||
+      caster.champId === 'DA_Vladimir19' ||
+      caster.champId === 'DA_Zeri19' ||
+      caster.champId === 'DA_Alune19' ||
+      caster.champId === 'DA_Aurora19' ||
+      caster.champId === 'DA_Garen19' ||
+      caster.champId === 'DA_Graves19' ||
+      caster.champId === 'DA_Kayle19' ||
+      caster.champId === 'DA_Leona19' ||
+      caster.champId === 'DA_Locke19' ||
+      caster.champId === 'DA_Mel19' ||
+      caster.champId === 'DA_Shyvana19' ||
+      caster.champId === 'DA_Thresh19' ||
+      caster.champId === 'DA_Vayne19' ||
+      caster.champId === 'DA_Wukong19' ||
+      caster.champId === 'DA_Xayah19' ||
+      caster.champId === 'DA_Yone19' ||
+      caster.champId === 'DA_Yorick19' ||
+      caster.champId === 'DA_Yuumi19' ||
+      caster.champId === 'DA_Zac19' ||
+      caster.champId === 'DA_Amumu19' ||
+      caster.champId === 'DA_Bard19' ||
+      caster.champId === 'DA_Braum19' ||
+      caster.champId === 'DA_Briar19' ||
+      caster.champId === 'DA_Draven19' ||
+      caster.champId === 'DA_Ekko19' ||
+      caster.champId === 'DA_Evelynn19' ||
+      caster.champId === 'DA_Galio19' ||
+      caster.champId === 'DA_Kaisa19' ||
+      caster.champId === 'DA_KSante19' ||
+      caster.champId === 'DA_Malzahar19' ||
+      caster.champId === 'DA_Senna19' ||
+      caster.champId === 'DA_Swain19' ||
+      caster.champId === 'DA_Syndra19' ||
+      caster.champId === 'DA_Tibbers19' ||
+      caster.champId === 'DA_Viego19' ||
+      caster.champId === 'DA_Annie19' ||
+      caster.champId === 'DA_Ashe19' ||
+      caster.champId === 'DA_Camille19' ||
+      caster.champId === 'DA_Elise19' ||
+      caster.champId === 'DA_Ezreal19' ||
+      caster.champId === 'DA_Gnar19' ||
+      caster.champId === 'DA_Gragas19' ||
+      caster.champId === 'DA_Illaoi19' ||
+      caster.champId === 'DA_Jax19' ||
+      caster.champId === 'DA_Karthus19' ||
+      caster.champId === 'DA_Katarina19' ||
+      caster.champId === 'DA_Kayn19' ||
+      caster.champId === 'DA_Kennen19' ||
+      caster.champId === 'DA_Kobuko19' ||
+      caster.champId === 'DA_Lillia19' ||
+      caster.champId === 'DA_Lucian19' ||
+      caster.champId === 'DA_Lulu19' ||
+      caster.champId === 'DA_Lux19' ||
+      caster.champId === 'DA_Nasus19' ||
+      caster.champId === 'DA_Neeko19' ||
+      caster.champId === 'DA_Olaf19' ||
+      caster.champId === 'DA_Qiyana19' ||
+      caster.champId === 'DA_RenataGlasc19' ||
+      caster.champId === 'DA_Renekton19' ||
+      caster.champId === 'DA_Samira19' ||
+      caster.champId === 'DA_Taric19' ||
+      caster.champId === 'DA_Tristana19' ||
+      caster.champId === 'DA_Varus19' ||
+      caster.champId === 'DA_Yunara19' ||
+      caster.champId === 'DA_Ziggs19' ||
+      caster.champId === 'DA_Zoe19';
 
-    const targets = isAoE ? foes.slice(0, Math.max(2, Math.min(4, (def.aoeRadius ?? 1) + 1))) : [target];
+    // Data-driven execution for ALL 96 champions using real SET19_RAW ability archetypes:
+    const rawArch = def.rawAbilityArchetype;
+    if (!isBespokeSpell && !isTwistedFate && rawArch === 'DASH_STRIKE') {
+      const ddx = target.x - caster.x;
+      const ddz = target.z - caster.z;
+      const dlen = Math.hypot(ddx, ddz) || 1;
+      const fromX = caster.x;
+      const fromZ = caster.z;
+      // Dash right across/next to target so every DASH_STRIKE champion physically dashes in 3D.
+      caster.x = Math.max(-6.4, Math.min(6.4, target.x + (ddx / dlen) * 0.95));
+      caster.z = Math.max(-6.2, Math.min(6.2, target.z + (ddz / dlen) * 0.95));
+      caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+      caster.untargetableTimer = Math.max(caster.untargetableTimer, 0.35);
+      this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color: def.palette.glow, text: '돌진!', spellKind: 'shadow_strike' });
+    } else if (!isBespokeSpell && !isTwistedFate && rawArch === 'SELF_SHIELD_BUFF') {
+      caster.durability = Math.max(caster.durability, 0.15);
+    }
+
+    let targets: SimCombatActor[];
+    if (isTwistedFate || isBespokeSpell) {
+      targets = [];
+    } else if (def.name === '소나') {
+      targets = foes.filter((f) => f.alive);
+    } else if (seraForm === 'superstar') {
+      targets = foes.filter((f) => f.alive);
+    } else if (seraForm === 'rising' || seraForm === 'indie') {
+      targets = [target];
+    } else if (rawArch === 'LINE_SKILLSHOT') {
+      // Real directional line-pierce hitbox: hits every enemy within 1.25 units of the ray from caster through target.
+      const ldx = target.x - caster.x;
+      const ldz = target.z - caster.z;
+      const llen = Math.hypot(ldx, ldz) || 1;
+      const ux = ldx / llen;
+      const uz = ldz / llen;
+      const maxLen = Math.max(llen + 3.5, 9.5);
+      targets = foes.filter((f) => {
+        if (!f.alive) return false;
+        const px = f.x - caster.x;
+        const pz = f.z - caster.z;
+        const proj = px * ux + pz * uz;
+        if (proj < -0.3 || proj > maxLen) return false;
+        const perp = Math.abs(px * -uz + pz * ux);
+        return perp <= 1.25 || f.uid === target.uid;
+      });
+      if (targets.length === 0) targets = [target];
+    } else if (isAoE || rawArch === 'AOE_BLAST') {
+      const maxTargets = Math.max(1, def.abilityTargets ?? 5);
+      const radius = def.aoeRadius ? Math.max(2.6, Math.min(4.4, def.aoeRadius * 1.7 + 1)) : 3.2;
+      targets = foes
+        .filter((f) => f.alive)
+        .map((f) => ({ f, d: worldDistance(target.x, target.z, f.x, f.z) }))
+        .filter((x) => x.d <= radius || x.f.uid === target.uid)
+        .sort((a, b) => a.d - b.d)
+        .slice(0, maxTargets)
+        .map((x) => x.f);
+      if (targets.length === 0) targets = [target];
+    } else {
+      targets = [target];
+    }
+    let totalDealt = 0;
     for (const t of targets) {
       if (!t.alive) continue;
-      const dmg = this.applyDamage(caster, t, power, isPhysical);
+      let spellPower = power;
+      let spellCrit = false;
+      if (caster.precision && Math.random() < caster.critChance) {
+        spellPower *= caster.critMultiplier;
+        spellCrit = true;
+      }
+      const dmg = this.applyDamage(caster, t, spellPower, def.damageType, { isSkill: true, crit: spellCrit });
+      totalDealt += dmg;
       this.bridge?.onFlash(t.uid);
       this.bridge?.onVfx({
         kind: 'spell',
@@ -1312,35 +5069,1326 @@ export class TftGameEngine {
         toZ: t.z,
         color: def.palette.glow,
         text: `${dmg}`,
-        isCrit: true,
+        isCrit: spellCrit,
+        spellKind: def.spellKind,
       });
+    }
+    if (seraForm === 'rising') {
+      // Rising Star: 6 bonus notes fly at enemies near the target, each 20/30/45 AP magic damage.
+      const noteDmg = Math.max(1, Math.round([20, 30, 45][starIdx] * scale));
+      const noteTargets = foes
+        .filter((f) => f.alive && f.uid !== target.uid)
+        .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+        .slice(0, 3);
+      const pool = noteTargets.length > 0 ? noteTargets : [target];
+      for (let i = 0; i < 6; i++) {
+        const t = pool[i % pool.length];
+        if (!t || !t.alive) continue;
+        const nd = this.applyDamage(caster, t, noteDmg, 'magic', { isSkill: true });
+        totalDealt += nd;
+        if (i % 2 === 0) {
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: t.x, toZ: t.z, color: '#ff9ef0', text: `${nd}` });
+        }
+      }
+    }
+    // Mariachi Nidalee: cougar form at 75%+ HP (Pounce Party), human form below 50% HP (Dance of Life).
+    if (caster.champId === 'DA_Nidalee19') {
+      const ratio = caster.hp / Math.max(1, caster.maxHp);
+      if (ratio >= 0.75) caster.nidaleeCougar = true;
+      else if (ratio < 0.5) caster.nidaleeCougar = false;
+      if (caster.nidaleeCougar) {
+        const strikes = caster.star >= 3 ? 6 : 3;
+        const growth = caster.star >= 3 ? 1.75 : 1.4;
+        let strike = power;
+        let focus: SimCombatActor = target;
+        for (let i = 0; i < strikes; i++) {
+          if (!focus.alive) {
+            focus = this.combatActors.find((f) => f.alive && f.team !== caster.team) ?? focus;
+          }
+          if (!focus.alive) break;
+          strike *= growth;
+          const sd = this.applyDamage(caster, focus, strike, 'magic', { isSkill: true });
+          totalDealt += sd;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: focus.x, toZ: focus.z, color: '#ffb347', text: `급습 ${i + 2}회 ${sd}`, spellKind: 'shadow_strike' });
+        }
+      } else {
+        const flower = Math.max(1, Math.round([80, 120, 500][starIdx] * scale));
+        const bloomFoes = this.combatActors
+          .filter((f) => f.alive && f.team !== caster.team)
+          .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+          .slice(0, 3);
+        for (const f of bloomFoes) {
+          const fd = this.applyDamage(caster, f, flower, 'magic', { isSkill: true });
+          totalDealt += fd;
+          this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: f.x, toZ: f.z, color: '#7bd88f', text: `${fd} (꽃)` });
+        }
+      }
+      caster.lastSpellDamage = totalDealt;
+    }
+    if (isBespokeSpell) {
+      if (caster.champId === 'DA_19_Ahri') {
+        // Set 19 Ahri: starts with 6 foxfires, +2/+2/+4 per cast (max 14), enters Flow to empower next cast.
+        const prevFire = this.ahriFoxfires.get(caster.uid) ?? 6;
+        const inFlow = this.ahriFlow.get(caster.uid) ?? false;
+        const fireDmg = Math.max(1, Math.round([27, 40, 400][starIdx] * scale));
+        if (inFlow) {
+          const heartDmg = Math.max(1, Math.round([235, 350, 2000][starIdx] * scale));
+          const hd = this.applyDamage(caster, target, heartDmg, 'magic', { isSkill: true });
+          totalDealt += hd;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff66c4', text: `${hd} (하트)`, isCrit: true });
+          const nearby = foes.filter((f) => f.alive && worldDistance(target.x, target.z, f.x, f.z) <= 3.8);
+          const pool = nearby.length > 0 ? nearby : [target];
+          for (let i = 0; i < prevFire; i++) {
+            const ft = pool[i % pool.length];
+            if (!ft || !ft.alive) continue;
+            totalDealt += this.applyDamage(caster, ft, fireDmg, 'magic', { isSkill: true });
+          }
+          this.ahriFlow.set(caster.uid, false);
+        } else {
+          let sumFire = 0;
+          for (let i = 0; i < prevFire; i++) {
+            if (!target.alive) break;
+            sumFire += this.applyDamage(caster, target, fireDmg, 'magic', { isSkill: true });
+          }
+          totalDealt += sumFire;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8ad8', text: `${sumFire} (여우불 ×${prevFire})` });
+          this.ahriFlow.set(caster.uid, true);
+        }
+        const gain = [2, 2, 4][starIdx];
+        this.ahriFoxfires.set(caster.uid, Math.min(14, prevFire + gain));
+      } else if (caster.champId === 'DA_Akali_TrueDamage19') {
+        // Set 19 True Damage Akali: slash (+50% vs high-HP tanks), 30% durability, untargetable blink behind target & split bomb.
+        const isTank = target.maxHp >= 1400 || target.armor >= 55;
+        const slashBase = [550, 835, 9999][starIdx] * scale * (isTank ? 1.5 : 1);
+        const sd = this.applyDamage(caster, target, Math.max(1, Math.round(slashBase)), 'magic', { isSkill: true });
+        totalDealt += sd;
+        caster.durability = Math.max(caster.durability, 0.3);
+        caster.untargetableTimer = Math.max(caster.untargetableTimer, 0.6);
+        const bx = target.x - caster.x;
+        const bz = target.z - caster.z;
+        const blen = Math.hypot(bx, bz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x + (bx / blen) * 1.15));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z + (bz / blen) * 1.15));
+        caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: `${sd}${isTank ? ' (탱커+50%)' : ''}`, spellKind: 'shadow_strike' });
+        const bombRadius = starIdx >= 2 ? 12 : 3.8;
+        const bombFoes = foes.filter((f) => f.alive && worldDistance(target.x, target.z, f.x, f.z) <= bombRadius);
+        const bombPool = bombFoes.length > 0 ? bombFoes : (target.alive ? [target] : []);
+        if (bombPool.length > 0) {
+          const perTarget = Math.max(1, Math.round(([560, 875, 9999][starIdx] * scale) / bombPool.length));
+          for (const bf of bombPool) {
+            totalDealt += this.applyDamage(caster, bf, perTarget, 'magic', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#52ffda', text: `폭탄 ×${bombPool.length}` });
+        }
+      } else if (caster.champId === 'DA_AkaliKDA19') {
+        // Set 19 K/DA Akali: dash paints line enemies (10% vuln); every 3rd cast ignites all painted foes.
+        const lineDmg = Math.max(1, Math.round([80, 120, 5999][starIdx] * scale));
+        const dashTargets = foes
+          .filter((f) => f.alive)
+          .sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z))
+          .slice(0, 3);
+        if (dashTargets.length > 0) {
+          const far = dashTargets[dashTargets.length - 1];
+          const dx = far.x - caster.x;
+          const dz = far.z - caster.z;
+          const dlen = Math.hypot(dx, dz) || 1;
+          caster.x = Math.max(-6.4, Math.min(6.4, far.x + (dx / dlen) * 0.9));
+          caster.z = Math.max(-6.2, Math.min(6.2, far.z + (dz / dlen) * 0.9));
+          caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+        }
+        for (const dtgt of dashTargets) {
+          this.akaliPainted.add(dtgt.uid);
+          dtgt.armorShredPct = Math.max(dtgt.armorShredPct, 0.1);
+          dtgt.armorShredTimer = Math.max(dtgt.armorShredTimer, 6);
+          dtgt.mrShredPct = Math.max(dtgt.mrShredPct, 0.1);
+          dtgt.mrShredTimer = Math.max(dtgt.mrShredTimer, 6);
+          const dd = this.applyDamage(caster, dtgt, lineDmg, 'physical', { isSkill: true });
+          totalDealt += dd;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: dtgt.x, toZ: dtgt.z, color: '#d96bff', text: `${dd} (페인트)` });
+        }
+        if (caster.spellCastCount % 3 === 0) {
+          const igniteDmg = Math.max(1, Math.round([260, 390, 19497][starIdx] * scale));
+          for (const f of foes) {
+            if (!f.alive || !this.akaliPainted.has(f.uid)) continue;
+            const idmg = this.applyDamage(caster, f, igniteDmg, 'physical', { isSkill: true, crit: true });
+            totalDealt += idmg;
+            this.bridge?.onVfx({ kind: 'spell', fromX: f.x, fromZ: f.z, toX: f.x, toZ: f.z, color: '#ff66ff', text: `${idmg} (점화!)`, isCrit: true });
+          }
+        }
+      } else if (caster.champId === 'DA_Alistar19') {
+        // Set 19 Alistar: missing-HP heal (up to +100%), then AoE knockup/stun within 3 hexes.
+        const missingRatio = 1 - Math.max(0, Math.min(1, caster.hp / Math.max(1, caster.maxHp)));
+        const healAmt = Math.round([285, 320, 2000][starIdx] * scale * (1 + missingRatio));
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const stunDur = [1.5, 1.75, 8][starIdx];
+        const slamDmg = Math.max(1, Math.round([100, 150, 2500][starIdx] * scale));
+        const slamFoes = foes.filter((f) => f.alive && worldDistance(caster.x, caster.z, f.x, f.z) <= 5.2);
+        for (const sf of slamFoes) {
+          this.applyStun(caster, sf, stunDur);
+          totalDealt += this.applyDamage(caster, sf, slamDmg, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#4db3ff', text: `공중 ${stunDur}초!` });
+      } else if (caster.champId === 'DA_Yasuo19') {
+        // Set 19 Yasuo: line thrust; every 3rd cast knocks up target + AoE slam.
+        if (caster.spellCastCount % 3 === 0) {
+          const liftDmg = Math.max(1, Math.round([400, 600, 2500][starIdx] * scale));
+          const slamDmg = Math.max(1, Math.round([210, 315, 2200][starIdx] * scale));
+          this.applyStun(caster, target, 1.25);
+          totalDealt += this.applyDamage(caster, target, liftDmg, 'physical', { isSkill: true, crit: true });
+          const rad = starIdx >= 2 ? 3.8 : 2.2;
+          for (const sf of foes.filter((f) => f.alive && worldDistance(target.x, target.z, f.x, f.z) <= rad)) {
+            totalDealt += this.applyDamage(caster, sf, slamDmg, 'physical', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7cf5ff', text: '최후의 숨결!', isCrit: true });
+        } else {
+          const thrustDmg = Math.max(1, Math.round([180, 270, 1400][starIdx] * scale));
+          const lineFoes = foes
+            .filter((f) => f.alive)
+            .sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z))
+            .slice(0, 2);
+          const ydx = target.x - caster.x;
+          const ydz = target.z - caster.z;
+          const ydlen = Math.hypot(ydx, ydz) || 1;
+          caster.x = Math.max(-6.4, Math.min(6.4, target.x - (ydx / ydlen) * 0.85));
+          caster.z = Math.max(-6.2, Math.min(6.2, target.z - (ydz / ydlen) * 0.85));
+          caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+          for (const lf of lineFoes) {
+            totalDealt += this.applyDamage(caster, lf, thrustDmg, 'physical', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#6ff3ff', text: `${thrustDmg} (돌진)` });
+        }
+      } else if (caster.champId === 'DA_Sett19') {
+        // Set 19 Sett: heal 228/260/311, strike target twice for 49/88/159 physical each.
+        const healAmt = Math.round([228, 260, 311][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const hitDmg = Math.max(1, Math.round([49, 88, 159][starIdx] * scale));
+        for (let i = 0; i < 2; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, hitDmg, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `${hitDmg}×2` });
+      } else if (caster.champId === 'DA_Jinx19') {
+        // Set 19 Jinx: rapidly fires missiles at nearby enemies for 49/74/380 physical damage each.
+        const missileDmg = Math.max(1, Math.round([49, 74, 380][starIdx] * scale));
+        const missileCount = [5, 6, 10][starIdx];
+        const nearPool = foes
+          .filter((f) => f.alive)
+          .sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z));
+        if (nearPool.length > 0) {
+          for (let i = 0; i < missileCount; i++) {
+            const mt = nearPool[i % nearPool.length];
+            if (!mt || !mt.alive) continue;
+            totalDealt += this.applyDamage(caster, mt, missileDmg, 'physical', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#66e3ff', text: `미사일 ×${missileCount}`, spellKind: 'arrow_volley' });
+        }
+      } else if (caster.champId === 'DA_Jhin19') {
+        // Set 19 Jhin: violin hits charm/damage; every 4th cast empowers into a piercing crescendo shot.
+        const isFourth = caster.spellCastCount % 4 === 0;
+        const shotDmg = Math.max(1, Math.round((isFourth ? [94, 141, 848] : [25, 38, 124])[starIdx] * scale));
+        if (isFourth) {
+          let mult = 1;
+          const linePool = foes
+            .filter((f) => f.alive)
+            .sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z))
+            .slice(0, 4);
+          for (const lf of linePool) {
+            totalDealt += this.applyDamage(caster, lf, Math.max(1, Math.round(shotDmg * mult)), 'physical', { isSkill: true, crit: true });
+            mult *= 0.4;
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', text: 'FOUR!', isCrit: true });
+        } else {
+          const jd = this.applyDamage(caster, target, shotDmg, 'physical', { isSkill: true });
+          totalDealt += jd;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd978', text: `${jd} (바이올린)` });
+        }
+      } else if (caster.champId === 'DA_Aphelios19') {
+        const mainDmg = Math.max(1, Math.round([375, 565, 3300][starIdx] * scale));
+        const shardDmg = Math.max(1, Math.round([56, 85, 3300][starIdx] * scale));
+        const close3 = foes.filter((f) => f.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
+        for (const f of close3) totalDealt += this.applyDamage(caster, f, mainDmg, 'physical', { isSkill: true });
+        if (close3.length > 0) {
+          for (let i = 0; i < 16; i++) {
+            const sf = close3[i % close3.length];
+            if (!sf || !sf.alive) continue;
+            totalDealt += this.applyDamage(caster, sf, shardDmg, 'physical', { isSkill: true });
+          }
+        }
+        caster.baseAs *= 1.25;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: '탄환 ×16!', spellKind: 'arrow_volley' });
+      } else if (caster.champId === 'DA_DrMundo19') {
+        const healAmt = Math.round([555, 709, 7212][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const rad = starIdx >= 2 ? 9 : 3.8;
+        const tickDmg = Math.max(1, Math.round([25, 39, 218][starIdx] * 5 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= rad)) {
+          totalDealt += this.applyDamage(caster, f, tickDmg, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#7bd88f', text: `+${healAmt} (대기업)` });
+      } else if (caster.champId === 'DA_Gwen19') {
+        const hitFoes = foes.filter((f) => f.alive && worldDistance(target.x, target.z, f.x, f.z) <= 3.6);
+        const pool = hitFoes.length > 0 ? hitFoes : [target];
+        const flat = Math.max(1, Math.round([90, 135, 4000][starIdx] * scale));
+        const split = Math.max(1, Math.round(([870, 1375, 8000][starIdx] * scale) / pool.length));
+        for (const f of pool) {
+          totalDealt += this.applyDamage(caster, f, flat + split, 'magic', { isSkill: true });
+        }
+        if (pool.length <= 1) caster.mana = Math.min(caster.maxMana, [50, 50, 200][starIdx]);
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#66e3ff', text: '가위질!' });
+      } else if (caster.champId === 'DA_Janna19') {
+        const trig = starIdx >= 2 ? 1 : 4;
+        if (caster.spellCastCount % trig === 0) {
+          const gale = Math.max(1, Math.round([1950, 3000, 9000][starIdx] * scale));
+          for (const f of foes.filter((x) => x.alive)) {
+            totalDealt += this.applyDamage(caster, f, gale, 'magic', { isSkill: true, crit: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#9ff8ff', text: '천상의 돌풍!', isCrit: true });
+        } else {
+          const dragon = Math.max(1, Math.round([155, 250, 9999][starIdx] * scale));
+          const pool = foes.filter((x) => x.alive).slice(0, 3);
+          for (const f of pool) totalDealt += this.applyDamage(caster, f, dragon, 'magic', { isSkill: true });
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#a8e6cf', text: `천상의 용 ×${pool.length}` });
+        }
+      } else if (caster.champId === 'DA_LeeSin19') {
+        const step = (caster.spellCastCount - 1) % 3;
+        if (step === 0) {
+          const dmg = Math.max(1, Math.round([215, 340, 10560][starIdx] * scale));
+          totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
+          for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 3.6)) {
+            totalDealt += this.applyDamage(caster, f, Math.round(dmg * 0.4), 'physical', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffe066', text: '용의 강타!' });
+        } else if (step === 1) {
+          const dmg = Math.max(1, Math.round([290, 459, 14256][starIdx] * scale));
+          this.applyStun(caster, target, starIdx >= 2 ? 10 : 1);
+          totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
+          for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
+            totalDealt += this.applyDamage(caster, f, Math.round(dmg * 0.5), 'physical', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd24c', text: '폭풍 회전!' });
+        } else {
+          const dmg = Math.max(1, Math.round([484, 765, 23760][starIdx] * scale));
+          totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true, crit: true });
+          if (caster.spellCastCount >= 6) {
+            totalDealt += this.applyDamage(caster, target, dmg * 4, 'true', { isSkill: true, crit: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffae33', text: '천상의 주먹!', isCrit: true });
+        }
+      } else if (caster.champId === 'DA_MissFortune19') {
+        const base = [165, 250, 2245][starIdx] * scale;
+        const pool = foes.filter((x) => x.alive);
+        if (pool.length > 0) {
+          let mult = 1;
+          for (let i = 0; i < 12; i++) {
+            const mt = pool[i % pool.length];
+            if (!mt || !mt.alive) continue;
+            totalDealt += this.applyDamage(caster, mt, Math.max(1, Math.round(base * mult)), 'physical', { isSkill: true });
+            mult = Math.max(0.2, mult * 0.7);
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8a5b', text: '핀볼 ×12!' });
+        }
+      } else if (caster.champId === 'DA_Mordekaiser19') {
+        caster.durability = Math.max(caster.durability, 0.4);
+        caster.lifesteal = Math.max(caster.lifesteal, 0.2);
+        caster.rangeWorld = Math.max(caster.rangeWorld, 3.6);
+        const pullDmg = Math.max(1, Math.round([100, 150, 800][starIdx] * scale));
+        const closest4 = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 4);
+        for (const f of closest4) {
+          const px = caster.x - f.x;
+          const pz = caster.z - f.z;
+          const plen = Math.hypot(px, pz) || 1;
+          f.x = Math.max(-6.4, Math.min(6.4, caster.x - (px / plen) * 1.1));
+          f.z = Math.max(-6.2, Math.min(6.2, caster.z - (pz / plen) * 1.1));
+          totalDealt += this.applyDamage(caster, f, Math.round(pullDmg * 1.25), 'magic', { isSkill: true });
+        }
+        const slam = Math.max(1, Math.round([315, 500, 3000][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, slam, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6036', text: '파멸의 손길!' });
+      } else if (caster.champId === 'DA_Nunu19') {
+        const amp = 1 + Math.min(3, caster.spellCastCount * (starIdx >= 2 ? 2.0 : 0.3));
+        const dmg = Math.max(1, Math.round([120, 180, 1502][starIdx] * scale * amp));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 4.4)) {
+          totalDealt += this.applyDamage(caster, f, dmg, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '디스코 볼!' });
+      } else if (caster.champId === 'DA_Pyke19') {
+        const pdx = target.x - caster.x;
+        const pdz = target.z - caster.z;
+        const plen = Math.hypot(pdx, pdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x + (pdx / plen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z + (pdz / plen) * 0.9));
+        const main = Math.max(1, Math.round([300, 470, 4000][starIdx] * scale));
+        const side = Math.max(1, Math.round([90, 135, 800][starIdx] * scale));
+        const execThreshold = [0.1, 0.1, 0.93][starIdx];
+        totalDealt += this.applyDamage(caster, target, main, 'physical', { isSkill: true });
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 3.4)) {
+          if (f.uid !== target.uid) totalDealt += this.applyDamage(caster, f, side, 'physical', { isSkill: true });
+          if (f.alive && f.hp / Math.max(1, f.maxHp) <= execThreshold) {
+            totalDealt += this.applyDamage(caster, f, f.hp + f.shield + 9999, 'true', { isSkill: true, crit: true });
+          }
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: '처형!', spellKind: 'shadow_strike', isCrit: true });
+      } else if (caster.champId === 'DA_Rakan19') {
+        const rdx = target.x - caster.x;
+        const rdz = target.z - caster.z;
+        const rlen = Math.hypot(rdx, rdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x - (rdx / rlen) * 0.8));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z - (rdz / rlen) * 0.8));
+        const feathers = [8, 8, 32][starIdx];
+        const fDmg = Math.max(1, Math.round([125, 210, 2400][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6);
+        const usePool = pool.length > 0 ? pool : [target];
+        for (let i = 0; i < feathers; i++) {
+          const ft = usePool[i % usePool.length];
+          if (!ft || !ft.alive) continue;
+          totalDealt += this.applyDamage(caster, ft, fDmg, 'magic', { isSkill: true });
+        }
+        for (const f of usePool) this.applyStun(caster, f, 0.9);
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd452', text: `깃털 ×${feathers}` });
+      } else if (caster.champId === 'DA_Rell19') {
+        if (caster.spellCastCount % 2 === 1) {
+          caster.shield += Math.round([650, 800, 2000][starIdx] * scale);
+          const wave = Math.max(1, Math.round([104, 156, 1950][starIdx] * scale));
+          const pool = foes.filter((x) => x.alive).slice(0, 3);
+          for (const f of pool) totalDealt += this.applyDamage(caster, f, wave * 2, 'magic', { isSkill: true });
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#c496ff', text: '리듬 폭주!' });
+        } else {
+          const core = Math.max(1, Math.round([125, 187, 39000][starIdx] * scale));
+          const splitPool = foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 3.6);
+          const usePool = splitPool.length > 0 ? splitPool : [target];
+          const splitDmg = Math.max(1, Math.round(([187, 281, 39000][starIdx] * scale) / usePool.length));
+          totalDealt += this.applyDamage(caster, target, core, 'magic', { isSkill: true, crit: true });
+          for (const f of usePool) totalDealt += this.applyDamage(caster, f, splitDmg, 'magic', { isSkill: true });
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '메탈 포니!' });
+        }
+      } else if (caster.champId === 'DA_Smeech19') {
+        caster.shield += Math.round([200, 300, 40000][starIdx] * scale);
+        const aoe = Math.max(1, Math.round([225, 350, 6600][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.8)) {
+          totalDealt += this.applyDamage(caster, f, aoe, 'physical', { isSkill: true });
+        }
+        const hit = Math.max(1, Math.round([200, 300, 2600][starIdx] * scale));
+        for (let i = 0; i < 4; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, hit, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#f2b84b', text: '상승세!' });
+      } else if (caster.champId === 'DA_Taliyah19') {
+        const surfEvery = starIdx >= 2 ? 1 : 3;
+        if (caster.spellCastCount % surfEvery === 0) {
+          const base = Math.max(1, Math.round([160, 240, 2000][starIdx] * scale));
+          const hpPct = [0.03, 0.04, 0.5][starIdx];
+          for (const f of foes.filter((x) => x.alive).slice(0, 4)) {
+            this.applyStun(caster, f, 0.9);
+            totalDealt += this.applyDamage(caster, f, base + Math.round(f.maxHp * hpPct), 'magic', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36d9d9', text: '관중석 다이빙!' });
+        } else {
+          const rock = Math.max(1, Math.round([200, 300, 2000][starIdx] * scale));
+          for (let i = 0; i < 3; i++) {
+            if (!target.alive) break;
+            totalDealt += this.applyDamage(caster, target, rock, 'magic', { isSkill: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36f0e1', text: '바위 ×3!' });
+        }
+      } else if (caster.champId === 'DA_Teemo19') {
+        const shroom = Math.max(1, Math.round([460, 725, 13337][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 5.2)) {
+          const distHex = Math.min(3, worldDistance(target.x, target.z, f.x, f.z) / 1.8);
+          const falloff = Math.max(0.4, 1 - distHex * 0.2);
+          f.burnTimer = Math.max(f.burnTimer, 6);
+          f.burnDmgPerSec = Math.max(f.burnDmgPerSec, Math.round([85, 130, 1337][starIdx] * scale / 15));
+          totalDealt += this.applyDamage(caster, f, Math.max(1, Math.round(shroom * falloff)), 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '버섯!' });
+      } else if (caster.champId === 'DA_Vi19') {
+        caster.shield += Math.round([300, 400, 2500][starIdx] * scale);
+        const allies = this.combatActors.filter((a) => a.alive && a.team === caster.team && a.uid !== caster.uid).slice(0, starIdx >= 2 ? 10 : 2);
+        const aShield = Math.round([125, 165, 215][starIdx] * scale);
+        for (const al of allies) al.shield += aShield;
+        const punches = starIdx >= 2 ? 12 : 5;
+        const pDmg = Math.max(1, Math.round([130, 200, 1500][starIdx] * scale));
+        for (let i = 0; i < punches; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, pDmg, 'physical', { isSkill: true });
+        }
+        const splash = Math.max(1, Math.round([35, 55, 500][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
+          totalDealt += this.applyDamage(caster, f, splash, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#4cf0ff', text: `후려치기 ×${punches}!` });
+      } else if (caster.champId === 'DA_Vladimir19') {
+        const trig = starIdx >= 2 ? 1 : 5;
+        if (caster.spellCastCount % trig === 0) {
+          const drop = Math.max(1, Math.round([400, 640, 9999][starIdx] * scale));
+          for (const f of foes.filter((x) => x.alive)) {
+            totalDealt += this.applyDamage(caster, f, drop, 'magic', { isSkill: true, crit: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', text: '샹들리에!', isCrit: true });
+        } else {
+          const drain = Math.max(1, Math.round([110, 165, 999][starIdx] * scale));
+          const pool = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
+          for (const f of pool) {
+            totalDealt += this.applyDamage(caster, f, drain, 'magic', { isSkill: true });
+          }
+          showHeal(caster, this.healActor(caster, caster, Math.round(totalDealt * 0.3), false));
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#c43652', text: '오페라의 유령' });
+        }
+      } else if (caster.champId === 'DA_Zeri19') {
+        const zdx = target.x - caster.x;
+        const zdz = target.z - caster.z;
+        caster.x = Math.max(-6.4, Math.min(6.4, caster.x + (Math.random() - 0.5) * 1.4 - Math.sign(zdx) * 0.4));
+        caster.z = Math.max(-6.2, Math.min(6.2, caster.z + (Math.random() - 0.5) * 1.4 - Math.sign(zdz) * 0.4));
+        const laser = Math.max(1, Math.round([155, 235, 1500][starIdx] * scale));
+        target.armorShredPct = Math.max(target.armorShredPct, 0.35);
+        target.armorShredTimer = Math.max(target.armorShredTimer, 4);
+        for (let i = 0; i < 6; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, laser, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#f5d451', text: '레이저 ×6!' });
+      } else if (caster.champId === 'DA_Alune19') {
+        const direct = Math.max(1, Math.round([315, 475, 2250][starIdx] * scale));
+        const d0 = this.applyDamage(caster, target, direct, 'magic', { isSkill: true });
+        totalDealt += d0;
+        const splashPool = foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 3.6);
+        const usePool = splashPool.length > 0 ? splashPool : (target.alive ? [target] : []);
+        if (usePool.length > 0) {
+          const per = Math.max(1, Math.round(([340, 510, 2750][starIdx] * scale) / usePool.length));
+          for (const f of usePool) totalDealt += this.applyDamage(caster, f, per, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff86a4', text: '스포트라이트!' });
+      } else if (caster.champId === 'DA_Aurora19') {
+        const hi = Math.max(1, Math.round([320, 480, 2000][starIdx] * scale));
+        const lo = Math.max(1, Math.round([95, 145, 1500][starIdx] * scale));
+        const byHp = [...foes.filter((x) => x.alive)].sort((a, b) => b.hp - a.hp);
+        byHp.forEach((f, idx) => {
+          totalDealt += this.applyDamage(caster, f, idx < 2 ? hi : lo, 'magic', { isSkill: true });
+        });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#b78cff', text: '경계 폭발!' });
+      } else if (caster.champId === 'DA_Garen19') {
+        const healAmt = Math.round([531, 716, 2905][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const wave = Math.max(1, Math.round([70, 105, 2800][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
+          totalDealt += this.applyDamage(caster, f, wave, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#6ff3ff', text: '진실의 검!' });
+      } else if (caster.champId === 'DA_Graves19') {
+        const gdx = target.x - caster.x;
+        const gdz = target.z - caster.z;
+        const glen = Math.hypot(gdx, gdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x - (gdx / glen) * 1.1));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z - (gdz / glen) * 1.1));
+        const pellet = Math.max(1, Math.round([47, 70, 360][starIdx] * scale));
+        const cone = foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6).slice(0, 3);
+        const useCone = cone.length > 0 ? cone : [target];
+        for (let i = 0; i < 10; i++) {
+          const cf = useCone[i % useCone.length];
+          if (!cf || !cf.alive) continue;
+          totalDealt += this.applyDamage(caster, cf, pellet, 'physical', { isSkill: true });
+        }
+        caster.baseAs *= 1.2;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36d9d9', text: '산탄 ×10!' });
+      } else if (caster.champId === 'DA_Kayle19') {
+        caster.rangeWorld = Math.max(caster.rangeWorld, 12);
+        caster.baseAs *= 1.15;
+        const swordAoe = Math.max(1, Math.round([180, 270, 2000][starIdx] * scale));
+        const bonus = Math.max(1, Math.round([45, 68, 480][starIdx] * 3 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 3.6)) {
+          totalDealt += this.applyDamage(caster, f, swordAoe, 'magic', { isSkill: true });
+        }
+        totalDealt += this.applyDamage(caster, target, bonus, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd452', text: '검의 심판!' });
+      } else if (caster.champId === 'DA_Leona19') {
+        caster.shield += Math.round([625, 775, 2000][starIdx] * scale);
+        const beams = starIdx >= 2 ? 25 : 7;
+        const bDmg = Math.max(1, Math.round([50, 75, 1500][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z));
+        if (pool.length > 0) {
+          for (let i = 0; i < beams; i++) {
+            const lf = pool[i % pool.length];
+            if (!lf || !lf.alive) continue;
+            lf.mrShredPct = Math.max(lf.mrShredPct, 0.15);
+            lf.mrShredTimer = Math.max(lf.mrShredTimer, 4);
+            totalDealt += this.applyDamage(caster, lf, bDmg, 'magic', { isSkill: true });
+          }
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: `레이저 ×${beams}` });
+      } else if (caster.champId === 'DA_Locke19') {
+        const spike = Math.max(1, Math.round([15, 22, 400][starIdx] * scale));
+        const farFoe = [...foes.filter((x) => x.alive)].sort((a, b) => worldDistance(caster.x, caster.z, b.x, b.z) - worldDistance(caster.x, caster.z, a.x, a.z))[0] ?? target;
+        for (let i = 0; i < 3; i++) totalDealt += this.applyDamage(caster, farFoe, spike, 'magic', { isSkill: true });
+        const fdx = farFoe.x - caster.x;
+        const fdz = farFoe.z - caster.z;
+        const flen = Math.hypot(fdx, fdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, farFoe.x - (fdx / flen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, farFoe.z - (fdz / flen) * 0.9));
+        const fin = Math.max(1, Math.round([125, 185, 2500][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, farFoe, fin, 'magic', { isSkill: true, crit: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: farFoe.x, toZ: farFoe.z, color: '#ff4f4f', text: '죄악 추적!', spellKind: 'shadow_strike' });
+      } else if (caster.champId === 'DA_Mel19') {
+        const bolts = starIdx >= 2 ? 60 : 30;
+        const bDmg = Math.max(1, Math.round([19, 29, 200][starIdx] * scale));
+        const close3 = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
+        if (close3.length > 0) {
+          for (let i = 0; i < bolts; i++) {
+            const mf = close3[i % close3.length];
+            if (!mf || !mf.alive) continue;
+            totalDealt += this.applyDamage(caster, mf, bDmg, 'magic', { isSkill: true });
+          }
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#c496ff', text: `블루스 ×${bolts}` });
+      } else if (caster.champId === 'DA_Shyvana19') {
+        caster.shield += Math.round([450, 580, 1324][starIdx] * scale);
+        if (caster.hp / Math.max(1, caster.maxHp) <= (starIdx >= 2 ? 0.95 : 0.7)) {
+          const breath = Math.max(1, Math.round([100, 150, 3000][starIdx] * scale));
+          for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.6)) {
+            totalDealt += this.applyDamage(caster, f, breath, 'magic', { isSkill: true });
+          }
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#66e3ff', text: '드래곤의 힘!' });
+      } else if (caster.champId === 'DA_Thresh19') {
+        const healAmt = Math.round([320, 440, 2000][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        caster.durability = Math.max(caster.durability, 0.15);
+        const drain = Math.max(1, Math.round([50, 75, 1000][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
+        for (const f of pool) {
+          totalDealt += this.applyDamage(caster, f, drain, 'magic', { isSkill: true });
+          showHeal(caster, this.healActor(caster, caster, drain, false));
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7bd88f', text: '어둠의 통로' });
+      } else if (caster.champId === 'DA_Vayne19') {
+        caster.durability = Math.max(caster.durability, 0.35);
+        const phys = Math.max(1, Math.round([175, 265, 2400][starIdx] * scale));
+        const pct = [0.015, 0.025, 0.2][starIdx];
+        for (let i = 0; i < 3; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, phys, 'physical', { isSkill: true });
+          totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round(target.maxHp * pct)), 'true', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff4f4f', text: '암흑의 시간 ×3!' });
+      } else if (caster.champId === 'DA_Wukong19') {
+        const healAmt = Math.round([508, 694, 2350][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const cloneDmg = Math.max(1, Math.round([30, 45, 2500][starIdx] * scale));
+        const hitPool = foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.8);
+        for (const f of hitPool) {
+          totalDealt += this.applyDamage(caster, f, cloneDmg * 2, 'physical', { isSkill: true });
+          caster.baseArmor += 5;
+          caster.baseMr += 5;
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd452', text: '분신 ×6!' });
+      } else if (caster.champId === 'DA_Xayah19') {
+        const feathers = starIdx >= 2 ? 60 : 30;
+        const fDmg = Math.max(1, Math.round([26, 40, 166][starIdx] * scale));
+        target.armorShredPct = Math.max(target.armorShredPct, 0.25);
+        target.armorShredTimer = Math.max(target.armorShredTimer, 4);
+        for (let i = 0; i < feathers; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, fDmg, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd86b', text: `깃털 ×${feathers}!` });
+      } else if (caster.champId === 'DA_Yone19') {
+        const strikes = starIdx >= 2 ? 30 : 10;
+        const sDmg = Math.max(1, Math.round([42, 63, 350][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 3);
+        if (pool.length > 0) {
+          for (let i = 0; i < strikes; i++) {
+            const yf = pool[i % pool.length];
+            if (!yf || !yf.alive) continue;
+            totalDealt += this.applyDamage(caster, yf, sDmg, 'physical', { isSkill: true });
+          }
+        }
+        const cleave = Math.max(1, Math.round([235, 350, 1500][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, cleave, 'physical', { isSkill: true, crit: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `양면 ×${strikes}!` });
+      } else if (caster.champId === 'DA_Yorick19') {
+        const healAmt = Math.round([579, 752, 2337][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const finalDmg = Math.max(1, Math.round([100, 150, 2400][starIdx] * scale));
+        const dot = Math.max(1, Math.round([25, 40, 1250][starIdx] * 3 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.8)) {
+          totalDealt += this.applyDamage(caster, f, finalDmg + dot, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6036', text: '죽음의 춤!' });
+      } else if (caster.champId === 'DA_Yuumi19') {
+        const disc = Math.max(1, Math.round([195, 295, 1500][starIdx] * scale));
+        target.mrShredPct = Math.max(target.mrShredPct, 0.2);
+        target.mrShredTimer = Math.max(target.mrShredTimer, 4);
+        totalDealt += this.applyDamage(caster, target, disc, 'magic', { isSkill: true });
+        if (caster.spellCastCount % 4 === 0) {
+          const collapse = Math.round(disc * 1.6);
+          for (const f of foes.filter((x) => x.alive).slice(0, 4)) {
+            totalDealt += this.applyDamage(caster, f, Math.round(collapse / 4), 'magic', { isSkill: true, crit: true });
+          }
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '디스크 붕괴!' });
+        } else {
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7a8bff', text: `${disc} (디스크)` });
+        }
+      } else if (caster.champId === 'DA_Zac19') {
+        caster.durability = Math.max(caster.durability, starIdx >= 2 ? 0.5 : 0.15);
+        const healAmt = Math.round([631, 806, 3005][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const zdx = target.x - caster.x;
+        const zdz = target.z - caster.z;
+        const zlen = Math.hypot(zdx, zdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x - (zdx / zlen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z - (zdz / zlen) * 0.9));
+        const smash = Math.max(1, Math.round([250, 375, 3500][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.8)) {
+          this.applyStun(caster, f, 0.9);
+          totalDealt += this.applyDamage(caster, f, smash, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36f0e1', text: '대포알!' });
+      } else if (caster.champId === 'DA_Amumu19') {
+        const healAmt = Math.round([450, 575, 725][starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const stunDur = [1.25, 1.5, 1.75][starIdx];
+        const dmg = Math.max(1, Math.round([100, 150, 240][starIdx] * scale));
+        const near4 = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 4);
+        for (const f of near4) {
+          this.applyStun(caster, f, stunDur);
+          totalDealt += this.applyDamage(caster, f, dmg, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7bd88f', text: `붕대 ×${near4.length}` });
+      } else if (caster.champId === 'DA_Bard19') {
+        let mult = 1;
+        const base = [265, 400, 690][starIdx] * scale;
+        const line = foes.filter((x) => x.alive).sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z)).slice(0, 4);
+        for (const f of line) {
+          totalDealt += this.applyDamage(caster, f, Math.max(1, Math.round(base * mult)), 'magic', { isSkill: true });
+          mult = Math.max(0.25, mult * 0.7);
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#f2b84b', text: '정령 무리!' });
+      } else if (caster.champId === 'DA_Braum19') {
+        caster.shield += Math.round([385, 523, 731][starIdx] * scale);
+        const dmg = Math.max(1, Math.round([120, 180, 300][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          this.applyStun(caster, f, 1.5);
+          totalDealt += this.applyDamage(caster, f, dmg, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#7a8bff', text: '리듬 강타!' });
+      } else if (caster.champId === 'DA_Briar19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([80, 120, 160][starIdx] * scale), false));
+        const farFoe = [...foes.filter((x) => x.alive)].sort((a, b) => worldDistance(caster.x, caster.z, b.x, b.z) - worldDistance(caster.x, caster.z, a.x, a.z))[0] ?? target;
+        const bdx = farFoe.x - caster.x;
+        const bdz = farFoe.z - caster.z;
+        const blen = Math.hypot(bdx, bdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, farFoe.x - (bdx / blen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, farFoe.z - (bdz / blen) * 0.9));
+        const land = Math.max(1, Math.round([95, 145, 230][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, land, 'physical', { isSkill: true });
+        }
+        const cleave = Math.max(1, Math.round([80, 120, 190][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, farFoe, cleave * 2, 'physical', { isSkill: true });
+        caster.baseAs *= 1.25;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: farFoe.x, toZ: farFoe.z, color: '#ff5268', text: '식욕 폭발!', spellKind: 'shadow_strike' });
+      } else if (caster.champId === 'DA_Draven19') {
+        const direct = Math.max(1, Math.round([155, 235, 370][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, direct, 'physical', { isSkill: true });
+        const spinPool = foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.4);
+        if (spinPool.length > 0) {
+          const per = Math.max(1, Math.round(([140, 215, 335][starIdx] * 2 * scale) / spinPool.length));
+          for (const f of spinPool) totalDealt += this.applyDamage(caster, f, per, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd452', text: '빙글빙글!' });
+      } else if (caster.champId === 'DA_Ekko19') {
+        const healAmt = Math.round([125, 150, 200][starIdx] * scale + caster.maxHp * 0.14);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const slam = Math.max(1, Math.round([230, 345, 675][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, slam, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: '시간 되돌리기!' });
+      } else if (caster.champId === 'DA_Evelynn19') {
+        const edx = target.x - caster.x;
+        const edz = target.z - caster.z;
+        const elen = Math.hypot(edx, edz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x + (edx / elen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z + (edz / elen) * 0.9));
+        target.mrShredPct = Math.max(target.mrShredPct, 0.4);
+        target.mrShredTimer = Math.max(target.mrShredTimer, 4);
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([230, 345, 550][starIdx] * scale)), 'magic', { isSkill: true });
+        const arc = Math.max(1, Math.round([90, 135, 215][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.8)) {
+          totalDealt += this.applyDamage(caster, f, arc, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '악당!', spellKind: 'shadow_strike' });
+      } else if (caster.champId === 'DA_Galio19') {
+        caster.shield += Math.round([410, 548, 906][starIdx] * scale);
+        const topFoe = [...foes.filter((x) => x.alive)].sort((a, b) => (b.lastSpellDamage - a.lastSpellDamage) || (b.ad - a.ad))[0] ?? target;
+        this.applyStun(caster, topFoe, 1.0);
+        totalDealt += this.applyDamage(caster, topFoe, Math.max(1, Math.round([120, 180, 300][starIdx] * scale)), 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: topFoe.x, toZ: topFoe.z, color: '#e6c57a', text: '몰아치는 폭풍!' });
+      } else if (caster.champId === 'DA_Kaisa19') {
+        caster.baseAs *= 1.15;
+        const volley = Math.max(1, Math.round([41, 62, 100][starIdx] * scale));
+        for (let i = 0; i < 3; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, volley, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '총알 ×3!', spellKind: 'arrow_volley' });
+      } else if (caster.champId === 'DA_KSante19') {
+        caster.shield += Math.round([550, 650, 800][starIdx] * scale);
+        const kdx = target.x - caster.x;
+        const kdz = target.z - caster.z;
+        const klen = Math.hypot(kdx, kdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x - (kdx / klen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z - (kdz / klen) * 0.9));
+        this.applyStun(caster, target, 1.25);
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([150, 225, 360][starIdx] * scale)), 'physical', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: '안방 습격!' });
+      } else if (caster.champId === 'DA_Malzahar19') {
+        const beam = Math.max(1, Math.round([275, 415, 660][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, beam, 'magic', { isSkill: true });
+        const pulse = Math.max(1, Math.round([36, 54, 86][starIdx] * 4 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.4)) {
+          f.mrShredPct = Math.max(f.mrShredPct, 0.3);
+          f.mrShredTimer = Math.max(f.mrShredTimer, 4);
+          totalDealt += this.applyDamage(caster, f, pulse, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#b87dff', text: '불협화음!' });
+      } else if (caster.champId === 'DA_Senna19') {
+        const marked = caster.spellCastCount % 2 === 0;
+        const dmg = Math.max(1, Math.round((marked ? [300, 450, 765] : [200, 300, 510])[starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true, crit: marked });
+        if (marked) caster.dmgAmp += 0.08;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: marked ? '표식 폭발!' : `${dmg}` });
+      } else if (caster.champId === 'DA_Swain19') {
+        if (caster.spellCastCount === 1) {
+          const hpBonus = [220, 275, 400][starIdx];
+          caster.maxHp += hpBonus;
+          caster.hp += hpBonus;
+        } else {
+          showHeal(caster, this.healActor(caster, caster, Math.round([275, 350, 475][starIdx] * scale), false));
+        }
+        const aura = Math.max(1, Math.round(([20, 30, 48][starIdx] + (caster.spellCastCount - 1) * [5, 8, 12][starIdx]) * 2 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, aura, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#f04c4c', text: '악마 형상!' });
+      } else if (caster.champId === 'DA_Syndra19') {
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([350, 525, 850][starIdx] * scale)), 'magic', { isSkill: true });
+        const bounce = foes.filter((x) => x.alive && x.uid !== target.uid).sort((a, b) => a.items.length - b.items.length)[0];
+        if (bounce) totalDealt += this.applyDamage(caster, bounce, Math.max(1, Math.round([110, 165, 265][starIdx] * scale)), 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36d9d9', text: '강서브!' });
+      } else if (caster.champId === 'DA_Tibbers19') {
+        caster.shield += Math.round([550, 650, 800][starIdx] * scale);
+        if (caster.hp / Math.max(1, caster.maxHp) <= 0.3) {
+          const hpB = [300, 500, 800][starIdx];
+          caster.maxHp += hpB;
+          caster.hp += hpB;
+          caster.baseAs *= 1.3;
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff6b3d', text: '소녀의 단짝!' });
+      } else if (caster.champId === 'DA_Viego19') {
+        const swordDmg = Math.max(1, Math.round([29, 45, 70][starIdx] * scale));
+        for (let i = 0; i < 10; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, swordDmg, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6036', text: '검 ×10!' });
+      } else if (caster.champId === 'DA_Annie19') {
+        caster.shield += Math.round([325, 375, 525][starIdx] * scale);
+        const cone = Math.max(1, Math.round([80, 120, 180][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.2)) {
+          f.burnTimer = Math.max(f.burnTimer, 4);
+          f.woundTimer = Math.max(f.woundTimer, 4);
+          totalDealt += this.applyDamage(caster, f, cone, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6b3d', text: '불꽃!' });
+      } else if (caster.champId === 'DA_Ashe19') {
+        caster.baseAs *= 1.15;
+        const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * scale));
+        for (let i = 0; i < 6; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, arrow, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#36d9d9', text: '샷샷샷!', spellKind: 'arrow_volley' });
+      } else if (caster.champId === 'DA_Camille19') {
+        const kick = Math.max(1, Math.round([240, 360, 585][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, kick, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff4f4f', text: '갈고리 발차기!' });
+      } else if (caster.champId === 'DA_Elise19') {
+        const healAmt = Math.round((caster.spellCastCount === 1 ? [280, 330, 400] : [230, 300, 350])[starIdx] * scale);
+        showHeal(caster, this.healActor(caster, caster, healAmt, false));
+        const topFoe = [...foes.filter((x) => x.alive)].sort((a, b) => (b.lastSpellDamage - a.lastSpellDamage) || (b.ad - a.ad))[0] ?? target;
+        this.applyStun(caster, topFoe, 1.5);
+        totalDealt += this.applyDamage(caster, topFoe, Math.max(1, Math.round([90, 135, 200][starIdx] * scale)), 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: topFoe.x, toZ: topFoe.z, color: '#66e3ff', text: '고치!' });
+      } else if (caster.champId === 'DA_Ezreal19') {
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([230, 345, 530][starIdx] * scale)), 'physical', { isSkill: true });
+        const rad = caster.spellCastCount % 3 === 0 ? 3.6 : 2.2;
+        const spl = Math.max(1, Math.round([76, 114, 175][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= rad)) {
+          totalDealt += this.applyDamage(caster, f, spl, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: '탄환 깨물기!' });
+      } else if (caster.champId === 'DA_Gnar19') {
+        caster.baseAs *= 1.09;
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([120, 180, 270][starIdx] * scale)), 'physical', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff9447', text: '단단한 바위!' });
+      } else if (caster.champId === 'DA_Gragas19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([79, 100, 136][starIdx] * 3 * scale), false));
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([117, 183, 285][starIdx] * scale)), 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '팬클럽!' });
+      } else if (caster.champId === 'DA_Illaoi19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([300, 350, 550][starIdx] * scale), false));
+        const slam = Math.max(1, Math.round([120, 180, 270][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
+          totalDealt += this.applyDamage(caster, f, slam, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#7a8bff', text: '저작권료!' });
+      } else if (caster.champId === 'DA_Jax19') {
+        const jDmg = this.applyDamage(caster, target, Math.max(1, Math.round([200, 300, 480][starIdx] * scale)), 'magic', { isSkill: true });
+        totalDealt += jDmg;
+        showHeal(caster, this.healActor(caster, caster, Math.round(jDmg * 0.2), false));
+        caster.baseAs *= 1.1;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#4cf0ff', text: '즉시 분쇄!' });
+      } else if (caster.champId === 'DA_Karthus19') {
+        const dmg = Math.max(1, Math.round([440, 660, 1000][starIdx] * scale));
+        totalDealt += this.applyDamage(caster, target, dmg, 'magic', { isSkill: true });
+        if (!target.alive) {
+          const next = foes.find((x) => x.alive);
+          if (next) totalDealt += this.applyDamage(caster, next, Math.round(dmg * 0.7), 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#52b8ff', text: '진혼곡!' });
+      } else if (caster.champId === 'DA_Katarina19') {
+        const spin = Math.max(1, Math.round([120, 180, 285][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, spin, 'magic', { isSkill: true });
+        }
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([240, 360, 610][starIdx] * scale)), 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', text: '칼날 소나타!' });
+      } else if (caster.champId === 'DA_Kayn19') {
+        const kdx = target.x - caster.x;
+        const kdz = target.z - caster.z;
+        const klen = Math.hypot(kdx, kdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x + (kdx / klen) * 0.9));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z + (kdz / klen) * 0.9));
+        const sweep = Math.max(1, Math.round([120, 185, 285][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.2)) {
+          totalDealt += this.applyDamage(caster, f, sweep, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: '밤의 그림자!', spellKind: 'shadow_strike' });
+      } else if (caster.champId === 'DA_Kennen19') {
+        const zap = Math.max(1, Math.round([12, 18, 30][starIdx] * 3 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, zap, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#34f2c3', text: '감전!' });
+      } else if (caster.champId === 'DA_Kobuko19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([42, 58, 83][starIdx] * 4 * scale), false));
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff8be6', text: '고조!' });
+      } else if (caster.champId === 'DA_Lillia19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([305, 375, 575][starIdx] * scale), false));
+        const slam = Math.max(1, Math.round([120, 180, 270][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
+          totalDealt += this.applyDamage(caster, f, slam, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '릴리아!' });
+      } else if (caster.champId === 'DA_Lucian19') {
+        caster.x = Math.max(-6.4, Math.min(6.4, caster.x + (Math.random() - 0.5) * 1.4));
+        caster.z = Math.max(-6.2, Math.min(6.2, caster.z + (Math.random() - 0.5) * 1.4));
+        const shot = Math.max(1, Math.round([98, 147, 223][starIdx] * scale));
+        for (let i = 0; i < 2; i++) totalDealt += this.applyDamage(caster, target, shot, 'physical', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff86a4', text: '2연발!' });
+      } else if (caster.champId === 'DA_Lulu19') {
+        const ally = this.combatActors.filter((a) => a.alive && a.team === caster.team).sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp))[0] ?? caster;
+        if (caster.spellCastCount % 2 === 1) {
+          ally.baseAs *= 1.25;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: ally.x, toZ: ally.z, color: '#ff8be6', text: '변덕쟁이!' });
+        } else {
+          const hpB = Math.round([175, 260, 395][starIdx] * scale);
+          ally.maxHp += hpB;
+          ally.hp += hpB;
+          this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: ally.x, toZ: ally.z, color: '#7bd88f', text: '급성장!' });
+        }
+      } else if (caster.champId === 'DA_Lux19') {
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([300, 450, 675][starIdx] * scale)), 'magic', { isSkill: true });
+        const spl = Math.max(1, Math.round([160, 240, 360][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 3.0)) {
+          totalDealt += this.applyDamage(caster, f, spl, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#66e3ff', text: '빛의 광선!' });
+      } else if (caster.champId === 'DA_Nasus19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([100, 130, 225][starIdx] * 2 * scale), false));
+        const aoe = Math.max(1, Math.round([30, 45, 70][starIdx] * 2 * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
+          totalDealt += this.applyDamage(caster, f, aoe, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#e6c57a', text: '성역!' });
+      } else if (caster.champId === 'DA_Neeko19') {
+        const pollen = Math.max(1, Math.round([70, 105, 155][starIdx] * scale));
+        for (let i = 0; i < 3; i++) totalDealt += this.applyDamage(caster, target, pollen, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '꽃가루 ×3!' });
+      } else if (caster.champId === 'DA_Olaf19') {
+        showHeal(caster, this.healActor(caster, caster, Math.round([19, 28, 46][starIdx] * 2 * scale), false));
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round(caster.ad * 1.4)), 'physical', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6036', text: '광전사!' });
+      } else if (caster.champId === 'DA_Qiyana19') {
+        const qdx = target.x - caster.x;
+        const qdz = target.z - caster.z;
+        const qlen = Math.hypot(qdx, qdz) || 1;
+        caster.x = Math.max(-6.4, Math.min(6.4, target.x + (qdx / qlen) * 0.85));
+        caster.z = Math.max(-6.2, Math.min(6.2, target.z + (qdz / qlen) * 0.85));
+        const main = this.applyDamage(caster, target, Math.max(1, Math.round([240, 360, 545][starIdx] * scale)), 'physical', { isSkill: true });
+        totalDealt += main;
+        const side = Math.max(1, Math.round([120, 180, 273][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.6)) {
+          totalDealt += this.applyDamage(caster, f, side, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#34f2c3', text: '재생목록!', spellKind: 'shadow_strike' });
+      } else if (caster.champId === 'DA_RenataGlasc19') {
+        const dot = Math.max(1, Math.round([160, 240, 580][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive).slice(0, 3);
+        pool.forEach((f, idx) => {
+          totalDealt += this.applyDamage(caster, f, idx === 0 ? dot : Math.round(dot * 0.5), 'magic', { isSkill: true });
+        });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', text: '적대적 선율!' });
+      } else if (caster.champId === 'DA_Renekton19') {
+        const hpB = [180, 230, 325][starIdx];
+        caster.maxHp += hpB;
+        caster.hp += hpB;
+        const spin = Math.max(1, Math.round([176, 282, 486][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
+          totalDealt += this.applyDamage(caster, f, spin, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#36f0e1', text: '악어 락!' });
+      } else if (caster.champId === 'DA_Samira19') {
+        const bullet = Math.max(1, Math.round([35, 53, 79][starIdx] * scale));
+        for (let i = 0; i < 10; i++) {
+          if (!target.alive) break;
+          totalDealt += this.applyDamage(caster, target, bullet, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: '탄환 ×10!' });
+      } else if (caster.champId === 'DA_Taric19') {
+        const sh = Math.round([275, 350, 500][starIdx] * scale);
+        for (const al of this.combatActors.filter((a) => a.alive && a.team === caster.team && worldDistance(caster.x, caster.z, a.x, a.z) <= 3.6)) {
+          al.shield += sh;
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#36d9d9', text: '보호막!' });
+      } else if (caster.champId === 'DA_Tristana19') {
+        const bomb = Math.max(1, Math.round([150, 225, 340][starIdx] * scale));
+        const big = Math.max(1, Math.round([300, 450, 680][starIdx] * scale));
+        const pool = foes.filter((x) => x.alive).slice(0, 3);
+        pool.forEach((f, idx) => {
+          totalDealt += this.applyDamage(caster, f, idx === pool.length - 1 ? big : bomb, 'physical', { isSkill: true });
+        });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '헤드뱅어!' });
+      } else if (caster.champId === 'DA_Varus19') {
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([275, 415, 660][starIdx] * scale)), 'physical', { isSkill: true });
+        const adj = Math.max(1, Math.round([138, 208, 330][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
+          totalDealt += this.applyDamage(caster, f, adj, 'physical', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff4f4f', text: '천 발의 화살!', spellKind: 'arrow_volley' });
+      } else if (caster.champId === 'DA_Yunara19') {
+        const orb = Math.max(1, Math.round([17, 26, 40][starIdx] * 3 * scale));
+        totalDealt += this.applyDamage(caster, target, orb, 'physical', { isSkill: true });
+        caster.baseAs *= 1.1;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#66e3ff', text: '영혼 단련!' });
+      } else if (caster.champId === 'DA_Ziggs19') {
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([155, 235, 355][starIdx] * scale)), 'magic', { isSkill: true });
+        const adj = Math.max(1, Math.round([70, 105, 160][starIdx] * scale));
+        for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
+          totalDealt += this.applyDamage(caster, f, adj, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '글ㄹ1터밤!' });
+      } else if (caster.champId === 'DA_Zoe19') {
+        const farFoe = [...foes.filter((x) => x.alive)].sort((a, b) => worldDistance(caster.x, caster.z, b.x, b.z) - worldDistance(caster.x, caster.z, a.x, a.z))[0] ?? target;
+        const dmg = Math.max(1, Math.round([470, 705, 1200][starIdx] * scale));
+        const before = farFoe.hp + farFoe.shield;
+        const dealt = this.applyDamage(caster, farFoe, dmg, 'magic', { isSkill: true });
+        totalDealt += dealt;
+        if (!farFoe.alive && dmg > before) {
+          const overflow = dmg - before;
+          const next = foes.find((x) => x.alive);
+          if (next) totalDealt += this.applyDamage(caster, next, overflow, 'magic', { isSkill: true });
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: farFoe.x, toZ: farFoe.z, color: '#36f0e1', text: '통통볼!' });
+      }
+      caster.lastSpellDamage = totalDealt;
+    }
+    if (!isTwistedFate && !isBespokeSpell && seraForm === null && def.secondaryDamage?.[starIdx] && def.name !== '아리' && def.name !== '소나' && def.name !== 'DA_Nidalee19') {
+      const sec = Math.max(1, Math.round(def.secondaryDamage[starIdx] * scale));
+      const t = targets.find((x) => x.alive) ?? target;
+      if (t.alive) {
+        const sd = this.applyDamage(caster, t, sec, def.damageType, { isSkill: true });
+        totalDealt += sd;
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: t.x, toZ: t.z, color: def.palette.glow, text: `${sd}` });
+      }
+    }
+    caster.lastSpellDamage = totalDealt;
+    // Baron Nashor (One Monster Band): after his first cast, steal 5% of AD/AP/AS/crit from every enemy.
+    if (caster.champId === 'DA_BaronNashor19' && !caster.baronStolen) {
+      caster.baronStolen = true;
+      const victims = this.combatActors.filter((f) => f.alive && f.team !== caster.team);
+      for (const f of victims) {
+        const adSteal = f.baseAd * 0.05;
+        f.baseAd = Math.max(1, f.baseAd - adSteal);
+        caster.baseAd += adSteal;
+        const apSteal = f.baseAp * 0.05;
+        f.baseAp = Math.max(1, f.baseAp - apSteal);
+        caster.baseAp += apSteal;
+        const asSteal = f.baseAs * 0.05;
+        f.baseAs = Math.max(0.1, f.baseAs - asSteal);
+        caster.baseAs += asSteal;
+        const critSteal = Math.min(f.critChance, 0.05);
+        f.critChance -= critSteal;
+        caster.critChance += critSteal;
+        this.refreshActorDerived(f);
+      }
+      this.refreshActorDerived(caster);
+      this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#c084fc', text: '내셔 남작의 노래 — 적 능력치 5% 흡수' });
+    }
+
+    // Jax-style spell damage healing.
+    if (def.abilitySpellHealPct && totalDealt > 0) {
+      showHeal(caster, this.healActor(caster, caster, totalDealt * def.abilitySpellHealPct, false));
+    }
+    // Ionic Spark item active: 150% max mana magic damage to enemies within 2 hexes.
+    if (caster.hasIonicItem) {
+      for (const f of foes) {
+        if (!f.alive) continue;
+        if (hexDistance({ col: caster.col, row: caster.row }, { col: f.col, row: f.row }) > 2) continue;
+        const shock = Math.round(caster.maxMana * 1.5);
+        const sd = this.applyDamage(caster, f, shock, 'magic', { isSkill: true });
+        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: f.x, toZ: f.z, color: '#6fd3ff', text: `${sd} (이온)'` });
+      }
+    }
+    // Radiant Ionic Spark: enemies within 2 hexes that cast a skill take 300% of the mana spent as magic damage.
+    for (const wearer of this.combatActors) {
+      if (!wearer.alive || wearer.team === caster.team || !wearer.items.includes('DA_IonicSparkRadiant')) continue;
+      if (hexDistance({ col: wearer.col, row: wearer.row }, { col: caster.col, row: caster.row }) > 2) continue;
+      const shock = Math.round(caster.maxMana * 3);
+      const sd = this.applyDamage(wearer, caster, shock, 'magic', { isSkill: true });
+      this.bridge?.onVfx({ kind: 'spell', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd} (찬란한 이온)` });
+    }
+    // Hextech Gunblade: heal the lowest-health ally for 20% (Radiant 40%) of spell damage dealt.
+    if (caster.hasGunblade && totalDealt > 0) {
+      const t = lowestAlly();
+      const gunPct = caster.items.includes('DA_HextechGunbladeRadiant') ? 0.4 : 0.2;
+      showHeal(t, this.healActor(caster, t, totalDealt * gunPct, false));
+    }
+    // Prodigy 5 and Classical 4 team heals.
+    if (traitCount('신동') >= 5 && caster.traits.includes('신동')) {
+      const t = lowestAlly();
+      showHeal(t, this.healActor(caster, t, t.maxHp * 0.1, false));
+    }
+    if (traitCount('클래식') >= 4 && caster.traits.includes('클래식')) {
+      const t = lowestAlly();
+      showHeal(t, this.healActor(caster, t, t.maxHp * 0.08, false));
     }
   }
 
-  private applyDamage(
-    attacker: SimCombatActor,
-    target: SimCombatActor,
-    rawAmount: number,
-    isPhysical: boolean,
-  ): number {
-    const resist = isPhysical ? target.armor : target.mr;
-    const mitigation = 100 / (100 + Math.max(0, resist));
-    const bonusTrue = rawAmount * attacker.trueDmgBonus;
-    let dmg = Math.max(5, Math.round(rawAmount * mitigation + bonusTrue));
+  private healActor(source: SimCombatActor | null, target: SimCombatActor, raw: number, showVfx = true): number {
+    if (!target.alive || raw <= 0) return 0;
+    let amt = raw * (1 + (source ? source.healShieldPower : 0));
+    if (target.woundTimer > 0) amt *= 0.67;
+    if (this.overtime) amt *= 0.34;
+    const before = target.hp;
+    const rounded = Math.round(amt);
+    target.hp = Math.min(target.maxHp, target.hp + rounded);
+    const healed = target.hp - before;
+    const overheal = Math.max(0, rounded - healed);
+    if (overheal > 0 && target.excessShieldCap > 0 && target.alive) {
+      const add = Math.min(overheal, Math.max(0, target.excessShieldCap - target.shield));
+      if (add > 0) target.shield += add;
+    }
+    if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += healed;
+    if (healed > 0) {
+      if (source && source.team === 'player' && this.hasHeartsteelQuest() && CHAMPIONS[source.champId]?.traits.includes('HEARTSTEEL')) {
+        this.hsHealed += healed;
+      }
+      if (showVfx) {
+        this.bridge?.onVfx({
+          kind: 'heal',
+          fromX: source ? source.x : target.x,
+          fromZ: source ? source.z : target.z,
+          toX: target.x,
+          toZ: target.z,
+          color: '#64f090',
+          text: `+${healed}`,
+        });
+      }
+    }
+    return healed;
+  }
 
-    target.mana = Math.min(target.maxMana, target.mana + 5);
+  private addShield(source: SimCombatActor | null, target: SimCombatActor, raw: number, label = ''): number {
+    if (!target.alive || raw <= 0) return 0;
+    const amt = Math.round(raw * (1 + (source ? source.healShieldPower : 0)));
+    if (amt <= 0) return 0;
+    target.shield += amt;
+    if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += amt;
+    this.bridge?.onVfx({
+      kind: 'heal',
+      fromX: source ? source.x : target.x,
+      fromZ: source ? source.z : target.z,
+      toX: target.x,
+      toZ: target.z,
+      color: '#7fd7ff',
+      text: label ? `${label} +${amt}` : `+${amt} 보호막`,
+    });
+    return amt;
+  }
 
+  private applyBurn(target: SimCombatActor, pctPerSec: number, wound: boolean, duration = 3): void {
+    if (!target.alive) return;
+    // Mittens: immune to burn, wound and slow effects.
+    if (target.items.includes('DA_Artifact_Mittens')) return;
+    target.burnTimer = Math.max(target.burnTimer, duration);
+    target.burnDmgPerSec = Math.max(target.burnDmgPerSec, target.maxHp * pctPerSec);
+    if (wound) target.woundTimer = Math.max(target.woundTimer, duration);
+  }
+
+  private checkTitansMax(a: SimCombatActor): void {
+    if (a.titansStacks < 25 || a.titansMaxed) return;
+    if (!a.items.includes('DA_TitansResolve_Radiant')) return;
+    a.titansMaxed = true;
+    const bonus = Math.round(a.maxHp * 0.30);
+    a.maxHp += bonus;
+    a.hp += bonus;
+    a.ccImmune = true;
+    this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffb347', text: `거인의 결의 +${bonus} 체력 · 저지 불가` });
+  }
+
+  private applyStun(source: SimCombatActor | null, target: SimCombatActor, duration: number): boolean {
+    if (!target.alive) return false;
+    if (target.invulnTimer > 0) return false;
+    if (target.ccImmune || target.quicksilverTimer > 0 || target.edgeShieldTimer > 0) return false;
+    target.stunTimer = Math.max(target.stunTimer, duration * (this.overtime ? 0.34 : 1));
+    if (source && source.items.includes('DA_Artifact_HorizonFocus')) {
+      this.bridge?.onVfx({ kind: 'spell', fromX: source.x, fromZ: source.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '지평선의 초점' });
+      this.applyDamage(source, target, target.maxHp * 0.3, 'magic', { isSkill: true });
+    }
+    return true;
+  }
+
+  private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    const deadItems = dead.items;
+    // Void Gauntlet: release stored HP as magic damage split among enemies within 4 hexes.
+    if (deadItems.includes('DA_Artifact_VoidGauntlet') && dead.voidStored > 0) {
+      const targets = this.combatActors.filter(
+        (f) =>
+          f.alive &&
+          f.team !== dead.team &&
+          hexDistance({ col: dead.col, row: dead.row }, { col: f.col, row: f.row }) <= 4,
+      );
+      if (targets.length > 0) {
+        const each = dead.voidStored / targets.length;
+        this.bridge?.onVfx({ kind: 'spell', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#b58cff', text: `공허 폭발 ${Math.round(dead.voidStored)}` });
+        // applyDamage requires a living attacker; briefly revive with lifesteal suppressed so the burst can resolve.
+        dead.alive = true;
+        const savedLifesteal = dead.lifesteal;
+        dead.lifesteal = 0;
+        for (const f of targets) this.applyDamage(dead, f, each, 'magic', { isSkill: true });
+        dead.lifesteal = savedLifesteal;
+        dead.alive = false;
+      }
+    }
+    if (deadItems.includes('DA_Artifact_CappaJuice')) {
+      dead.cappaHats = Math.floor(dead.cappaHats * 0.8);
+    }
+    // Lightshield Crest: on death, grant its shield to every ally.
+    if (deadItems.includes('DA_Artifact_LightshieldCrest')) {
+      for (const ally of this.combatActors) {
+        if (ally.alive && ally.team === dead.team) this.addShield(dead, ally, (dead.armor + dead.mr) * 0.7, '라이트실드');
+      }
+    }
+    // Eternal Pact: bonded ally dies -> wearer gains 10 mana regen and 40% AP.
+    for (const w of this.combatActors) {
+      if (w.alive && w.items.includes('DA_Artifact_EternalPact') && w.bondUid === dead.uid) {
+        w.manaRegen += 10;
+        w.apPct += 0.4;
+        this.refreshActorDerived(w);
+        this.bridge?.onVfx({ kind: 'spell', fromX: w.x, fromZ: w.z, toX: w.x, toZ: w.z, color: '#9f8cff', text: '서약 각성 +40% 주문력' });
+      }
+    }
+    // Takedown participation for the killer's living allies (Cappa Juice, Seeker's Armguard, RFC, Akali Freestyle).
+    if (killer && killer.team !== dead.team) {
+      for (const a of this.combatActors) {
+        if (!a.alive || a.team !== killer.team) continue;
+        if (a.items.includes('DA_Artifact_CappaJuice')) a.cappaHats += 1;
+        if (a.items.includes('DA_Artifact_SeekersArmguard')) {
+          a.seekerStacks += 1;
+          this.refreshActorDerived(a);
+        }
+        if (a.items.includes('DA_Artifact_RapidFireCannon') && a.uid === killer.uid) a.rfcStacks += 1;
+        if (a.champId === 'DA_Akali_TrueDamage19' && a.traits.includes('프리스타일')) {
+          a.akaliCount += 1;
+          if (a.akaliCount >= 4) {
+            a.akaliCount = 0;
+            if (a.team === 'player') {
+              const gain = a.star >= 3 ? 10 : 1;
+              this.playerHp = Math.min(100, this.playerHp + gain);
+              this.showToast(`프리스타일 B면: 처치 관여 4회 → 플레이어 체력 +${gain}`);
+              this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#34f2c3', text: `체력 +${gain}` });
+            }
+          }
+        }
+      }
+    }
+    // Record Executive (Dr. Mundo): player enemy takedown permanently adds +25 max HP.
+    if (dead.team === 'enemy') {
+      const hasMundo = this.combatActors.some((a) => a.team === 'player' && a.champId === 'DA_DrMundo19');
+      if (hasMundo) {
+        this.mundoContractHp += 25;
+        for (const a of this.combatActors) {
+          if (a.alive && a.team === 'player' && a.champId === 'DA_DrMundo19') {
+            a.maxHp += 25;
+            a.baseMaxHp += 25;
+            a.hp += 25;
+          }
+        }
+      }
+    }
+    // Healing Orbs I/II: enemy deaths heal a nearby player ally for 250/575.
+    if (dead.team === 'enemy') {
+      const orbHeal = this.augments.some((a) => a.id === 'DA_HealingOrbsII')
+        ? 575
+        : this.augments.some((a) => a.id === 'DA_HealingOrbsI')
+          ? 250
+          : 0;
+      if (orbHeal > 0) {
+        const living = this.combatActors
+          .filter((a) => a.alive && a.team === 'player')
+          .sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp));
+        const near =
+          living.find((a) => hexDistance({ col: dead.col, row: dead.row }, { col: a.col, row: a.row }) <= 2) ?? living[0];
+        if (near) this.healActor(null, near, orbHeal, true);
+      }
+    }
+  }
+
+  private applyShred(target: SimCombatActor, stat: 'armor' | 'mr', pct: number, duration: number): void {
+    if (!target.alive) return;
+    if (stat === 'armor') {
+      target.armorShredPct = Math.max(target.armorShredPct, pct);
+      target.armorShredTimer = Math.max(target.armorShredTimer, duration);
+    } else {
+      target.mrShredPct = Math.max(target.mrShredPct, pct);
+      target.mrShredTimer = Math.max(target.mrShredTimer, duration);
+    }
+    this.refreshActorDerived(target);
+  }
+
+  private dealRawDamage(target: SimCombatActor, raw: number, _damageType: 'physical' | 'magic' | 'true' = 'true'): void {
+    if (!target.alive) return;
+    if (target.invulnTimer > 0) return;
+    let dmg = Math.max(1, Math.round(raw));
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, dmg);
       target.shield -= absorbed;
       dmg -= absorbed;
     }
-    target.hp -= dmg;
-
-    if (attacker.lifesteal > 0 && dmg > 0) {
-      attacker.hp = Math.min(attacker.maxHp, attacker.hp + Math.round(dmg * attacker.lifesteal));
-    }
-
+    if (dmg > 0) target.hp -= dmg;
+    if (target.team === 'player') this.combatTaken += Math.max(0, Math.round(raw));
     if (target.hp <= 0) {
       target.hp = 0;
       target.alive = false;
@@ -1352,15 +6400,553 @@ export class TftGameEngine {
         toZ: target.z,
         color: target.team === 'player' ? '#0ac8b9' : '#e05252',
       });
+      this.handleUnitDeath(target, null);
     }
-    return Math.round(rawAmount * mitigation + bonusTrue);
+  }
+
+  private recordCollabHit(actor: SimCombatActor): void {
+    if (!actor.alive || !actor.traits.includes('콜라보')) return;
+    const traits = actor.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    const collabCount = traits.find((t) => t.id === '콜라보')?.count ?? 0;
+    if (collabCount < 3 && actor.champId !== 'DA_Sona19') return;
+    actor.collabHits += 1;
+    if (actor.collabHits % 8 === 0) {
+      this.teamCollabHits[actor.team] += 1;
+      if (!actor.collabInspired) {
+        actor.collabInspired = true;
+        const bonus = collabCount >= 5 ? 0.22 : 0.12;
+        actor.adPct += bonus;
+        actor.apPct += bonus;
+        this.refreshActorDerived(actor);
+        this.bridge?.onVfx({ kind: 'spell', fromX: actor.x, fromZ: actor.z, toX: actor.x, toZ: actor.z, color: '#9ff8ff', text: '영감!' });
+      }
+      if (actor.team === 'player') {
+        this.collabInspirationRewardCounter += 1;
+        if (this.collabInspirationRewardCounter >= 7) {
+          this.collabInspirationRewardCounter = 0;
+          const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+            const c = CHAMPIONS[id];
+            return c && (c.traits.includes('콜라보') || c.cost === 2 || c.cost === 3);
+          });
+          const picked = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+          if (picked && this.addUnitToRoster(picked)) {
+            this.showToast(`콜라보 영감 7회 보상: ${CHAMPIONS[picked]?.name ?? picked} 획득!`);
+          }
+        }
+      }
+    }
+  }
+
+  private applyDamage(
+    attacker: SimCombatActor,
+    target: SimCombatActor,
+    rawAmount: number,
+    damageType: 'physical' | 'magic' | 'true',
+    opts: { isBasic?: boolean; isSkill?: boolean; crit?: boolean } = {},
+  ): number {
+    if (!target.alive || !attacker.alive) return 0;
+    if (target.invulnTimer > 0) return 0;
+    rawAmount *= attacker.outgoingScale;
+    const resist = damageType === 'physical' ? target.armor : damageType === 'magic' ? target.mr : 0;
+    let dmg = rawAmount * (100 / (100 + Math.max(0, resist)));
+    const missing = 1 - target.hp / Math.max(1, target.maxHp);
+    let dur = target.durability + target.juggExtra * missing;
+    if (opts.isSkill) {
+      dur += target.skillDurability;
+      // R&B: all allies take 6% less damage from skills (already in skillDurability).
+    }
+    if (opts.isBasic && target.hasBramble) dur += target.items.includes('DA_BrambleVestRadiant') ? 0.10 : 0.08;
+    if (target.items.includes('DA_SteadfastHeartRadiant')) dur += missing <= 0.5 ? 0.30 : 0.10;
+    dur = Math.max(0, Math.min(0.92, dur));
+    dmg *= 1 - dur;
+    let amp = attacker.dmgAmp + (attacker.hasStrikers ? attacker.strikersStacks * (attacker.items.includes('DA_StrikersFlailRadiant') ? 0.10 : 0.05) : 0);
+    if (attacker.hasGiantSlayer && target.maxHp >= 1600) {
+      amp += attacker.items.includes('DA_GiantSlayer_Radiant') ? 0.30 : 0.15;
+    }
+    dmg *= 1 + amp;
+    if (attacker.trueDmgBonus > 0 && damageType !== 'true') dmg *= 1 + attacker.trueDmgBonus;
+    // Death's Defiance: 50% of incoming damage is deferred over 4 seconds (non-lethal).
+    if (target.items.includes('DA_Artifact_DeathsDefiance')) {
+      const delayed = dmg * 0.5;
+      target.delayedDmg += delayed;
+      dmg *= 0.5;
+    }
+    const finalDmg = Math.max(1, Math.round(dmg));
+    const hpBeforeHit = target.hp;
+
+    const manaFromHit = target.hasAdaptiveHelm
+      ? Math.round(5 * (target.items.includes('DA_AdaptiveHelm_Radiant') ? 1.3 : 1.15))
+      : 5;
+    target.mana = Math.min(target.maxMana, target.mana + manaFromHit);
+    // Mogul's Mail: gain armor/MR/max HP when hit (max 35 stacks).
+    if (target.items.includes('DA_Artifact_MogulsMail') && target.mogulStacks < 35) {
+      target.mogulStacks += 1;
+      target.maxHp += 3;
+      target.hp += 3;
+      target.baseArmor += 1;
+      target.baseMr += 1;
+      if (target.mogulStacks === 35 && target.team === 'player') {
+        this.gold += 1;
+        this.bridge?.onVfx({ kind: 'hit', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '거물의 갑옷 완성 +1G' });
+      }
+    }
+    // Titans Resolve stacks when taking damage too.
+    if (target.hasTitans) {
+      target.titansStacks = Math.min(25, target.titansStacks + 1);
+      this.checkTitansMax(target);
+    }
+
+    let remaining = finalDmg;
+    // R&B (2): Mel redirects 70% of incoming damage directly to alive ally Rell (no recursion).
+    const defTraits = target.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    const defRnb = defTraits.find((t) => t.id === 'R&B')?.count ?? 0;
+    if (defRnb >= 2 && target.champId === 'DA_Mel19' && remaining > 0) {
+      const rell = this.combatActors.find((a) => a.alive && a.team === target.team && a.champId === 'DA_Rell19');
+      if (rell) {
+        const redirected = Math.round(remaining * 0.7);
+        remaining = Math.max(0, remaining - redirected);
+        rell.hp -= redirected;
+        if (rell.hp <= 0 && rell.alive) {
+          rell.hp = 0;
+          rell.alive = false;
+          this.bridge?.onVfx({ kind: 'death', fromX: rell.x, fromZ: rell.z, toX: rell.x, toZ: rell.z, color: rell.team === 'player' ? '#0ac8b9' : '#e05252' });
+          this.handleUnitDeath(rell, attacker);
+        }
+      }
+    }
+    let absorbed = 0;
+    if (target.shield > 0) {
+      absorbed = Math.min(target.shield, remaining);
+      target.shield -= absorbed;
+      remaining -= absorbed;
+      if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += absorbed;
+      // Forbidden Idol: 50% of absorbed shield converts into permanent max HP for this combat.
+      if (target.items.includes('DA_Artifact_ForbiddenIdol') && absorbed > 0) {
+        const bonus = Math.round(absorbed * 0.5);
+        target.maxHp += bonus;
+        target.hp += bonus;
+      }
+    }
+    const hpDmg = Math.max(0, Math.min(target.hp, remaining));
+    const overkill = Math.max(0, remaining - hpBeforeHit);
+    target.hp -= remaining;
+    const dealt = absorbed + hpDmg;
+    if (attacker.team === 'player') {
+      this.combatDealt += dealt;
+      this.combatDamageByUid.set(attacker.uid, (this.combatDamageByUid.get(attacker.uid) ?? 0) + dealt);
+      if (this.hasHeartsteelQuest() && attacker.traits.includes('HEARTSTEEL')) this.heartsteelDamageDealt += dealt;
+    }
+    if (target.team === 'player') {
+      this.combatTaken += dealt;
+      if (this.hasHeartsteelQuest() && target.traits.includes('HEARTSTEEL')) this.hsMitigated += dealt;
+    }
+    if (dealt > 0) {
+      // Collab (3/5) & Sona unlock: every 8 hits dealt or taken triggers Inspiration.
+      this.recordCollabHit(attacker);
+      this.recordCollabHit(target);
+      // R&B (2): Rell heals for 25% of damage dealt by Mel.
+      const atkTraits = attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+      if ((atkTraits.find((t) => t.id === 'R&B')?.count ?? 0) >= 2 && attacker.champId === 'DA_Mel19') {
+        const rell = this.combatActors.find((a) => a.alive && a.team === attacker.team && a.champId === 'DA_Rell19');
+        if (rell) this.healActor(attacker, rell, dealt * 0.25, false);
+      }
+      // Tango: Twisted Fate and his partner burn 1% max HP per second and apply 33% Wound for 3 seconds.
+      if (attacker.tangoActive && target.alive) this.applyBurn(target, 0.01, true, 3);
+      // Zeri (Goth): first enemy hit loses 8% Attack Damage, stolen by Zeri.
+      if (attacker.champId === 'DA_Zeri19' && attacker.traits.includes('고스족') && !attacker.zeriStolen) {
+        attacker.zeriStolen = true;
+        const steal = target.baseAd * 0.08;
+        target.baseAd = Math.max(1, target.baseAd - steal);
+        attacker.baseAd += steal;
+        this.refreshActorDerived(target);
+        this.refreshActorDerived(attacker);
+        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: '고스족: 공격력 8% 흡수' });
+      }
+      if (attacker.team === 'player' && damageType === 'physical' && !this.carveExtraGiven && this.augments.some((a) => a.id === 'DA_CarveAPath')) {
+        this.carvePhysicalDealt += dealt;
+      }
+      if (attacker.team === 'player') {
+        if (attacker.champId === 'DA_Malzahar19') this.malzaharDamage += dealt;
+        if (this.units.some((u) => u.champId === 'DA_MissFortune19')) {
+          this.bitScore += dealt * (attacker.champId === 'DA_MissFortune19' ? 3 : 1);
+        }
+      }
+    }
+    // Electrocharge I/II: every 4 basic attacks taken, deal stage-scaling magic damage to nearby enemies.
+    if (target.electroTier > 0 && opts.isBasic && target.alive) {
+      target.electroHits += 1;
+      if (target.electroHits >= 4 && target.electroCd <= 0) {
+        target.electroHits = 0;
+        target.electroCd = 1;
+        const stageNow = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+        const dmgVal = target.electroTier === 2 ? Math.min(110, 55 + (stageNow - 1) * 11) : Math.min(80, 25 + (stageNow - 1) * 14);
+        for (const f of this.combatActors) {
+          if (!f.alive || f.team === target.team) continue;
+          if (hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 2) {
+            this.applyDamage(target, f, dmgVal, 'magic', { isSkill: true });
+          }
+        }
+        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#7fd7ff', text: `전기 충전 ${Math.round(dmgVal)}` });
+      }
+    }
+
+    // On-hit status effects from real item text.
+    const radiantBurn =
+      attacker.items.includes('DA_RedBuffRadiant') ||
+      (opts.isSkill && attacker.items.includes('DA_MorellonomiconRadiant')) ||
+      ((opts.isBasic || opts.isSkill) && attacker.items.includes('DA_SunfireCape_Radiant'));
+    if (radiantBurn || attacker.hasRedBuff || (attacker.hasMorello && opts.isSkill) || (attacker.hasSunfire && (opts.isBasic || opts.isSkill))) {
+      this.applyBurn(target, radiantBurn ? 0.02 : 0.01, true, radiantBurn ? 10 : 3);
+    }
+    // Shred: Radiant Last Whisper / Void Staff last for the whole combat; base versions are short.
+    if (attacker.items.includes('DA_LastWhisperRadiant') && (opts.isBasic || opts.isSkill)) {
+      this.applyShred(target, 'armor', 0.3, 999);
+    } else if (attacker.hasWhisper && opts.isBasic && opts.crit) {
+      this.applyShred(target, 'armor', 0.3, 5);
+    }
+    if (attacker.items.includes('DA_VoidStaffRadiant') && (opts.isBasic || opts.isSkill)) {
+      this.applyShred(target, 'mr', 0.3, 999);
+    } else if (attacker.hasVoid && opts.isSkill) {
+      this.applyShred(target, 'mr', 0.3, 5);
+    }
+    // Blighting Jewel: magic damage drains 2 MR; at 0 MR the wearer gains 2 mana instead.
+    if (attacker.items.includes('DA_Artifact_BlightingJewel') && damageType === 'magic' && target.alive) {
+      if (target.baseMr <= 0) {
+        attacker.mana = Math.min(attacker.maxMana, attacker.mana + 2);
+      } else {
+        target.baseMr = Math.max(0, target.baseMr - 2);
+        this.refreshActorDerived(target);
+      }
+    }
+    // Wits End: heals 25% of all magic damage dealt.
+    if (attacker.items.includes('DA_Artifact_WitsEnd') && damageType === 'magic' && dealt > 0 && attacker.alive) {
+      this.healActor(attacker, attacker, dealt * 0.25, false);
+    }
+
+    // Lifesteal / omnivamp.
+    if (attacker.lifesteal > 0 && dealt > 0 && attacker.alive) {
+      this.healActor(attacker, attacker, dealt * attacker.lifesteal, false);
+    }
+
+    // Thorns from Bramble Vest / Radiant Bramble Vest on basic attacks.
+    if (opts.isBasic && target.hasBramble && attacker.alive) {
+      if (target.items.includes('DA_BrambleVestRadiant')) {
+        if (target.brambleCd <= 0) {
+          target.brambleCd = 2;
+          for (const f of this.combatActors) {
+            if (f.alive && f.team !== target.team && hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 1) {
+              this.applyDamage(target, f, 200, 'magic', {});
+            }
+          }
+        }
+      } else {
+        this.applyDamage(target, attacker, target.maxHp * 0.015, 'magic', {});
+      }
+    }
+
+    // Threshold shields and revives: Sterak, Bloodthirster, Edge of Night, Protector's Vow, Zhonya's Paradox.
+    if (target.alive) {
+      const ratio = target.hp / Math.max(1, target.maxHp);
+      if (target.hasSterak && !target.sterakUsed && ratio <= 0.6) {
+        target.sterakUsed = true;
+        this.addShield(target, target, target.maxHp * (target.items.includes('DA_SteraksGageRadiant') ? 0.8 : 0.25), '스테락');
+      }
+      if (target.hasBT && !target.btShieldUsed && ratio <= (target.items.includes('DA_BloodthirsterRadiant') ? 0.5 : 0.6)) {
+        target.btShieldUsed = true;
+        this.addShield(target, target, target.maxHp * (target.items.includes('DA_BloodthirsterRadiant') ? 0.5 : 0.25), '피바라기');
+        this.refreshActorDerived(target);
+      }
+      if (target.hasEdge && !target.edgeUsed && ratio <= (target.items.includes('DA_EdgeOfNightRadiant') ? 0.4 : 0.6)) {
+        target.edgeUsed = true;
+        target.stunTimer = 0;
+        target.burnTimer = 0;
+        target.woundTimer = 0;
+        target.armorShredTimer = 0;
+        target.mrShredTimer = 0;
+        if (target.items.includes('DA_EdgeOfNightRadiant')) {
+          target.invulnTimer = Math.max(target.invulnTimer, 1.2);
+          this.healActor(null, target, target.maxHp - target.hp, false);
+        } else {
+          target.edgeShieldTimer = 2;
+          this.addShield(target, target, target.maxHp * 0.3, '밤의 끝자락');
+        }
+      }
+      if (target.hasProtectorsVow && !target.vowUsed && ratio <= 0.4) {
+        target.vowUsed = true;
+        const radiantVow = target.items.includes('DA_ProtectorsVowRadiant');
+        target.mana = Math.min(target.maxMana, target.mana + (radiantVow ? 30 : 15));
+        this.addShield(target, target, target.maxHp * (radiantVow ? 0.5 : 0.2), '수호자의 맹세');
+      }
+      if (target.items.includes('DA_Artifact_ZhonyasParadox') && !target.zhonyaUsed && ratio <= 0.4) {
+        target.zhonyaUsed = true;
+        target.invulnTimer = Math.max(target.invulnTimer, 3);
+        target.stunTimer = 0;
+        target.delayedDmg = 0;
+        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '존야의 역설' });
+      }
+      // Plot Armor: below 50% HP, gain 40 Armor/MR for the rest of combat instead of 10.
+      if (target.hasPlotArmor && !target.plotArmorTriggered && ratio <= 0.5) {
+        target.plotArmorTriggered = true;
+        target.baseArmor += 40;
+        target.baseMr += 40;
+        this.refreshActorDerived(target);
+      }
+      // Garen (Synthwave): at 35% HP, gain a 4s shield equal to 40% of healing + shielding received this combat.
+      if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브') && !target.synthUsed && ratio <= 0.35) {
+        target.synthUsed = true;
+        const shieldAmt = target.synthShieldBank * 0.4;
+        if (shieldAmt > 0) this.addShield(target, target, shieldAmt, '신스웨이브');
+      }
+      // Rell (Beat Drop): mount at 50% HP, heal to full over 1.5s, -45 max mana, line blasts every 3rd attack.
+      if (target.champId === 'DA_Rell19' && target.traits.includes('비트의 대가') && !target.rellMounted && ratio <= 0.5) {
+        target.rellMounted = true;
+        target.maxMana = Math.max(10, target.maxMana - 45);
+        target.rellHealLeft = Math.max(0, target.maxHp - target.hp);
+        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '비트의 대가 — 체력 회복 · 최대 마나 -45' });
+      }
+    }
+
+    // Gold Collector: execute enemies below 12% max HP (25% chance for 1 gold).
+    if (target.alive && attacker.items.includes('DA_Artifact_GoldCollector') && target.hp / Math.max(1, target.maxHp) < 0.12) {
+      target.hp = 0;
+      if (attacker.team === 'player' && Math.random() < 0.25) {
+        this.gold += 1;
+        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '처형 +1G' });
+      } else {
+        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+      }
+    }
+
+    // Pentakill execution: enemies at 10% HP or less are executed (2/3/4 times per combat).
+    if (target.alive && attacker.traits.includes('펜타킬')) {
+      const pentaCount = (attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '펜타킬')?.count ?? 0;
+      if (pentaCount >= 3) {
+        const limit = pentaCount >= 7 ? 4 : pentaCount >= 5 ? 3 : 2;
+        if (target.hp > 0 && target.hp / Math.max(1, target.maxHp) <= 0.1 && this.teamExecutions[attacker.team] < limit) {
+          target.hp = 0;
+          this.teamExecutions[attacker.team] += 1;
+          this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+        }
+      }
+    }
+
+    // Ludens Tempest: on kill, overkill damage + 130 splashes to the 2 nearest enemies.
+    if (target.alive && target.hp <= 0 && attacker.items.includes('DA_Artifact_LudensTempest')) {
+      const ludenDmg = overkill + 130;
+      const near = this.combatActors
+        .filter((a) => a.alive && a.team !== attacker.team && a.uid !== target.uid)
+        .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
+        .slice(0, 2);
+      for (const f of near) {
+        this.applyDamage(attacker, f, ludenDmg, 'magic', {});
+        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: f.x, toZ: f.z, color: '#7fb6ff', text: `${ludenDmg} (루덴)` });
+      }
+    }
+
+    if (target.hp <= 0 && target.alive) {
+      target.hp = 0;
+      target.alive = false;
+      this.bridge?.onVfx({
+        kind: 'death',
+        fromX: target.x,
+        fromZ: target.z,
+        toX: target.x,
+        toZ: target.z,
+        color: target.team === 'player' ? '#0ac8b9' : '#e05252',
+      });
+      this.handleUnitDeath(target, attacker);
+    }
+    return dealt;
+  }
+
+  private getPveLootPlan(stage: number, pveRoundsInStage: number): PveLootSpec[][] {
+    const cached = this.pveLootPlans.get(stage);
+    if (cached) return cached;
+    const rng = this.mpRoomCode
+      ? mulberry32(hashSeed(`${this.mpRoomCode}:lootplan:${stage}`))
+      : Math.random;
+    const plan = generatePveLootPlan(stage, pveRoundsInStage, rng);
+    this.pveLootPlans.set(stage, plan);
+    return plan;
+  }
+
+  private applyEncounterRoundStart(entry: RoundScheduleEntry): void {
+    const enc = this.encounter;
+    if (!enc) return;
+    if (entry.round === 1 && entry.stage >= 2) {
+      if (enc.rerollSubscription) {
+        const free = entry.stage + 2;
+        this.freeRerolls += free;
+        this.showToast(`새로고침 구독: 무료 새로고침 +${free}회`);
+      }
+      if (enc.goldSubscription) {
+        // Patch 19.1b: even stages pay out; stage 2 table ×1, stage 4 ×2, stage 6 ×3.
+        if (entry.stage % 2 === 0 && entry.stage <= 6) {
+          const outcomes: Array<[number, number]> = [[1, 15], [2, 35], [4, 25], [6, 23], [16, 2]];
+          let r = Math.random() * 100;
+          let picked = 1;
+          for (const [amt, w] of outcomes) {
+            r -= w;
+            if (r < 0) {
+              picked = amt;
+              break;
+            }
+          }
+          const gold = picked * (entry.stage / 2);
+          this.gold += gold;
+          this.showToast(`골드 구독: +${gold}G`);
+        }
+      }
+    }
+    const completedPool = COMPLETED_ITEM_IDS.filter(
+      (id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable,
+    );
+    const componentPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
+    if (enc.itemForge && !this.itemForgeGiven && entry.label === '3-3') {
+      this.itemForgeGiven = true;
+      for (let i = 0; i < 2; i++) {
+        const it = this.pickRandom(completedPool, Math.random);
+        if (it) this.grantItemToBench(it);
+      }
+      for (let i = 0; i < 2; i++) this.grantItemToBench(REFORGER_ID);
+      this.showToast('아이템 대장간: 무작위 완성 아이템 2개 + 재조합기 2개');
+    }
+    if (enc.gwenGift && !this.gwenGiftGiven && entry.label === '3-5') {
+      this.gwenGiftGiven = true;
+      const comp = this.pickRandom(componentPool, Math.random);
+      if (comp) this.grantItemToBench(comp);
+      this.grantItemToBench(REFORGER_ID);
+      audio.chestOpen();
+      this.showToast(
+        `그웬의 선물: ${comp ? ITEMS[comp].name : '조합 아이템'} + ${ITEMS[REFORGER_ID]?.name ?? '재조합기'}`,
+      );
+    }
+    if (enc.luckyTreasure && !this.luckyTreasureGiven && entry.label === '3-5') {
+      this.luckyTreasureGiven = true;
+      const got = this.grantRandomRadiant(1);
+      audio.chestOpen();
+      this.showToast(`행운의 보물: 찬란한 행운의 아이템 상자 → ${got.join(', ')}`);
+    }
+  }
+
+  private grantBeatDrop(): void {
+    const rng = Math.random;
+    const high = rng() < 0.18;
+    const completedPool = COMPLETED_ITEM_IDS.filter(
+      (id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable,
+    );
+    const componentPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
+    const parts: string[] = [];
+    const addGold = (g: number): void => {
+      this.gold += g;
+      parts.push(`+${g}G`);
+    };
+    const addCompleted = (): void => {
+      const it = this.pickRandom(completedPool, rng);
+      if (it) {
+        this.grantItemToBench(it);
+        parts.push(ITEMS[it]?.name ?? it);
+      }
+    };
+    const addComp = (): void => {
+      const it = this.pickRandom(componentPool, rng);
+      if (it) {
+        this.grantItemToBench(it);
+        parts.push(ITEMS[it]?.name ?? it);
+      }
+    };
+    const addChamp = (cost: number): void => {
+      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const id = this.pickRandom(pool, rng);
+      if (id) {
+        this.addUnitToRoster(id);
+        parts.push(CHAMPIONS[id].name);
+      }
+    };
+    const addGloves = (): void => {
+      this.grantItemToBench('DA_ThiefsGloves');
+      parts.push(ITEMS['DA_ThiefsGloves']?.name ?? '도적의 장갑');
+    };
+    if (!high) {
+      const roll = Math.floor(rng() * 8);
+      if (roll === 0) addGold(25);
+      else if (roll === 1) {
+        addGloves();
+        addGold(5);
+      } else if (roll === 2) {
+        addComp();
+        addComp();
+      } else if (roll === 3) {
+        this.grantItemToBench(SPATULA_ID);
+        parts.push(ITEMS[SPATULA_ID]?.name ?? '뒤집개');
+        addGold(10);
+      } else if (roll === 4) {
+        this.grantItemToBench(FRYING_PAN_ID);
+        parts.push(ITEMS[FRYING_PAN_ID]?.name ?? '프라이팬');
+        addGold(10);
+      } else if (roll === 5) {
+        addCompleted();
+        addComp();
+      } else if (roll === 6) {
+        for (let i = 0; i < 4; i++) addChamp(4);
+        addGold(4);
+      } else {
+        for (let i = 0; i < 2; i++) addChamp(5);
+        addGold(10);
+      }
+    } else {
+      const roll = Math.floor(rng() * 8);
+      if (roll === 0) addGold(40);
+      else if (roll === 1) {
+        addGloves();
+        addGloves();
+        addGold(14);
+      } else if (roll === 2) {
+        addCompleted();
+        addCompleted();
+        addGold(4);
+      } else if (roll === 3) {
+        addComp();
+        addComp();
+        addGold(17);
+      } else if (roll === 4) {
+        for (let i = 0; i < 3; i++) addChamp(5);
+        addGold(20);
+      } else if (roll === 5 || roll === 6) {
+        addCompleted();
+        addGold(5);
+      } else {
+        addGloves();
+        addGold(3);
+      }
+    }
+    this.runAutoMerges();
+    this.showBanner('비트 발사!', `체력 40 도달 — ${parts.join(', ')}`, 'gold', 3.4);
+  }
+
+  private maybeTriggerBeatDrop(): void {
+    if (!this.encounter?.beatDrop || this.beatDropGiven || this.playerHp > 40 || this.playerHp <= 0) return;
+    this.beatDropGiven = true;
+    this.grantBeatDrop();
   }
 
   private finishCombat(playerWon: boolean, survivingEnemies: number): void {
+    // Guard against duplicate resolution (e.g. timer + live-timeline both closing the fight).
+    if (this.phase !== 'combat' || this.screen !== 'playing') return;
     const entry = ROUND_SCHEDULE[this.scheduleIndex];
     this.roundsPlayed += 1;
+    if (this.encounter?.superstar && this.startChampionId && CHAMPIONS[this.startChampionId]) {
+      this.superstarCombats += 1;
+      if (this.superstarCombats % 2 === 0) {
+        this.addUnitToRoster(this.startChampionId);
+        this.runAutoMerges();
+        this.showToast(`슈퍼스타: ${CHAMPIONS[this.startChampionId].name} 복사본 획득`);
+      }
+    }
+    const playerSurvivors = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
 
     const isPvE = entry?.type === 'pve';
+    let hpLost = 0;
 
     if (playerWon) {
       this.roundsWon += 1;
@@ -1372,142 +6958,582 @@ export class TftGameEngine {
       audio.roundWin();
       this.showBanner('라운드 승리!', isPvE ? '전리품 구체를 획득하세요' : '승리 보너스 +1G', 'teal', 2.4);
 
-      // Authentic TFT Loot Orbs on PvE rounds spawned closer at row 3
-      if (isPvE) {
-        const orbSpecs: Array<{ rarity: LootOrb['rarity']; gold: number; itemId?: ItemId }> = [];
-        if (entry.label === '1-2') {
-          orbSpecs.push({ rarity: 'common', gold: 2 });
-        } else if (entry.label === '1-3') {
-          orbSpecs.push({ rarity: 'common', gold: 3 });
-          orbSpecs.push({
-            rarity: 'blue',
-            gold: 0,
-            itemId: COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)],
-          });
-        } else if (entry.label === '1-4') {
-          orbSpecs.push({
-            rarity: 'gold',
-            gold: 3,
-            itemId: COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)],
-          });
-          orbSpecs.push({ rarity: 'common', gold: 2 });
-        } else {
-          orbSpecs.push({
-            rarity: 'prismatic',
-            gold: 6,
-            itemId: COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)],
-          });
-          orbSpecs.push({
-            rarity: 'gold',
-            gold: 4,
-            itemId: COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)],
-          });
-          orbSpecs.push({
-            rarity: 'blue',
-            gold: 0,
-            itemId: COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)],
-          });
+      // PvP win: deal real Set 19 player damage to the matched opponent.
+      if (!isPvE && this.currentEnemyId && this.currentEnemyId !== 'pve' && this.currentEnemyId !== 'shadow') {
+        const opp = this.players.find((p) => p.id === this.currentEnemyId);
+        if (opp && !opp.eliminated) {
+          const dmgToOpp = calcRoundPlayerDamage(entry?.stage ?? 1, Math.max(1, playerSurvivors));
+          opp.hp = Math.max(0, opp.hp - dmgToOpp);
+          opp.streak = opp.streak <= 0 ? -1 : opp.streak - 1;
+          if (opp.hp <= 0) {
+            opp.hp = 0;
+            opp.eliminated = true;
+          }
+          this.showBanner('라운드 승리!', `${opp.name}에게 ${dmgToOpp} 피해 · +1G`, 'teal', 2.4);
         }
-        orbSpecs.forEach((spec, i) => {
+      }
+
+      // Set 19 PvE loot: real orb tier distribution per stage, distributed across the stage's PvE rounds.
+      if (isPvE) {
+        const pveRoundsInStage = entry.stage === 1 ? 3 : 1;
+        const plan = this.getPveLootPlan(entry.stage, pveRoundsInStage);
+        const roundIdx = entry.stage === 1 ? Math.max(0, Math.min(2, entry.round - 2)) : 0;
+        const specs = plan[Math.min(roundIdx, plan.length - 1)] ?? [];
+        specs.forEach((spec, i) => {
           this.lootOrbs.push({
             id: this.nextUid('orb'),
             rarity: spec.rarity,
-            col: Math.min(5, 2 + i),
+            col: Math.min(6, 1 + i),
             row: 3,
             gold: spec.gold,
             itemId: spec.itemId,
+            itemIds: spec.itemIds ? [...spec.itemIds] : undefined,
+            champId: spec.champId,
+            champIds: spec.champIds ? [...spec.champIds] : undefined,
+            orbKind: spec.orbKind,
             collected: false,
           });
         });
+        if (this.encounter?.scuttleParty) {
+          // Scuttle Party: extra loot-bearing scuttlers scatter across the stage every PvE round.
+          const compPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
+          const comp1 = this.pickRandom(compPool, Math.random);
+          const comp2 = this.pickRandom(compPool, Math.random);
+          this.lootOrbs.push({
+            id: this.nextUid('orb'),
+            rarity: 'blue',
+            col: 5,
+            row: 3,
+            gold: 2,
+            itemIds: comp1 ? [comp1] : [],
+            orbKind: 'orb',
+            collected: false,
+          });
+          const scuttleGold = Math.max(3, Math.min(10, 2 + (entry.stage ?? 1)));
+          const goldOrPrismatic = Math.random() < 0.16;
+          this.lootOrbs.push({
+            id: this.nextUid('orb'),
+            rarity: goldOrPrismatic ? 'prismatic' : 'gold',
+            col: 6,
+            row: 3,
+            gold: goldOrPrismatic ? scuttleGold + 5 : scuttleGold,
+            itemIds: comp2 ? [comp2] : [],
+            orbKind: 'orb',
+            collected: false,
+          });
+          this.showToast('바위 게 파티: 무대에 추가 전리품이 나타났습니다!');
+          audio.crab();
+        }
         this.bridge?.onSyncOrbs(this.lootOrbs);
       }
     } else {
       if (!isPvE) {
         this.streak = this.streak <= 0 ? this.streak - 1 : -1;
       }
-      const dmg = calcRoundPlayerDamage(entry?.stage ?? 1, Math.max(1, survivingEnemies));
+      // Authentic Set 19 damage: stage base damage + 1 per surviving enemy unit.
+      let dmg = calcRoundPlayerDamage(entry?.stage ?? 1, survivingEnemies);
+      if (this.augments.some((a) => a.id === 'DA_CursedCrown')) dmg *= 2;
+      hpLost = dmg;
       this.playerHp = Math.max(0, this.playerHp - dmg);
+      this.maybeTriggerBeatDrop();
+      this.maybeTriggerForgedInStrength();
       audio.roundLoss();
-      this.showBanner('라운드 패배', dmg > 0 ? `체력 -${dmg}` : 'PvE 라운드 피해 없음', 'crimson', 2.4);
+      this.showBanner(
+        '라운드 패배',
+        `체력 -${dmg} (기본 ${entry?.stage && entry.stage >= 2 ? ({ 2: 2, 3: 6, 4: 7, 5: 10, 6: 12, 7: 17 }[Math.min(7, entry.stage)] ?? 0) : 0} + 잔존 ${survivingEnemies}명)`,
+        'crimson',
+        2.4,
+      );
     }
 
-    // Simulate AI opponent HP attrition so leaderboard progresses organically
-    const curStage = entry?.stage ?? 1;
-    this.players.forEach((p) => {
-      if (p.isHuman) {
-        p.hp = this.playerHp;
-        p.level = this.level;
-        p.gold = this.gold;
-        p.streak = this.streak;
-        p.eliminated = this.playerHp <= 0;
-        return;
+    // Set 19 artifact augments: PvP combat counters (Living Forge / Latent Forge) and Forged in Strength.
+    if (!isPvE) this.tickForgeAugments();
+    if (!isPvE) {
+      this.pvpCombatsPlayed += 1;
+      const hasF = (id: string): boolean => this.augments.some((a) => a.id === id);
+      if (playerWon && hasF('DA_KeepingTempo')) {
+        this.freeRerolls += 1;
+        this.showToast('템포 유지: 승리 → 무료 새로고침 +1');
       }
-      if (p.eliminated) return;
-      const aiLoss = Math.random() < 0.45 ? 0 : calcRoundPlayerDamage(curStage, 1 + Math.floor(Math.random() * 2));
-      p.hp = Math.max(0, p.hp - aiLoss);
-      p.level = Math.min(10, curStage + 2);
-      if (p.hp <= 0) p.eliminated = true;
-      p.boardUnits = generateAiBoard(curStage);
-    });
+      // 8-bit high score (Miss Fortune awards 3x damage score) and Composer Malzahar masterpiece checks.
+      const bitThresholds = [50000, 80000, 125000, 175000, 275000, 500000, 700000, 1000000];
+      if (this.units.some((u) => u.champId === 'DA_MissFortune19')) {
+        while (this.bitTierIndex < bitThresholds.length && this.bitScore >= bitThresholds[this.bitTierIndex]) {
+          this.bitTierIndex += 1;
+          this.gold += 5;
+          this.showToast(`8비트 고득점 갱신: ${bitThresholds[this.bitTierIndex - 1].toLocaleString()}점 → +5G`);
+        }
+      }
+      if (!this.malzaharBaronGiven && this.malzaharInstruments >= 5 && this.malzaharDamage >= 60000) {
+        this.malzaharBaronGiven = true;
+        if (this.addUnitToRoster('DA_BaronNashor19')) this.showToast('말자하 걸작 완성: 내셔 남작 해금!');
+      }
+      this.checkSet19ChampionUnlocks();
+      if (hasF('DA_PatientStudy')) {
+        const prev = this.level;
+        const nx = applyXpGain(this.level, this.xp, playerWon ? 2 : 3, this.xpDiscount());
+        this.level = nx.level;
+        this.xp = nx.xp;
+        this.handleLevelUp(prev, this.level);
+        this.showToast(`끈질긴 연구: 경험치 +${playerWon ? 2 : 3}`);
+      }
+      if (!playerWon && hasF('DA_CalculatedLoss')) {
+        this.gold += 2;
+        this.freeRerolls += 1;
+        this.showToast('계산된 패배: +2G · 무료 새로고침 +1');
+      }
+      const benchCount = this.units.filter((u) => u.location === 'bench').length;
+      if ((hasF('DA_ClearMind') && benchCount === 0) || (hasF('DA_ClutteredMind') && benchCount >= 9)) {
+        const prev = this.level;
+        const nx = applyXpGain(this.level, this.xp, 3, this.xpDiscount());
+        this.level = nx.level;
+        this.xp = nx.xp;
+        this.handleLevelUp(prev, this.level);
+        this.showToast(`${hasF('DA_ClearMind') ? '맑은 정신' : '어수선한 마음'}: 경험치 +3`);
+      }
+      if (hasF('DA_FutureFocused') && !this.futureFocusedDone) {
+        this.futureFocusedCounter += 1;
+        if (this.futureFocusedCounter >= 5) {
+          this.futureFocusedDone = true;
+          const got = this.grantChampionOfCost(4, 3);
+          this.gold += 5;
+          this.showToast(`미래 집중: ${got.join(', ')} + 5G`);
+        }
+      }
+      if (hasF('DA_CarveAPath') && !this.carveExtraGiven && this.carvePhysicalDealt >= 65000) {
+        this.carveExtraGiven = true;
+        this.grantItemToBench('DA_Component_BFSword');
+        this.grantItemToBench('DA_Component_BFSword');
+        this.showToast('길을 내라: 물리 피해 65,000 달성 → B.F. 대검 +2');
+      }
+    }
+    this.maybeTriggerForgedInStrength();
+    this.bridge?.onScuttleParty?.(false);
+
+    // Simulate the remaining AI opponents on the same Set 19 damage rules.
+    // Bot bots are paired against each other (the player's matched opponent is excluded and already handled).
+    const curStage = entry?.stage ?? 1;
+    const botRng = this.mpRoomCode
+      ? mulberry32(hashSeed(`${this.mpRoomCode}:bot:${this.scheduleIndex}`))
+      : Math.random;
+    const bots = this.players.filter((p) => !p.isHuman && !this.mpHumanIds.has(p.id) && !p.eliminated);
+    for (const p of bots) p.level = Math.max(p.level, Math.min(10, curStage + 2));
+    if (isPvE) {
+      for (const p of bots) {
+        if (botRng() < 0.3) {
+          const survivors = Math.min(p.level, 1 + Math.floor(botRng() * Math.min(5, curStage + 1)));
+          p.hp = Math.max(0, p.hp - calcRoundPlayerDamage(curStage, survivors));
+          p.streak = p.streak >= 0 ? -1 : p.streak - 1;
+        } else {
+          p.streak = p.streak <= 0 ? 1 : p.streak + 1;
+        }
+        if (p.hp <= 0) {
+          p.hp = 0;
+          p.eliminated = true;
+        }
+        p.boardUnits = generateAiBoard(curStage, botRng, p.level);
+      }
+    } else {
+      const pool = bots.filter((p) => p.id !== this.currentEnemyId);
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(botRng() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const botPower = (q: PlayerSummary): number =>
+        q.boardUnits.reduce(
+          (sum, u) => sum + (CHAMPIONS[u.champId]?.cost ?? 1) * (u.star === 1 ? 1 : u.star === 2 ? 2.2 : 4.5) + u.items.length * 1.5,
+          0,
+        );
+      for (let i = 0; i + 1 < pool.length; i += 2) {
+        const a = pool[i];
+        const b = pool[i + 1];
+        const aWins = botPower(a) + botRng() * 5 >= botPower(b) + botRng() * 5;
+        const winner = aWins ? a : b;
+        const loser = aWins ? b : a;
+        winner.streak = winner.streak <= 0 ? 1 : winner.streak + 1;
+        const surv = Math.max(1, Math.min(winner.level, 2 + Math.floor(botRng() * Math.min(5, curStage + 1))));
+        loser.hp = Math.max(0, loser.hp - calcRoundPlayerDamage(curStage, surv));
+        loser.streak = loser.streak >= 0 ? -1 : loser.streak - 1;
+        if (loser.hp <= 0) {
+          loser.hp = 0;
+          loser.eliminated = true;
+        }
+      }
+      for (const p of bots) {
+        p.boardUnits = generateAiBoard(curStage, botRng, p.level);
+      }
+    }
+
+    // Sync human summary.
+    const humanSummary = this.players.find((p) => p.isHuman);
+    if (humanSummary) {
+      humanSummary.hp = this.playerHp;
+      humanSummary.level = this.level;
+      humanSummary.gold = this.gold;
+      humanSummary.streak = this.streak;
+      humanSummary.eliminated = this.playerHp <= 0;
+      humanSummary.boardUnits = this.units.filter((u) => u.location === 'board');
+    }
+
+    // TOP 4 secured once 4 or fewer players remain alive.
+    const aliveTotal = this.players.filter((p) => !p.eliminated).length;
+    if (this.playerHp > 0 && aliveTotal <= 4 && !this.top4Reached) {
+      this.top4Reached = true;
+      this.showBanner('TOP 4 달성!', '상위 4위 진출이 확정되었습니다!', 'gold', 3.0);
+    }
+
+    // Round summary stats for the HUD (shown briefly after each round).
+    const alivePlayerUnits = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
+    // Per-champion damage comparison, sorted from highest to lowest.
+    const championDamage = Array.from(this.combatDamageByUid.entries())
+      .map(([uid, dmg]) => {
+        const actor = this.combatActors.find((a) => a.uid === uid);
+        if (!actor || dmg <= 0) return null;
+        return {
+          uid,
+          champId: actor.champId,
+          name: CHAMPIONS[actor.champId]?.name ?? actor.champId,
+          star: actor.star,
+          damage: Math.round(dmg),
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null)
+      .sort((a, b) => b.damage - a.damage)
+      .slice(0, 6);
+    this.roundResult = {
+      label: entry?.label ?? '1-1',
+      opponent: this.currentEnemyName,
+      isPve: isPvE,
+      victory: playerWon,
+      damageDealt: Math.round(this.combatDealt),
+      damageTaken: Math.round(this.combatTaken),
+      hpLost,
+      enemySurvivors: survivingEnemies,
+      playerSurvivors: alivePlayerUnits,
+      championDamage,
+      goldGained: !isPvE && playerWon ? 1 : 0,
+    };
+    this.roundResultTimer = 5.5;
+
+    // Set 19 trait quest progress uses the board's active traits, then the Tactician reacts:
+    // our Little Legend celebrates a win; after a loss the opponent's Tactician runs in and taunts.
+    const playerActiveTraits = new Set(
+      computeActiveTraits(this.units.filter((u) => u.location === 'board'))
+        .filter((t) => t.tier > 0)
+        .map((t) => t.id),
+    );
+    this.updateQuestProgress({ won: playerWon, activeTraits: playerActiveTraits });
+    this.bridge?.onTacticianEmote(playerWon ? 'victory' : 'defeat');
 
     this.phase = 'resolution';
     this.resolutionTimer = 2.0;
 
-    // Check defeat or total victory
-    const aliveBots = this.players.filter((p) => !p.isHuman && !p.eliminated).length;
-    if (this.playerHp <= 0 || aliveBots === 0) {
-      this.triggerGameOver(aliveBots === 0 && this.playerHp > 0);
+    // Check defeat or total victory. With AI fill off there may be no other players yet,
+    // so the match runs to the final round instead of ending immediately.
+    const aliveOthers = this.players.filter((p) => !p.isHuman && !p.eliminated).length;
+    const hasOpponents = this.players.some((p) => !p.isHuman);
+    if (this.playerHp <= 0 || (hasOpponents && aliveOthers === 0)) {
+      this.triggerGameOver(hasOpponents && aliveOthers === 0 && this.playerHp > 0);
       return;
     }
 
     this.emitHud(true);
   }
 
-  private advanceToNextRound(fromCarousel: boolean): void {
-    this.scheduleIndex = Math.min(ROUND_SCHEDULE.length - 1, this.scheduleIndex + 1);
-    const entry = ROUND_SCHEDULE[this.scheduleIndex];
+  private getAugmentRoundOrdinal(): number {
+    let ordinal = 0;
+    for (let i = 0; i < this.scheduleIndex; i++) {
+      if (ROUND_SCHEDULE[i]?.augmentBefore) ordinal += 1;
+    }
+    return ordinal;
+  }
 
-    // Real TFT passive round economy income (1-2: 2G, 1-3: 2G, 1-4: 3G, 2-1: 4G, 2-2+: 5G)
+  // Set 19 default augment tier odds (TFT Flow, patch 19.1): 1st, 2nd, 3rd augment.
+  private pickBaselineAugmentTier(ordinal: number): AugmentTier {
+    const tables: Array<Array<[AugmentTier, number]>> = [
+      [['gold', 65.1], ['silver', 25.7], ['prismatic', 9.2]],
+      [['gold', 47.9], ['silver', 28.2], ['prismatic', 23.9]],
+      [['gold', 60.7], ['silver', 35.7], ['prismatic', 3.6]],
+    ];
+    const table = tables[Math.min(2, Math.max(0, ordinal))];
+    let r = Math.random() * 100;
+    for (const [tier, weight] of table) {
+      r -= weight;
+      if (r < 0) return tier;
+    }
+    return table[0][0];
+  }
+
+  private currentAugmentTier(): AugmentTier {
+    const enc = this.encounter;
+    const ordinal = this.getAugmentRoundOrdinal();
+    let base: AugmentTier;
+    if (enc?.allAugmentTier) base = enc.allAugmentTier;
+    else if (enc?.augmentTiers) base = enc.augmentTiers[Math.min(2, ordinal)] ?? 'gold';
+    else if (ordinal === 0 && enc?.firstAugmentTier) base = enc.firstAugmentTier;
+    else if (ordinal === 2 && enc?.lastAugmentTier) base = enc.lastAugmentTier;
+    else base = this.pickBaselineAugmentTier(ordinal);
+    const order: AugmentTier[] = ['silver', 'gold', 'prismatic'];
+    if (this.augmentTierUp) {
+      this.augmentTierUp = false;
+      base = order[Math.min(2, order.indexOf(base) + 1)];
+    }
+    if (this.augmentTierDown) {
+      this.augmentTierDown = false;
+      base = order[Math.max(0, order.indexOf(base) - 1)];
+    }
+    return base;
+  }
+
+  /** Round-start augment hooks, delayed rewards, and Seraphine's Indie gift. */
+  private applyRoundStartAugmentHooks(entry: RoundScheduleEntry): void {
+    const has = (id: string): boolean => this.augments.some((a) => a.id === id);
+    this.grantSeraphineGift(entry.stage, entry.round);
+    if (this.units.some((u) => u.champId === 'DA_Malzahar19') && this.malzaharInstruments < 5) {
+      this.malzaharInstruments += 1;
+      this.showToast(`작곡가: 악기 ${this.malzaharInstruments}/5 (아군 주문력 +${this.malzaharInstruments * 3}%)`);
+    }
+    for (const d of this.delayedChampGrants) {
+      d.roundsLeft -= 1;
+      if (d.roundsLeft <= 0) {
+        const got = this.grantChampionOfCost(d.cost, d.count);
+        this.showToast(`${d.label}: ${got.join(', ')}`);
+      }
+    }
+    this.delayedChampGrants = this.delayedChampGrants.filter((d) => d.roundsLeft > 0);
+    if (has('DA_TradeSector') || has('DA_TradeSectorPlus')) this.freeRerolls += 1;
+    if (has('DA_CommerceCore')) this.freeRerolls += 3;
+    if (has('DA_PatienceIsAVirtue') && !this.purchasedLastRound) this.freeRerolls += 1;
+    if (entry.round === 1 && entry.stage >= 2) {
+      if (has('DA_Epoch')) {
+        const prev = this.level;
+        const nx = applyXpGain(this.level, this.xp, 4, this.xpDiscount());
+        this.level = nx.level;
+        this.xp = nx.xp;
+        this.handleLevelUp(prev, this.level);
+        this.freeRerolls += 2;
+      }
+      if (has('DA_EpochPlus')) {
+        const prev = this.level;
+        const nx = applyXpGain(this.level, this.xp, 8, this.xpDiscount());
+        this.level = nx.level;
+        this.xp = nx.xp;
+        this.handleLevelUp(prev, this.level);
+        this.freeRerolls += 2;
+      }
+      if (this.boosterBoxPending > 0) {
+        this.boosterBoxPending -= 1;
+        this.grantChampionPack(2);
+      }
+      if (this.diceStagePending > 0) {
+        this.diceStagePending -= 1;
+        this.grantDiceReward(3, '예상된 예상 밖의 결과');
+      }
+    }
+    if (has('DA_InvestedPlus') || has('DA_InvestedPlusPlus')) {
+      if (this.gold >= 60) this.freeRerolls += Math.min(3, Math.floor(Math.min(this.gold, 80) / 10) - 5);
+    }
+    if (this.buriedPending > 0) {
+      this.buriedPending -= 1;
+      this.grantRandomComponents(1);
+    }
+    if (this.worthTheWaitId) {
+      for (let i = 0; i < this.worthTheWaitCopies; i++) this.addUnitToRoster(this.worthTheWaitId);
+    }
+    for (const [cid, copies] of this.weightTheWorth.entries()) {
+      for (let i = 0; i < copies; i++) this.addUnitToRoster(cid);
+    }
+    if (has('DA_StarOfTheShow') && this.starOfShowChampId && !this.starOfShowGranted && entry.label === '3-1') {
+      for (let i = 0; i < 6; i++) this.addUnitToRoster(this.starOfShowChampId);
+      this.starOfShowGranted = true;
+      this.showToast(`쇼의 주인공: ${CHAMPIONS[this.starOfShowChampId]?.name ?? ''} 복사본 6명`);
+    }
+    this.runAutoMerges();
+  }
+
+  private rollAugmentChoices(excludeCurrent = false): void {
+    const owned = new Set(this.augments.map((a) => a.id));
+    if (excludeCurrent) for (const a of this.augmentChoices) owned.add(a.id);
+    const tier = this.currentAugmentTier();
+    let pool = AUGMENTS.filter((a) => a.tier === tier && !owned.has(a.id));
+    if (pool.length === 0) pool = AUGMENTS.filter((a) => !owned.has(a.id));
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    this.augmentChoices = shuffled.slice(0, 3);
+    this.augmentSeenIds.clear();
+    for (const a of this.augmentChoices) this.augmentSeenIds.add(a.id);
+    this.augmentSlotRerolls = this.augmentChoices.map(() => 1);
+  }
+
+  public rerollAugmentChoices(slotIndex?: number): void {
+    if (this.phase !== 'augment') return;
+    if (typeof slotIndex === 'number' && slotIndex >= 0 && slotIndex < this.augmentChoices.length) {
+      if ((this.augmentSlotRerolls[slotIndex] ?? 0) <= 0) return;
+      const tier = this.augmentChoices[slotIndex]?.tier ?? this.currentAugmentTier();
+      const blocked = new Set([
+        ...this.augments.map((a) => a.id),
+        ...this.augmentChoices.map((a) => a.id),
+        ...this.augmentSeenIds,
+      ]);
+      let pool = AUGMENTS.filter((a) => a.tier === tier && !blocked.has(a.id));
+      if (pool.length === 0) {
+        const shown = new Set([...this.augments.map((a) => a.id), ...this.augmentChoices.map((a) => a.id)]);
+        pool = AUGMENTS.filter((a) => a.tier === tier && !shown.has(a.id));
+      }
+      if (pool.length === 0) {
+        const shown = new Set([...this.augments.map((a) => a.id), ...this.augmentChoices.map((a) => a.id)]);
+        pool = AUGMENTS.filter((a) => !shown.has(a.id));
+      }
+      if (pool.length === 0) return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      this.augmentSlotRerolls[slotIndex] -= 1;
+      const nextChoices = [...this.augmentChoices];
+      nextChoices[slotIndex] = pick;
+      this.augmentChoices = nextChoices;
+      this.augmentSeenIds.add(pick.id);
+      audio.reroll();
+      this.pushSceneAll();
+      this.emitHud(true);
+      return;
+    }
+
+    if (this.augmentRerolls <= 0) return;
+    this.augmentRerolls -= 1;
+    this.rollAugmentChoices(true);
+    audio.reroll();
+    this.pushSceneAll();
+    this.emitHud(true);
+  }
+
+  // Deterministic opponent pairing for multiplayer rooms: every client pairs the same participants.
+  private pickOpponent(): PlayerSummary | null {
+    const participants = this.players
+      .filter((p) => p.isHuman || !p.eliminated)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (!this.mpRoomCode) {
+      const living = participants.filter((p) => !p.isHuman);
+      if (living.length === 0) return null;
+      return living[Math.floor(Math.random() * living.length)];
+    }
+    if (participants.length < 2) return null;
+    const rng = mulberry32(hashSeed(`${this.mpRoomCode}:pair:${this.scheduleIndex}`));
+    const arr = [...participants];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    const myIdx = arr.findIndex((p) => p.isHuman);
+    if (myIdx === -1) return null;
+    const oppIdx = myIdx % 2 === 0 ? myIdx + 1 : myIdx - 1;
+    return arr[oppIdx] ?? null;
+  }
+
+  private advanceToNextRound(_fromCarousel: boolean): void {
+    // Auto-collect any uncollected loot orbs so the next round always starts clean.
+    const autoParts: string[] = [];
+    const uncollected = this.lootOrbs.filter((o) => !o.collected);
+    if (uncollected.length > 0) {
+      for (const orb of uncollected) {
+        autoParts.push(...this.collectOrbLoot(orb));
+      }
+      this.runAutoMerges(true);
+      this.bridge?.onSyncOrbs(this.lootOrbs);
+    }
+    // Flush merges that were deferred during combat (TFT merges only during planning).
+    if (this.pendingAutoMerge) {
+      this.pendingAutoMerge = false;
+      this.runAutoMerges(true);
+    }
+
+    // When the final scheduled round ends, keep playing sudden-death Stage 7 PvP until only one player remains.
+    if (this.scheduleIndex >= ROUND_SCHEDULE.length - 1) {
+      const aliveOthers = this.players.filter((p) => !p.isHuman && !p.eliminated);
+      if (this.playerHp <= 0 || aliveOthers.length === 0) {
+        this.triggerGameOver(aliveOthers.length === 0 && this.playerHp > 0);
+        return;
+      }
+      const stage7PvpIdx = ROUND_SCHEDULE.findIndex((r) => r.stage === 7 && r.round === 1 && r.type === 'pvp');
+      this.scheduleIndex = stage7PvpIdx >= 0 ? stage7PvpIdx : Math.max(0, ROUND_SCHEDULE.length - 2);
+      this.showToast('서든 데스: 최후의 1인이 남을 때까지 전투가 계속됩니다!');
+    } else {
+      this.scheduleIndex = Math.min(ROUND_SCHEDULE.length - 1, this.scheduleIndex + 1);
+    }
+    const entry = ROUND_SCHEDULE[this.scheduleIndex];
+    // Treat round-start grants as planning: units granted by hooks/encounters merge immediately.
+    this.phase = 'planning';
+    this.purchasedLastRound = this.purchasedThisRound;
+    this.purchasedThisRound = false;
+    this.shopRerolledThisRound = false;
+    this.applyEncounterRoundStart(entry);
+    this.applyRoundStartAugmentHooks(entry);
+    this.applyPandoraItems();
+    this.bridge?.onScuttleParty?.(Boolean(this.encounter?.scuttleParty && entry.type === 'pve'));
+
+    if (entry.type === 'carousel') {
+      // Carousel rounds give no base income, no interest and no XP - only the shared draft.
+      if (!this.mpRoomCode) this.carouselOffers = this.generateCarouselOffers();
+      this.carouselPicked = false;
+      this.carouselElapsed = 0;
+      this.carouselRunTargetId = null;
+      this.carouselBotPicked.clear();
+      this.pendingCarouselOfferId = null;
+      this.bridge?.onCarouselRunTarget(null);
+      this.phase = 'carousel';
+      this.timerSec = entry.durationSec;
+      this.timerTotalSec = entry.durationSec;
+      this.showBanner(`${entry.label} 공동 선택`, '체력이 낮은 순서대로 출전합니다', 'gold', 2.2);
+      if (autoParts.length > 0) this.showToast(`전리품 자동 획득: ${autoParts.join(', ')}`);
+      this.syncHumanSummary();
+      this.pushSceneAll();
+      this.emitHud(true);
+      return;
+    }
+
+    // Real TFT passive round economy income (1-2: 2G, 1-3: 2G, 1-4: 3G, 2-1: 4G, 2-2+: 5G) + interest + streak.
     const baseGold = getBaseRoundIncome(entry.label);
-    const interest = fromCarousel ? 0 : calcInterest(this.gold);
-    const streakGold = fromCarousel ? 0 : calcStreakBonus(this.streak);
+    const interest = calcInterest(this.gold);
+    const streakGold = calcStreakBonus(this.streak);
     const income = baseGold + interest + streakGold;
     this.gold += income;
 
-    // Real TFT passive +2 XP every round after 1-1 carousel
-    const next = applyXpGain(this.level, this.xp, 2);
+    // Real TFT passive +2 XP every round after the opening round
+    const prevLvl = this.level;
+    const next = applyXpGain(this.level, this.xp, 2, this.xpDiscount());
     this.level = next.level;
     this.xp = next.xp;
+    if (this.level > prevLvl) this.handleLevelUp(prevLvl, this.level);
 
-    if (!fromCarousel) {
-      if (!this.shopLocked) {
-        this.rollShopSlots();
-      } else {
-        // Real TFT shop lock holds for one round then auto-unlocks
-        this.shopLocked = false;
-      }
+    if (!this.shopLocked) {
+      this.rollShopSlots();
+    } else {
+      // Real TFT shop lock holds for one round then auto-unlocks
+      this.shopLocked = false;
     }
 
     const incomeNote =
       interest > 0 || streakGold > 0
         ? `+${income}G (기본 ${baseGold} · 이자 ${interest} · 연승/연패 ${streakGold})`
         : `+${income}G`;
-    this.showToast(`${entry.label} 수입: ${incomeNote}`);
+    if (this.roundResult) this.roundResult.goldGained = (this.roundResult.goldGained ?? 0) + income;
+    const autoNote = autoParts.length > 0 ? ` · 전리품: ${autoParts.join(', ')}` : '';
+    this.showToast(`${entry.label} 수입: ${incomeNote}${autoNote}`);
 
     // Prepare next opponent
     if (entry.type === 'pve') {
       const pve = this.buildPvEBoard(entry.label);
-      this.currentEnemyName = pve.name;
+      this.currentEnemyName = this.encounter?.scuttleParty ? `바위 게 무리 (${pve.name})` : pve.name;
       this.currentEnemyId = 'pve';
       this.currentEnemyUnits = pve.units;
     } else {
-      const living = this.players.filter((p) => !p.isHuman && !p.eliminated);
-      const opp = living[Math.floor(Math.random() * living.length)];
+      const opp = this.pickOpponent();
       if (opp) {
         this.currentEnemyName = opp.name;
         this.currentEnemyId = opp.id;
         if (this.mpHumanIds.has(opp.id) && opp.boardUnits.length > 0) {
-          // Mirror real opponent's live board onto top half (rows 0..3)
+          // Mirror a human opponent's live board (player rows 4..7) onto the top half.
           this.currentEnemyUnits = opp.boardUnits.map((u, idx) => ({
             ...u,
             uid: `opp_${opp.id}_${idx}`,
@@ -1515,23 +7541,42 @@ export class TftGameEngine {
             row: Math.max(0, Math.min(3, 7 - u.row)),
             items: [...u.items],
           }));
+        } else if (this.mpHumanIds.has(opp.id)) {
+          // Human opponent has not deployed any units yet.
+          this.currentEnemyUnits = [];
+        } else if (opp.boardUnits.length > 0) {
+          // AI boards are already generated in enemy rows 0..3 and stay consistent with the leaderboard.
+          this.currentEnemyUnits = opp.boardUnits.map((u, idx) => ({
+            ...u,
+            uid: `opp_${opp.id}_${idx}`,
+            items: [...u.items],
+          }));
         } else {
-          this.currentEnemyUnits = generateAiBoard(entry.stage);
+          const oppRng = this.mpRoomCode
+            ? mulberry32(hashSeed(`${this.mpRoomCode}:opp:${this.scheduleIndex}:${opp.id}`))
+            : Math.random;
+          this.currentEnemyUnits = generateAiBoard(entry.stage, oppRng, opp.level);
         }
+      } else {
+        // No other participant: mirror the player's own board as a shadow opponent.
+        this.currentEnemyName = `${this.playerName}의 그림자`;
+        this.currentEnemyId = 'shadow';
+        const own = this.units.filter((u) => u.location === 'board');
+        this.currentEnemyUnits = own.length > 0
+          ? own.map((u, idx) => ({
+              ...u,
+              uid: `shadow_${idx}`,
+              col: 6 - Math.max(0, Math.min(6, u.col)),
+              row: Math.max(0, Math.min(3, 7 - u.row)),
+              items: [...u.items],
+            }))
+          : generateAiBoard(entry.stage, Math.random, this.level);
       }
     }
 
     // Check if an Augment modal precedes this round
     if (entry.augmentBefore) {
-      const tier = entry.augmentBefore;
-      const ownedIds = new Set(this.augments.map((a) => a.id));
-      const pool = AUGMENTS.filter((a) => a.tier === tier && !ownedIds.has(a.id));
-      const shuffled = [...pool];
-      for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-      }
-      this.augmentChoices = shuffled.slice(0, 3);
+      this.rollAugmentChoices();
       this.timerSec = entry.durationSec;
       this.timerTotalSec = entry.durationSec;
       if (this.augmentChoices.length > 0) {
@@ -1560,21 +7605,64 @@ export class TftGameEngine {
   }
 
   private triggerGameOver(victory: boolean): void {
-    const aliveHigher = this.players.filter((p) => !p.isHuman && p.hp > this.playerHp).length;
-    const placement = victory ? 1 : Math.min(8, aliveHigher + 1);
-    const prevBest = Number(localStorage.getItem('tft_best_place') || '8');
+    const aliveHigher = this.players.filter(
+      (p) => !p.isHuman && !p.eliminated && p.hp > this.playerHp,
+    ).length;
+    const placement = victory ? 1 : Math.min(8, Math.max(1, aliveHigher + 1));
+    const top4 = placement <= 4;
+    let prevBest = 8;
+    if (typeof localStorage !== 'undefined') {
+      prevBest = Number(localStorage.getItem('tft_best_place') || '8');
+      const bestPlacement = Math.min(prevBest, placement);
+      localStorage.setItem('tft_best_place', String(bestPlacement));
+    }
     const bestPlacement = Math.min(prevBest, placement);
-    localStorage.setItem('tft_best_place', String(bestPlacement));
+
+    // Final standings: alive bots by HP, human at its placement, then eliminated bots.
+    const human = this.players.find((p) => p.isHuman);
+    const others = this.players.filter((p) => !p.isHuman);
+    const aliveBots = others.filter((p) => !p.eliminated && p.hp > 0).sort((a, b) => b.hp - a.hp);
+    const deadBots = others.filter((p) => p.eliminated || p.hp <= 0).sort((a, b) => b.hp - a.hp || a.id.localeCompare(b.id));
+    const total = Math.max(8, this.players.length);
+    const standings: import('./types').StandingEntry[] = [];
+    let ai = 0;
+    let di = 0;
+    for (let rank = 1; rank <= total; rank++) {
+      if (rank === placement && human) {
+        standings.push({
+          id: human.id,
+          name: this.playerName || human.name,
+          hp: this.playerHp,
+          placement: rank,
+          isHuman: true,
+          eliminated: this.playerHp <= 0,
+        });
+        continue;
+      }
+      const p = ai < aliveBots.length ? aliveBots[ai++] : deadBots[di++];
+      if (!p) continue;
+      standings.push({
+        id: p.id,
+        name: p.name,
+        hp: p.hp,
+        placement: rank,
+        isHuman: false,
+        eliminated: p.eliminated || p.hp <= 0,
+      });
+    }
+    this.finalStandings = standings;
+    this.top4Reached = this.top4Reached || top4;
 
     this.endGame = {
       victory,
+      top4,
       placement,
       stageLabel: ROUND_SCHEDULE[this.scheduleIndex]?.label ?? '1-1',
       roundsWon: this.roundsWon,
       roundsPlayed: this.roundsPlayed,
       bestPlacement,
       finalUnits: this.units.filter((u) => u.location === 'board').length,
-      threeStarCount: this.units.filter((u) => u.star === 3).length,
+      threeStarCount: this.units.filter((u) => u.star >= 3).length,
     };
     this.screen = 'gameover';
     this.syncBodyState();
@@ -1582,6 +7670,8 @@ export class TftGameEngine {
   }
 
   private syncHumanSummary(): void {
+    this.checkKdaAscension();
+    this.updateSeraphineForm();
     const human = this.players.find((p) => p.isHuman);
     if (!human) return;
     human.hp = this.playerHp;
@@ -1589,10 +7679,14 @@ export class TftGameEngine {
     human.gold = this.gold;
     human.streak = this.streak;
     human.boardUnits = this.units.filter((u) => u.location === 'board');
+    // Keep live quest counters (K/DA star total) in sync whenever the roster changes.
+    this.updateQuestProgress(null);
     this.pushMpState();
   }
 
   private pushScenePlanning(): void {
+    // Never reset the scene to planning while a fight is being simulated.
+    if (this.phase === 'combat' || this.phase === 'resolution') return;
     this.bridge?.onSyncPlanning(this.units, this.currentEnemyUnits);
   }
 
@@ -1616,61 +7710,230 @@ export class TftGameEngine {
     this.hudDirty = true;
   }
 
+  private buildSpellPreview(def: ChampionDef, starIdx: number, _ad: number, ap: number): string[] {
+    const out: string[] = [];
+    // TFT ability tuples scale with AP for every damage type.
+    const scale = ap / 100;
+    const dmgLabel = def.damageType === 'physical' ? '물리' : def.damageType === 'true' ? '고정' : '마법';
+    if (def.baseDamage?.[starIdx]) {
+      const power = Math.max(1, Math.round(def.baseDamage[starIdx] * scale));
+      const targets = (def.abilityTargets ?? 0) > 1 ? ` × 최대 ${def.abilityTargets}명` : '';
+      out.push(`${dmgLabel} 피해 ${power} (AP ${ap} 기준)${targets}`);
+    }
+    if (def.secondaryDamage?.[starIdx]) {
+      out.push(`추가 ${dmgLabel} 피해 ${Math.round(def.secondaryDamage[starIdx] * scale)}`);
+    }
+    if (def.abilityShield?.[starIdx]) out.push(`보호막 ${Math.round((def.abilityShield[starIdx] * ap) / 100)}`);
+    if (def.abilityAllyShield?.[starIdx]) out.push(`아군 보호막 ${Math.round((def.abilityAllyShield[starIdx] * ap) / 100)}`);
+    if (def.abilityHeal?.[starIdx]) {
+      const target = def.abilityHealTarget === 'lowestAlly' ? '최저 체력 아군' : def.abilityHealTarget === 'allAllies' ? '모든 아군' : '자신';
+      out.push(`${target} 회복 ${Math.round((def.abilityHeal[starIdx] * ap) / 100)}${def.abilityHealMissingBonus ? ' (잃은 체력 비례 증가)' : ''}`);
+    }
+    if (def.abilityAttackHeal?.[starIdx]) out.push(`공격당 회복 ${Math.round((def.abilityAttackHeal[starIdx] * ap) / 100)}`);
+    if (def.abilitySpellHealPct) out.push(`스킬 피해의 ${Math.round(def.abilitySpellHealPct * 100)}% 회복`);
+    return out;
+  }
+
   public getSnapshot(): GameHudSnapshot {
     const cur = ROUND_SCHEDULE[this.scheduleIndex] ?? ROUND_SCHEDULE[0];
     const stageEntries = ROUND_SCHEDULE.filter((r) => r.stage === cur.stage);
     const boardUnits = this.units.filter((u) => u.location === 'board');
-    const activeTraits = computeActiveTraits(boardUnits);
+    const scoutingTargetPreview = this.scoutingId ? this.players.find((p) => p.id === this.scoutingId) : null;
+    const activeTraits = computeActiveTraits(scoutingTargetPreview ? scoutingTargetPreview.boardUnits : boardUnits);
 
     const ownedCounts: Record<string, number> = {};
     for (const u of this.units) {
-      ownedCounts[u.champId] = (ownedCounts[u.champId] ?? 0) + (u.star === 1 ? 1 : u.star === 2 ? 3 : 9);
+      ownedCounts[u.champId] = (ownedCounts[u.champId] ?? 0) + (u.star === 1 ? 1 : u.star === 2 ? 3 : u.star === 3 ? 9 : 27);
     }
 
     let selectedUnit: GameHudSnapshot['selectedUnit'] = null;
     if (this.selectedUnitUid) {
-      const u = this.units.find((x) => x.uid === this.selectedUnitUid);
-      if (u) {
-        const def = CHAMPIONS[u.champId];
-        const st = computeUnitStats(u, activeTraits, this.augments);
+      // In combat show the live actor (current HP/shield, live AD/AP/AS, item stacks).
+      const actor = this.phase === 'combat' ? this.combatActors.find((a) => a.uid === this.selectedUnitUid) : null;
+      if (actor) {
+        const def = CHAMPIONS[actor.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
+        const starIdx = Math.max(0, Math.min(2, actor.star - 1));
+        const liveDur = actor.durability + actor.juggExtra * (1 - actor.hp / Math.max(1, actor.maxHp));
         selectedUnit = {
-          uid: u.uid,
+          uid: actor.uid,
           name: def.name,
           title: def.title,
-          star: u.star,
+          star: actor.star,
           cost: def.cost,
-          sellValue: getUnitSellValue(u),
-          hp: st.maxHp,
-          ad: st.ad,
-          ap: st.ap,
-          armor: st.armor,
-          mr: st.mr,
-          as: st.attackSpeed,
-          range: st.range,
-          mana: st.startMana,
-          maxMana: st.maxMana,
-          critChance: Math.round(st.critChance * 100),
+          sellValue: 0,
+          hp: actor.maxHp,
+          ad: actor.ad,
+          ap: actor.ap,
+          armor: actor.armor,
+          mr: actor.mr,
+          as: actor.attackSpeed,
+          range: def.range,
+          mana: Math.floor(actor.mana),
+          maxMana: actor.maxMana,
+          critChance: Math.round(actor.critChance * 100),
+          critDamage: Math.round(actor.critMultiplier * 100),
+          baseHp: actor.baseMaxHp,
+          baseAd: actor.baseAd,
+          baseAp: 100,
+          baseArmor: actor.baseArmor,
+          baseMr: actor.baseMr,
+          baseAs: actor.baseAs,
+          baseCritChance: 25,
           spellName: def.spellName,
           spellDesc: def.spellDesc,
           spellIconUrl: def.spellIconUrl,
-          items: u.items,
-          traits: def.traits,
-          location: u.location,
+          spellPreview: this.buildSpellPreview(def, starIdx, actor.ad, actor.ap),
+          dynamicStacks: this.getActorStacks(actor),
+          lifesteal: Math.round(actor.lifesteal * 100),
+          durability: Math.round(liveDur * 100),
+          dmgAmp: Math.round(actor.dmgAmp * 100),
+          manaRegen: actor.manaRegen,
+          inCombat: true,
+          hpNow: Math.max(0, Math.ceil(actor.hp)),
+          shield: Math.round(actor.shield),
+          isEnemy: actor.team === 'enemy',
+          items: actor.items,
+          traits: actor.traits,
+          location: 'board',
         };
+      } else {
+        const u = this.units.find((x) => x.uid === this.selectedUnitUid);
+        if (u) {
+          const def = CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
+          const starIdx = Math.max(0, Math.min(2, u.star - 1));
+          const st = computeUnitStats(u, activeTraits, this.augments, {
+            playerLevel: this.level,
+            playerHp: this.playerHp,
+            boardUnits,
+            unitSide: 'player',
+            pvpCombats: this.pvpCombatsPlayed,
+            malzaharInstruments: this.malzaharInstruments,
+          });
+          // Star-scaled base stats without items / traits / augments (for the base-vs-bonus tooltip).
+          const baseSt = computeUnitStats({ ...u, items: [] }, [], [], { playerLevel: this.level, playerHp: this.playerHp, boardUnits, unitSide: 'player', pvpCombats: this.pvpCombatsPlayed });
+          const pendingStacks: Array<{ label: string; value: string }> = [];
+          if (u.items.includes('DA_GuinsoosRageblade')) pendingStacks.push({ label: '격노검 공격속도', value: '전투 중 공격마다 +7% (최대 25중첩)' });
+          if (u.items.includes('DA_ArchangelsStaff')) pendingStacks.push({ label: '대천사 주문력', value: '전투 중 5초마다 +20%' });
+          if (u.items.includes('DA_KrakensFury')) pendingStacks.push({ label: '크라켄 공격력', value: '공격마다 +3.5% (최대 15중첩)' });
+          if (u.items.includes('DA_TitansResolve')) pendingStacks.push({ label: '거인 결의', value: '공격/피격마다 +2% (최대 25중첩)' });
+          if (u.items.includes('DA_StrikersFlail')) pendingStacks.push({ label: '타격대의 철퇴', value: '치명타마다 +5% 피해증폭 (최대 4중첩)' });
+          if (u.items.includes('DA_Quicksilver')) pendingStacks.push({ label: '수은', value: '18초 제어 면역 · 매초 +3% 공속' });
+          selectedUnit = {
+            uid: u.uid,
+            name: def.name,
+            title: def.title,
+            star: u.star,
+            cost: def.cost,
+            sellValue: getUnitSellValue(u),
+            hp: st.maxHp,
+            ad: st.ad,
+            ap: st.ap,
+            armor: st.armor,
+            mr: st.mr,
+            as: st.attackSpeed,
+            range: st.range,
+            mana: st.startMana,
+            maxMana: st.maxMana,
+            critChance: Math.round(st.critChance * 100),
+            critDamage: Math.round(st.critMultiplier * 100),
+            baseHp: baseSt.maxHp,
+            baseAd: baseSt.ad,
+            baseAp: baseSt.ap,
+            baseArmor: baseSt.armor,
+            baseMr: baseSt.mr,
+            baseAs: baseSt.attackSpeed,
+            baseCritChance: Math.round(baseSt.critChance * 100),
+            spellName: def.spellName,
+            spellDesc: def.spellDesc,
+            spellIconUrl: def.spellIconUrl,
+            spellPreview: this.buildSpellPreview(def, starIdx, st.ad, st.ap),
+            dynamicStacks: pendingStacks,
+            lifesteal: Math.round(st.lifesteal * 100),
+            durability: Math.round(st.durability * 100),
+            dmgAmp: Math.round(st.dmgAmp * 100),
+            manaRegen: st.manaRegen,
+            inCombat: false,
+            isEnemy: false,
+            items: u.items,
+            traits: getUnitTraits(u),
+            location: u.location,
+            lockedUntil: u.lockedUntil,
+          };
+        }
       }
     }
 
     const sortedPlayers = [...this.players].sort((a, b) => {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
       if (b.hp !== a.hp) return b.hp - a.hp;
       return a.isHuman ? -1 : 1;
     });
+    const provisionalStandings: import('./types').StandingEntry[] = sortedPlayers.map((p, idx) => ({
+      id: p.id,
+      name: p.name,
+      hp: p.hp,
+      placement: idx + 1,
+      isHuman: p.isHuman,
+      eliminated: p.eliminated,
+    }));
+    const standings = this.endGame && this.finalStandings.length > 0 ? this.finalStandings : provisionalStandings;
+    const teamSizeBonus =
+      this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0) +
+      boardUnits.reduce((sum, u) => sum + u.items.reduce((si, iid) => si + (ITEMS[iid]?.teamSize ?? 0), 0), 0);
 
     const scoutingTarget = this.scoutingId ? this.players.find((p) => p.id === this.scoutingId) : null;
+    const ownActiveTraitCount = computeActiveTraits(boardUnits).filter((t) => t.tier > 0).length;
+    const unlockQuests: GameHudSnapshot['unlockQuests'] = [
+      {
+        champId: 'DA_Seraphine19_Indie',
+        name: '세라핀',
+        condition: '2-4 공동선택 전 새로고침 4회',
+        progress: `${Math.min(4, this.rerollsBeforeStage2Carousel)}/4`,
+        done: this.seraphineUnlocked,
+      },
+      {
+        champId: 'DA_Wukong19',
+        name: '오공',
+        condition: 'Lv.7+ · 자야 출전 피해량 25,000',
+        progress: `Lv.${this.level} · ${Math.min(25000, Math.round(this.xayahAllyDamage)).toLocaleString()}/25,000`,
+        done: this.unlockedSet19Champs.has('DA_Wukong19'),
+      },
+      {
+        champId: 'DA_Rakan19',
+        name: '라칸',
+        condition: 'Lv.8+ · 연승 4회 또는 연패 3회',
+        progress: `Lv.${this.level} · ${this.streak >= 0 ? `${this.streak}연승` : `${Math.abs(this.streak)}연패`}`,
+        done: this.unlockedSet19Champs.has('DA_Rakan19'),
+      },
+      {
+        champId: 'DA_Smeech19',
+        name: '스미치',
+        condition: 'Lv.9+ · 활성 시너지 9개',
+        progress: `Lv.${this.level} · ${ownActiveTraitCount}/9`,
+        done: this.unlockedSet19Champs.has('DA_Smeech19'),
+      },
+      {
+        champId: 'DA_Sona19',
+        name: '소나',
+        condition: 'Lv.10+ · 콜라보 영감 20회',
+        progress: `Lv.${this.level} · ${Math.min(20, this.teamCollabHits.player)}/20`,
+        done: this.unlockedSet19Champs.has('DA_Sona19'),
+      },
+      {
+        champId: 'DA_BaronNashor19',
+        name: '내셔 남작',
+        condition: '말자하 악기 5개 + 피해량 60,000',
+        progress: `${this.malzaharInstruments}/5 · ${Math.min(60000, Math.round(this.malzaharDamage)).toLocaleString()}/60,000`,
+        done: this.malzaharBaronGiven,
+      },
+    ];
 
     return {
       screen: this.screen,
       phase: this.phase,
       playerName: this.playerName,
+      standings,
+      top4Reached: this.top4Reached,
       setLabel: SET_LABEL,
       stageLabel: cur.label,
       stageIndex: this.scheduleIndex,
@@ -1682,17 +7945,28 @@ export class TftGameEngine {
       })),
       timerSec: this.timerSec,
       timerTotalSec: this.timerTotalSec,
+      overtime: this.overtime,
       gold: this.gold,
       interest: calcInterest(this.gold),
+      incomePreview: {
+        base: getBaseRoundIncome(
+          ROUND_SCHEDULE[Math.min(ROUND_SCHEDULE.length - 1, this.scheduleIndex + 1)]?.label ?? '2-2',
+        ),
+        interest: calcInterest(this.gold),
+        streak: calcStreakBonus(this.streak),
+      },
+      liveStartedAt: this.liveStartedAt,
+      isLiveRoom: this.isLiveRoom,
       streak: this.streak,
       level: this.level,
       xp: this.xp,
-      xpNeeded: XP_TO_NEXT[this.level] ?? 999,
+      xpNeeded: this.level >= 10 ? 999 : Math.max(1, (XP_TO_NEXT[this.level] ?? 999) - this.xpDiscount()),
       boardCount: boardUnits.length,
-      boardCap: this.level,
+      boardCap: this.level + teamSizeBonus,
       benchCount: this.units.filter((u) => u.location === 'bench').length,
       shopOdds: getShopOddsForLevel(this.level),
       shopLocked: this.shopLocked,
+      freeRerolls: this.freeRerolls,
       shop: this.shop,
       ownedCounts,
       activeTraits,
@@ -1702,6 +7976,9 @@ export class TftGameEngine {
       selectedUnit,
       augments: [...this.augments],
       augmentChoices: [...this.augmentChoices],
+      augmentRerolls: this.augmentRerolls,
+      augmentSlotRerolls: [...this.augmentSlotRerolls],
+      unlockQuests,
       carouselOffers: [...this.carouselOffers],
       players: sortedPlayers,
       scoutingId: this.scoutingId,
@@ -1716,6 +7993,29 @@ export class TftGameEngine {
       roomCode: this.mpRoomCode,
       roomName: this.mpRoomName,
       roomHumanCount: this.mpRoomCode ? this.mpHumanIds.size : 0,
+      currentOpponentName: this.currentEnemyName,
+      isPveRound: cur.type === 'pve',
+      roundResult: this.roundResult,
+      aiFill: this.aiFill || !this.mpRoomCode,
+      quests: this.quests.map((q) => ({
+        id: q.id,
+        augmentName: q.augmentName,
+        traitName: q.traitName,
+        desc: q.desc,
+        progress: Math.round(q.progress),
+        goal: q.goal,
+        unit: q.unit,
+        done: q.done,
+      })),
+      carouselReleaseIn: this.getCarouselReleaseRemaining(),
+      carouselOrderText: (() => {
+        const info = this.getCarouselOrderInfo();
+        if (!info) return null;
+        return `체력이 낮은 순서 ${info.position}/${info.total} · ${info.position === 1 ? '선출' : `${Math.ceil(this.getCarouselReleaseRemaining())}초 후 출전`}`;
+      })(),
+      encounter: this.encounter
+        ? { id: this.encounter.id, presenter: this.encounter.presenter, name: this.encounter.name, desc: this.encounter.desc }
+        : null,
     };
   }
 

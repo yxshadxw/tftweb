@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { Request, Response } from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -144,6 +145,149 @@ async function fetchAllowedImage(startUrl: URL): Promise<{ buf: Buffer; contentT
   throw new Error('upstream_redirect_limit');
 }
 
+// ---- Accounts (file-backed, salted scrypt passwords, bearer sessions) ----
+interface StoredAccount {
+  key: string;
+  name: string;
+  salt: string;
+  hash: string;
+  createdAt: number;
+  level: number;
+  xp: number;
+  games: number;
+  top4s: number;
+  wins: number;
+  bestPlacement: number;
+  guest?: boolean;
+}
+
+interface PublicAccount {
+  name: string;
+  createdAt: number;
+  level: number;
+  xp: number;
+  games: number;
+  top4s: number;
+  wins: number;
+  bestPlacement: number;
+  guest?: boolean;
+}
+
+const ACCOUNT_DATA_DIR = path.join(PROJECT_ROOT, '.data');
+const ACCOUNTS_FILE = path.join(ACCOUNT_DATA_DIR, 'accounts.json');
+const accounts = new Map<string, StoredAccount>();
+const sessions = new Map<string, string>();
+const guestAccounts = new Map<string, StoredAccount>();
+
+function loadAccounts(): void {
+  try {
+    const raw = fs.readFileSync(ACCOUNTS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as { accounts?: StoredAccount[] };
+    for (const acc of parsed.accounts ?? []) {
+      if (acc && typeof acc.key === 'string' && typeof acc.hash === 'string') accounts.set(acc.key, acc);
+    }
+  } catch {
+    // First run: no account file yet.
+  }
+}
+
+function saveAccounts(): void {
+  try {
+    fs.mkdirSync(ACCOUNT_DATA_DIR, { recursive: true, mode: 0o700 });
+    const list = [...accounts.values()].map((a) => ({ ...a, guest: undefined }));
+    const tmp = `${ACCOUNTS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ accounts: list }), { mode: 0o600 });
+    fs.renameSync(tmp, ACCOUNTS_FILE);
+  } catch (err) {
+    console.error('Failed to persist accounts:', err);
+  }
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 32).toString('hex');
+}
+
+function publicAccount(acc: StoredAccount): PublicAccount {
+  return {
+    name: acc.name,
+    createdAt: acc.createdAt,
+    level: acc.level,
+    xp: acc.xp,
+    games: acc.games,
+    top4s: acc.top4s,
+    wins: acc.wins,
+    bestPlacement: acc.bestPlacement,
+    ...(acc.guest ? { guest: true } : {}),
+  };
+}
+
+function cleanName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const name = raw.trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 14) return null;
+  if (/[<>\\/\u0000-\u001f]/.test(name)) return null;
+  return name;
+}
+
+function cleanPassword(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (raw.length < 4 || raw.length > 64) return null;
+  return raw;
+}
+
+function newAccount(name: string, password: string | null): StoredAccount {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return {
+    key: name.toLowerCase(),
+    name,
+    salt,
+    hash: password === null ? '' : hashPassword(password, salt),
+    createdAt: Date.now(),
+    level: 1,
+    xp: 0,
+    games: 0,
+    top4s: 0,
+    wins: 0,
+    bestPlacement: 0,
+  };
+}
+
+function issueToken(accKey: string): string {
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, accKey);
+  return token;
+}
+
+function bearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return token.length >= 16 ? token : null;
+}
+
+function resolveSession(req: Request): { token: string; account: StoredAccount } | null {
+  const token = bearerToken(req);
+  if (!token) return null;
+  const guest = guestAccounts.get(token);
+  if (guest) return { token, account: guest };
+  const key = sessions.get(token);
+  if (!key) return null;
+  const account = accounts.get(key);
+  return account ? { token, account } : null;
+}
+
+const PLACEMENT_XP = [0, 10, 8, 7, 6, 4, 3, 2, 1];
+
+function recordResult(acc: StoredAccount, placement: number, top4: boolean, victory: boolean): void {
+  const place = Math.max(1, Math.min(8, Math.round(placement)));
+  acc.games += 1;
+  if (top4 || place <= 4) acc.top4s += 1;
+  if (victory || place === 1) acc.wins += 1;
+  if (acc.bestPlacement === 0 || place < acc.bestPlacement) acc.bestPlacement = place;
+  acc.xp += PLACEMENT_XP[place] ?? 1;
+  acc.level = 1 + Math.floor(acc.xp / 60);
+}
+
 function sendImageResponse(res: Response, buf: Buffer, contentType: string): void {
   res.setHeader('Content-Type', contentType);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -157,6 +301,8 @@ function sendImageResponse(res: Response, buf: Buffer, contentType: string): voi
 async function start(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '16kb' }));
+  loadAccounts();
 
   const roomServer = new MultiplayerRoomServer();
 
@@ -164,8 +310,100 @@ async function start(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.post('/api/auth/signup', (req: Request, res: Response) => {
+    const name = cleanName(req.body?.name);
+    const password = cleanPassword(req.body?.password);
+    if (!name) {
+      res.status(400).json({ error: '소환사 이름은 2~14자로 입력하세요.' });
+      return;
+    }
+    if (!password) {
+      res.status(400).json({ error: '비밀번호는 4~64자로 입력하세요.' });
+      return;
+    }
+    const key = name.toLowerCase();
+    if (accounts.has(key)) {
+      res.status(409).json({ error: '이미 사용 중인 소환사 이름입니다.' });
+      return;
+    }
+    const account = newAccount(name, password);
+    accounts.set(key, account);
+    saveAccounts();
+    const token = issueToken(key);
+    res.status(201).json({ token, user: publicAccount(account) });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const name = cleanName(req.body?.name);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!name || !password) {
+      res.status(400).json({ error: '소환사 이름과 비밀번호를 입력하세요.' });
+      return;
+    }
+    const account = accounts.get(name.toLowerCase());
+    if (!account) {
+      res.status(401).json({ error: '등록되지 않은 소환사 이름입니다.' });
+      return;
+    }
+    const expected = Buffer.from(account.hash, 'hex');
+    const actual = Buffer.from(hashPassword(password, account.salt), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      res.status(401).json({ error: '비밀번호가 올바르지 않습니다.' });
+      return;
+    }
+    const token = issueToken(account.key);
+    res.json({ token, user: publicAccount(account) });
+  });
+
+  app.post('/api/auth/guest', (req: Request, res: Response) => {
+    const name = cleanName(req.body?.name) ?? '게스트';
+    const account = newAccount(name, null);
+    account.guest = true;
+    const token = crypto.randomBytes(24).toString('hex');
+    guestAccounts.set(token, account);
+    res.status(201).json({ token, user: publicAccount(account) });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const session = resolveSession(req);
+    if (!session) {
+      res.status(401).json({ error: '로그인이 필요합니다.' });
+      return;
+    }
+    res.json({ user: publicAccount(session.account) });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const token = bearerToken(req);
+    if (token) {
+      sessions.delete(token);
+      guestAccounts.delete(token);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/result', (req: Request, res: Response) => {
+    const session = resolveSession(req);
+    if (!session) {
+      res.status(401).json({ error: '로그인이 필요합니다.' });
+      return;
+    }
+    const placement = Number(req.body?.placement);
+    if (!Number.isFinite(placement) || placement < 1 || placement > 8) {
+      res.status(400).json({ error: '순위 값이 올바르지 않습니다.' });
+      return;
+    }
+    recordResult(session.account, placement, Boolean(req.body?.top4), Boolean(req.body?.victory));
+    if (!session.account.guest) saveAccounts();
+    res.json({ user: publicAccount(session.account) });
+  });
+
   app.get('/api/rooms', (_req: Request, res: Response) => {
     res.json({ rooms: roomServer.listPublicRooms() });
+  });
+
+  app.get('/api/live', (_req: Request, res: Response) => {
+    res.json({ live: roomServer.getLiveStatus() });
   });
 
   app.get('/api/download/tft-3d-arena-server.zip', (_req: Request, res: Response) => {
@@ -205,6 +443,81 @@ async function start(): Promise<void> {
     } catch (err) {
       const status = (err as Error & { status?: number }).status ?? 502;
       res.status(status).json({ error: 'Image unavailable' });
+    }
+  });
+
+  // Strictly allowlisted proxy for modelviewer.lol TFT Set 19 assets (no CORS headers upstream).
+  const MV_ID_RE = /^tft19_[a-z0-9_]+$/;
+  const MV_FILE_RE = /^(model\.json|model\.glb|tft\.json|textures\/[a-zA-Z0-9._-]+\.tex|clips\/\d+\.clip)$/;
+  const MV_MAX_BYTES = 16 * 1024 * 1024;
+  const MV_CACHE_MAX = 180;
+  const mvCache = new Map<string, { buf: Buffer; contentType: string; expiresAt: number }>();
+
+  app.get(/^\/api\/mv\/([^/]+)\/(.+)$/, async (req: Request, res: Response) => {
+    const id = req.params[0] ?? '';
+    const relPath = req.params[1] ?? '';
+    if (!MV_ID_RE.test(id) || !MV_FILE_RE.test(relPath) || relPath.includes('..') || relPath.includes('\\')) {
+      res.status(403).json({ error: 'Asset path not permitted' });
+      return;
+    }
+
+    const cacheKey = `${id}/${relPath}`;
+    const hit = mvCache.get(cacheKey);
+    if (hit && Date.now() <= hit.expiresAt) {
+      mvCache.delete(cacheKey);
+      mvCache.set(cacheKey, hit);
+      res.setHeader('Content-Type', hit.contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(200).send(hit.buf);
+      return;
+    }
+
+    const upstream = `https://assets.modelviewer.lol/tft/set19/models/${id}/${relPath}`;
+    try {
+      const up = await fetch(upstream, {
+        method: 'GET',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; TFT3DArena/1.0)',
+        },
+      });
+      if (!up.ok) {
+        res.status(up.status === 404 ? 404 : 502).json({ error: 'Model asset unavailable' });
+        return;
+      }
+      const declaredLen = Number(up.headers.get('content-length') ?? 0);
+      if (declaredLen > MV_MAX_BYTES) {
+        res.status(413).json({ error: 'Model asset too large' });
+        return;
+      }
+      const arr = await up.arrayBuffer();
+      if (arr.byteLength > MV_MAX_BYTES) {
+        res.status(413).json({ error: 'Model asset too large' });
+        return;
+      }
+      const buf = Buffer.from(arr);
+      const contentType = relPath.endsWith('.json')
+        ? 'application/json; charset=utf-8'
+        : relPath.endsWith('.glb')
+          ? 'model/gltf-binary'
+          : 'application/octet-stream';
+
+      if (buf.byteLength <= 4 * 1024 * 1024) {
+        while (mvCache.size >= MV_CACHE_MAX) {
+          const oldest = mvCache.keys().next().value;
+          if (!oldest) break;
+          mvCache.delete(oldest);
+        }
+        mvCache.set(cacheKey, { buf, contentType, expiresAt: Date.now() + CACHE_TTL_MS });
+      }
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(200).send(buf);
+    } catch {
+      res.status(502).json({ error: 'Model upstream failed' });
     }
   });
 

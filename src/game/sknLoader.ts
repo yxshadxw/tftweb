@@ -1,12 +1,27 @@
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { getModelViewerId } from './modelviewerMap';
+import { decodeRiotTex } from './texDecoder';
+import { decodeModelViewerClip } from './clipDecoder';
+import { ClipRowLite, getCastTimingForModel, registerCastTiming } from './castTimings';
 
 const MODEL_API_BASE = 'https://tft.yxshadxw.dev';
 
 interface ModelResolveResponse {
+  glbUrl?: string;
   sknUrl?: string;
   textureUrl?: string;
   textures?: string[];
   skinTag?: string;
+}
+
+export interface LoadedChampionModel {
+  group: THREE.Group;
+  materials: THREE.MeshStandardMaterial[];
+  topY: number;
+  animations?: THREE.AnimationClip[];
+  isGlb?: boolean;
 }
 
 interface ParsedSubmesh {
@@ -27,12 +42,154 @@ interface CachedModelData {
   offsetX: number;
   offsetY: number;
   offsetZ: number;
+  topY: number;
 }
 
+const gltfCache = new Map<string, Promise<GLTF | null>>();
+const gltfLoader = new GLTFLoader();
+gltfLoader.setCrossOrigin('anonymous');
 const modelCache = new Map<string, Promise<CachedModelData | null>>();
+const resolveCache = new Map<string, Promise<ModelResolveResponse | null>>();
 const textureCache = new Map<string, Promise<THREE.Texture | null>>();
 const textureLoader = new THREE.TextureLoader();
 textureLoader.setCrossOrigin('anonymous');
+
+// modelviewer.lol Set 19 caches (GLB + tft.json + decoded Riot TEX DataTextures)
+interface MvMaterialSlot {
+  param?: string;
+  file?: string;
+  srgb?: boolean;
+}
+interface MvMaterialEntry {
+  slot?: string;
+  blend?: string;
+  twoSided?: boolean;
+  slots?: MvMaterialSlot[];
+}
+interface MvTftLook {
+  materials?: MvMaterialEntry[];
+  clipRows?: ClipRowLite[];
+}
+const mvLookCache = new Map<string, Promise<MvTftLook | null>>();
+const mvTexCache = new Map<string, Promise<THREE.DataTexture | null>>();
+const mvClipsCache = new Map<string, Promise<THREE.AnimationClip[]>>();
+const MV_SKIP_MESH_RE = /(^recall|_recall|recall_|^joke$|^dance|djkeyboard|djgourd|^keyboard$|^guitar$|^mic_stand|smear|trail|shadow|outline|plane|dummy)/i;
+const MV_VFX_MESH_RE = /(tailvfx|^fire$|^vfx|vfx$|screen|wave|glow|aura)/i;
+
+interface LazyClipEntry {
+  name?: string;
+  uri?: string;
+}
+
+const MV_CLIP_SELECTORS: Array<{ role: string; match: RegExp; exclude?: RegExp }> = [
+  { role: 'idle', match: /(idle1|idle_base|idle0|idle)/i, exclude: /(toidle|into_idle|dance|recall|death|combineceremony)/i },
+  { role: 'run', match: /(run1|run|walk|move)/i, exclude: /(toidle|into_idle|recall|dance)/i },
+  { role: 'attack', match: /(attack1|attack|auto)/i, exclude: /(toidle|into_idle|crit_to|start$)/i },
+  { role: 'cast', match: /(_spell$|spell1a|spell1|spell_loop|spell_intro|spell2|spell3|spell4|spell|ewarpattack01|demonwindup|roar|ult|cast|ability|[qwer]activate|[qwer]dash)/i, exclude: /(toidle|intoidle|spell_exit|activation|traitactivation|combineceremony)/i },
+  { role: 'death', match: /(death|die|dead)/i, exclude: /(toidle|intoidle)/i },
+];
+
+function extractLazyClips(gltf: GLTF): LazyClipEntry[] {
+  const parserNodes = (gltf.parser?.json as { nodes?: Array<{ extras?: { lazyClips?: LazyClipEntry[] } }> } | undefined)?.nodes;
+  if (!Array.isArray(parserNodes)) return [];
+  const out: LazyClipEntry[] = [];
+  for (const n of parserNodes) {
+    const list = n?.extras?.lazyClips;
+    if (Array.isArray(list)) {
+      for (const c of list) {
+        if (c?.name && c?.uri && /^clips\/\d+\.clip$/.test(c.uri)) out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+function loadMvClipsCached(mvId: string, gltf: GLTF): Promise<THREE.AnimationClip[]> {
+  const existing = mvClipsCache.get(mvId);
+  if (existing) return existing;
+
+  const p = (async () => {
+    const lazy = extractLazyClips(gltf);
+    if (lazy.length === 0) return [];
+    // The viewer's own clip table tells us which animation is the skill cast; wait for it so the exact clip is fetched.
+    await loadMvLookCached(mvId);
+    const castTiming = getCastTimingForModel(mvId);
+
+    // Build exact glTF node index -> Three.js node name map
+    const nodeNameByIndex = new Map<number, string>();
+    const parserNodes = (gltf.parser?.json as { nodes?: Array<{ name?: string }> } | undefined)?.nodes;
+    if (Array.isArray(parserNodes)) {
+      for (let i = 0; i < parserNodes.length; i++) {
+        const nm = parserNodes[i]?.name;
+        if (nm) nodeNameByIndex.set(i, nm);
+      }
+    }
+
+    const existingNames = new Set((gltf.animations ?? []).map((a) => a.name.toLowerCase()));
+    const hasIdle = [...existingNames].some((n) => /(idle|stand|breath)/i.test(n));
+
+    const chosen = new Map<string, LazyClipEntry>();
+    for (const sel of MV_CLIP_SELECTORS) {
+      if (sel.role === 'idle' && hasIdle) continue;
+      if (sel.role === 'cast' && castTiming.clip) {
+        const exact = lazy.find((c) => c.name === castTiming.clip);
+        if (exact?.uri) {
+          if (!chosen.has(exact.uri)) chosen.set(exact.uri, exact);
+          continue;
+        }
+      }
+      // Prefer exact primary spell clip (e.g. AS_Ahri_KDA3_Spell) over numbered variants
+      const candidates = lazy.filter((c) => {
+        const nm = c.name ?? '';
+        if (!sel.match.test(nm)) return false;
+        if (sel.exclude && sel.exclude.test(nm)) return false;
+        return true;
+      });
+      if (candidates.length === 0) continue;
+      let pick = candidates[0];
+      if (sel.role === 'cast') {
+        pick =
+          candidates.find((c) => /_spell$/i.test(c.name ?? '')) ??
+          candidates.find((c) => /spell1a|spell1$|spell$/i.test(c.name ?? '')) ??
+          candidates.find((c) => /spell_loop/i.test(c.name ?? '')) ??
+          candidates.find((c) => /spell_intro/i.test(c.name ?? '')) ??
+          candidates.find((c) => /spell2/i.test(c.name ?? '')) ??
+          candidates.find((c) => /ewarpattack01/i.test(c.name ?? '')) ??
+          candidates[0];
+      }
+      if (pick.uri && !chosen.has(pick.uri)) chosen.set(pick.uri, pick);
+    }
+
+    // Fallback: if no cast clip matched after excluding "activation", allow spell/ewarp/ability/activation or Attack2 so casts look distinct
+    const hasCast = [...chosen.values()].some((c) => /(spell|ewarp|ult|cast|ability|[qwer]activate|[qwer]dash)/i.test(c.name ?? ''));
+    if (!hasCast) {
+      const alt =
+        lazy.find(
+          (c) => /(spell|ewarp|ult|cast|ability|[qwer]activate|[qwer]dash|activation)/i.test(c.name ?? '') && !/(toidle|intoidle|spell_exit|traitactivation)/i.test(c.name ?? ''),
+        ) ??
+        lazy.find((c) => /attack2|attack02/i.test(c.name ?? '') && !/(toidle|intoidle|start$)/i.test(c.name ?? ''));
+      if (alt?.uri && !chosen.has(alt.uri)) chosen.set(alt.uri, alt);
+    }
+
+    const loaded = await Promise.all(
+      [...chosen.values()].map(async (entry) => {
+        try {
+          const res = await fetch(`/api/mv/${encodeURIComponent(mvId)}/${entry.uri}`);
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          return await decodeModelViewerClip(buf, nodeNameByIndex, entry.name ?? entry.uri ?? 'clip');
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    return loaded.filter((c): c is THREE.AnimationClip => c !== null);
+  })();
+
+  mvClipsCache.set(mvId, p);
+  return p;
+}
 
 // Explicit key overrides where Set 19 apiName differs slightly from the model folder name
 const KEY_OVERRIDES: Record<string, string[]> = {
@@ -60,7 +217,7 @@ const KEY_OVERRIDES: Record<string, string[]> = {
   da_belveth19: ['belveth'],
 };
 
-const SKIP_SUBMESH_RE = /(smear|vfx|trail|shadow|halo_fx|plane|dummy|recall|eye_glow_fx|outline|jumprope|tennis|yoyo|icecream|emote|chair|mic_stand)/i;
+const SKIP_SUBMESH_RE = /(smear|vfx|trail|shadow|halo_fx|plane|dummy|recall|eye_glow_fx|outline|jumprope|tennis|yoyo|icecream|emote|chair|mic_stand|weapon_default|weapon_grass|weapon_water|weapon_rock)/i;
 const SKIP_TEXTURE_RE = /(smear|vfx|trail|noise|mask|glow|dissolve|alpha_fx)/i;
 const ACCESSORY_BOUNDS_RE = /(hair|cape|scarf|cloak|tail|wing|ribbon|veil|banner|flag|prop|weapon|boomerang)/i;
 
@@ -86,8 +243,20 @@ export function getModelCandidateKeys(apiName: string): string[] {
   return [...new Set(keys)];
 }
 
+// Matched local overrides where the remote proxy returns mismatched skin/texture pairs
+// (e.g. penguknight_sb_kami_tier1.skn paired with npc_pet_penguknight_base_tx_cm.png).
+const LOCAL_MODEL_OVERRIDES: Record<string, ModelResolveResponse> = {
+  petpenguknight: {
+    sknUrl: '/models/pengu/petpenguknight_base_tier1.skn',
+    textureUrl: '/models/pengu/npc_pet_penguknight_base_tx_cm.png',
+    textures: ['/models/pengu/npc_pet_penguknight_base_tx_cm.png'],
+    skinTag: 'petpenguknight/base_tier1',
+  },
+};
+
 function absoluteModelUrl(pathOrUrl: string): string {
   if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  if (pathOrUrl.startsWith('/models/')) return pathOrUrl;
   return `${MODEL_API_BASE}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
 }
 
@@ -281,24 +450,118 @@ function parseSknBuffer(buffer: ArrayBuffer): {
   return { submeshes, indices, positions, normals, uvs, numVerts };
 }
 
-async function resolveAndLoadModel(apiName: string, targetHeight: number): Promise<CachedModelData | null> {
-  const candidates = getModelCandidateKeys(apiName);
-  let resolved: ModelResolveResponse | null = null;
-
-  for (const key of candidates) {
-    try {
-      const res = await fetch(`${MODEL_API_BASE}/api/model/resolve?key=${encodeURIComponent(key)}`);
-      if (!res.ok) continue;
-      const json = (await res.json()) as ModelResolveResponse;
-      if (json?.sknUrl) {
-        resolved = json;
-        break;
-      }
-    } catch {
-      // Try next candidate or gracefully fall back to procedural rig
-    }
+function resolveModelMeta(apiName: string): Promise<ModelResolveResponse | null> {
+  const key = apiName.toLowerCase();
+  if (LOCAL_MODEL_OVERRIDES[key]) {
+    return Promise.resolve(LOCAL_MODEL_OVERRIDES[key]);
   }
+  const existing = resolveCache.get(key);
+  if (existing) return existing;
 
+  const p = (async () => {
+    const candidates = getModelCandidateKeys(apiName);
+    for (const candidate of candidates) {
+      try {
+        const res = await fetch(`${MODEL_API_BASE}/api/model/resolve?key=${encodeURIComponent(candidate)}`);
+        if (!res.ok) continue;
+        const json = (await res.json()) as ModelResolveResponse;
+        if (json?.glbUrl || json?.sknUrl) {
+          return json;
+        }
+      } catch {
+        // Try next candidate or gracefully fall back to procedural rig
+      }
+    }
+    return null;
+  })();
+
+  resolveCache.set(key, p);
+  return p;
+}
+
+function loadGltfCached(url: string): Promise<GLTF | null> {
+  const existing = gltfCache.get(url);
+  if (existing) return existing;
+
+  const p = new Promise<GLTF | null>((resolve) => {
+    gltfLoader.load(
+      url,
+      (gltf) => resolve(gltf),
+      undefined,
+      () => resolve(null),
+    );
+  });
+  gltfCache.set(url, p);
+  return p;
+}
+
+async function loadGlbModelInstance(
+  glbUrl: string,
+  targetHeight: number,
+  fallbackColor: string,
+): Promise<LoadedChampionModel | null> {
+  const gltf = await loadGltfCached(absoluteModelUrl(glbUrl));
+  if (!gltf?.scene) return null;
+
+  const cloned = cloneSkinned(gltf.scene);
+  const group = new THREE.Group();
+  const materials: THREE.MeshStandardMaterial[] = [];
+
+  cloned.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const clonedMats = origMats.map((m) => {
+      if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        const std = (m as THREE.MeshStandardMaterial).clone();
+        materials.push(std);
+        return std;
+      }
+      const fallback = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(fallbackColor),
+        roughness: 0.62,
+        metalness: 0.14,
+      });
+      materials.push(fallback);
+      return fallback;
+    });
+    mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+  });
+
+  cloned.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(cloned);
+  if (bounds.isEmpty()) return null;
+
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  bounds.getSize(size);
+  bounds.getCenter(center);
+
+  const scale = targetHeight / Math.max(size.y, 0.01);
+  const offsetY = -bounds.min.y * scale;
+  cloned.scale.setScalar(scale);
+  cloned.position.set(-center.x * scale, offsetY, -center.z * scale);
+  group.add(cloned);
+
+  const topY = bounds.max.y * scale + offsetY;
+  return {
+    group,
+    materials,
+    topY,
+    animations: gltf.animations ?? [],
+    isGlb: true,
+  };
+}
+
+async function resolveAndLoadModel(
+  apiName: string,
+  targetHeight: number,
+  prefetchedMeta?: ModelResolveResponse | null,
+): Promise<CachedModelData | null> {
+  const resolved = prefetchedMeta !== undefined ? prefetchedMeta : await resolveModelMeta(apiName);
   if (!resolved?.sknUrl) return null;
 
   try {
@@ -308,13 +571,21 @@ async function resolveAndLoadModel(apiName: string, targetHeight: number): Promi
     const parsed = parseSknBuffer(buffer);
     if (!parsed) return null;
 
-    // Build per-submesh geometries and compute unified + body-core bounds
-    // Centering X/Z on the core body submesh prevents long hair/tails/capes (e.g. Zoe) from pushing units off-pedestal
-    const submeshItems: CachedModelData['submeshes'] = [];
-    const bounds = new THREE.Box3();
-    const coreBounds = new THREE.Box3();
-    let hasBounds = false;
-    let hasCoreBounds = false;
+    // Build per-submesh geometries and compute unified + body-core bounds.
+    // Centering X/Z on the core body submesh prevents long hair/tails/capes (e.g. Zoe) from pushing units off-pedestal.
+    // Also filter out bind-pose detached/floating weapon & prop submeshes universally across all champions.
+    const WEAPON_SUBMESH_RE = /(weapon|ohmlatl|blade|axe|scythe|staff|sword|gun|bow|hammer|spear|halberd|lantern|shield|mic|guitar|drum|book|prop|bomb|dagger|knife|chakram|cannon|rifle|wand|mace|club|trident|pike)/i;
+    interface SubmeshCandidate {
+      name: string;
+      geometry: THREE.BufferGeometry;
+      textureUrl: string | null;
+      min: THREE.Vector3;
+      max: THREE.Vector3;
+      indexCount: number;
+      isWeapon: boolean;
+      isAccessory: boolean;
+    }
+    const candidates: SubmeshCandidate[] = [];
 
     for (const sm of parsed.submeshes) {
       if (sm.indexCount < 3) continue;
@@ -332,101 +603,378 @@ async function resolveAndLoadModel(apiName: string, targetHeight: number): Promi
       geo.setIndex(new THREE.BufferAttribute(new Uint16Array(smIndices), 1));
       geo.computeBoundingBox();
 
-      if (geo.boundingBox && !geo.boundingBox.isEmpty()) {
-        // Compute tight bounds across valid vertices referenced by this submesh
-        let minX = Infinity, minY = Infinity, minZ = Infinity;
-        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-        for (let i = 0; i < smIndices.length; i += 1) {
-          const vi = smIndices[i] * 3;
-          const x = parsed.positions[vi];
-          const y = parsed.positions[vi + 1];
-          const z = parsed.positions[vi + 2];
-          if (Math.abs(x) < 1e-4 && Math.abs(y) < 1e-4 && Math.abs(z) < 1e-4) continue;
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (z < minZ) minZ = z;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-          if (z > maxZ) maxZ = z;
-        }
-        if (Number.isFinite(minY) && Number.isFinite(maxY) && maxY > minY) {
-          const pMin = new THREE.Vector3(minX, minY, minZ);
-          const pMax = new THREE.Vector3(maxX, maxY, maxZ);
-          bounds.expandByPoint(pMin);
-          bounds.expandByPoint(pMax);
-          hasBounds = true;
-          if (!ACCESSORY_BOUNDS_RE.test(sm.name)) {
-            coreBounds.expandByPoint(pMin);
-            coreBounds.expandByPoint(pMax);
-            hasCoreBounds = true;
-          }
-        }
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let i = 0; i < smIndices.length; i += 1) {
+        const vi = smIndices[i] * 3;
+        const x = parsed.positions[vi];
+        const y = parsed.positions[vi + 1];
+        const z = parsed.positions[vi + 2];
+        if (Math.abs(x) < 1e-4 && Math.abs(y) < 1e-4 && Math.abs(z) < 1e-4) continue;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
       }
+      if (!Number.isFinite(minY) || !Number.isFinite(maxY) || maxY <= minY) continue;
 
       const textureUrl = pickBestTextureForSubmesh(sm.name, resolved.textureUrl, resolved.textures);
-      submeshItems.push({ name: sm.name, geometry: geo, textureUrl });
+      candidates.push({
+        name: sm.name,
+        geometry: geo,
+        textureUrl,
+        min: new THREE.Vector3(minX, minY, minZ),
+        max: new THREE.Vector3(maxX, maxY, maxZ),
+        indexCount: smIndices.length,
+        isWeapon: WEAPON_SUBMESH_RE.test(sm.name),
+        isAccessory: ACCESSORY_BOUNDS_RE.test(sm.name),
+      });
     }
+
+    if (candidates.length === 0) return null;
+
+    // Anchor core bounds on body submeshes (or largest submesh if all are named as weapon/accessory).
+    const largestBody = candidates.reduce((best, cur) => (cur.indexCount > best.indexCount ? cur : best), candidates[0]);
+    const coreBounds = new THREE.Box3();
+    let hasCoreBounds = false;
+    for (const c of candidates) {
+      if (!c.isWeapon && !c.isAccessory) {
+        coreBounds.expandByPoint(c.min);
+        coreBounds.expandByPoint(c.max);
+        hasCoreBounds = true;
+      }
+    }
+    if (!hasCoreBounds) {
+      coreBounds.expandByPoint(largestBody.min);
+      coreBounds.expandByPoint(largestBody.max);
+    }
+    const coreH = Math.max(coreBounds.max.y - coreBounds.min.y, 1);
+
+    const kept = candidates.filter((c) => {
+      if (c === largestBody || (!c.isWeapon && !c.isAccessory)) return true;
+      // Drop any weapon/accessory submesh floating completely above the character's head.
+      if (c.min.y > coreBounds.max.y - coreH * 0.02) return false;
+      // Drop weapon/prop submeshes detached horizontally far away from the body box in bind pose.
+      const gapX = Math.max(0, c.min.x - coreBounds.max.x, coreBounds.min.x - c.max.x);
+      const gapZ = Math.max(0, c.min.z - coreBounds.max.z, coreBounds.min.z - c.max.z);
+      if (c.isWeapon && Math.hypot(gapX, gapZ) > coreH * 0.35) return false;
+      return true;
+    });
+
+    const finalCandidates = kept.length > 0 ? kept : [largestBody];
+    const bounds = new THREE.Box3();
+    const submeshItems: CachedModelData['submeshes'] = [];
+    for (const c of finalCandidates) {
+      bounds.expandByPoint(c.min);
+      bounds.expandByPoint(c.max);
+      submeshItems.push({ name: c.name, geometry: c.geometry, textureUrl: c.textureUrl });
+    }
+    const hasBounds = !bounds.isEmpty();
 
     if (submeshItems.length === 0 || !hasBounds) return null;
 
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
-    const refBounds = hasCoreBounds ? coreBounds : bounds;
+    const refBounds = coreBounds;
     refBounds.getSize(size);
     refBounds.getCenter(center);
 
     const h = Math.max(size.y, 1);
     const scale = targetHeight / h;
+    const offsetY = -refBounds.min.y * scale;
 
     return {
       submeshes: submeshItems,
       scale,
       offsetX: -center.x * scale,
-      offsetY: -refBounds.min.y * scale,
+      offsetY,
       offsetZ: -center.z * scale,
+      topY: bounds.max.y * scale + offsetY,
     };
   } catch {
     return null;
   }
 }
 
-export function loadChampionModelGroup(
+function loadMvLookCached(mvId: string): Promise<MvTftLook | null> {
+  const existing = mvLookCache.get(mvId);
+  if (existing) return existing;
+
+  const p = fetch(`/api/mv/${encodeURIComponent(mvId)}/tft.json`)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const look = (await res.json()) as MvTftLook;
+      registerCastTiming(mvId, look.clipRows);
+      return look;
+    })
+    .catch(() => null);
+  mvLookCache.set(mvId, p);
+  return p;
+}
+
+function loadMvTexCached(mvId: string, file: string): Promise<THREE.DataTexture | null> {
+  const key = `${mvId}/${file}`;
+  const existing = mvTexCache.get(key);
+  if (existing) return existing;
+
+  const p = fetch(`/api/mv/${encodeURIComponent(mvId)}/textures/${encodeURIComponent(file)}`)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      const decoded = decodeRiotTex(buf);
+      if (!decoded) return null;
+      const tex = new THREE.DataTexture(decoded.rgba, decoded.width, decoded.height, THREE.RGBAFormat);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = false;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.needsUpdate = true;
+      return tex;
+    })
+    .catch(() => null);
+  mvTexCache.set(key, p);
+  return p;
+}
+
+function pickMvDiffuseFile(entry: MvMaterialEntry | undefined): string | null {
+  const slots = entry?.slots;
+  if (!slots || slots.length === 0) return null;
+  const preferred = slots.find(
+    (s) => s.file && !/^(black|white|blank)\.tex$/i.test(s.file) && /diffuse|base.?color|albedo/i.test(s.param ?? ''),
+  );
+  if (preferred?.file) return preferred.file;
+  const cm = slots.find(
+    (s) => s.file && !/^(black|white|blank)\.tex$/i.test(s.file) && /_c\.tex$|_tx_cm/i.test(s.file),
+  );
+  return cm?.file ?? null;
+}
+
+async function loadModelViewerInstance(
+  mvId: string,
+  targetHeight: number,
+  fallbackColor: string,
+): Promise<LoadedChampionModel | null> {
+  const glbUrl = `/api/mv/${encodeURIComponent(mvId)}/model.glb`;
+  const [gltf, look] = await Promise.all([loadGltfCached(glbUrl), loadMvLookCached(mvId)]);
+  if (!gltf?.scene) return null;
+
+  // Kick off real lazy animation clip downloads (.clip) in parallel with texture decoding
+  const extraClipsPromise = loadMvClipsCached(mvId, gltf);
+
+  const matBySlot = new Map<string, MvMaterialEntry>();
+  for (const m of look?.materials ?? []) {
+    if (m.slot) matBySlot.set(m.slot.toLowerCase(), m);
+  }
+
+  // Preload unique diffuse textures referenced by this model's slots
+  const texBySlot = new Map<string, THREE.DataTexture>();
+  const uniqueFiles = new Map<string, string[]>();
+  for (const [slotKey, entry] of matBySlot.entries()) {
+    const file = pickMvDiffuseFile(entry);
+    if (!file) continue;
+    const list = uniqueFiles.get(file) ?? [];
+    list.push(slotKey);
+    uniqueFiles.set(file, list);
+  }
+  await Promise.all(
+    [...uniqueFiles.entries()].map(async ([file, slotKeys]) => {
+      const tex = await loadMvTexCached(mvId, file);
+      if (!tex) return;
+      for (const sk of slotKeys) texBySlot.set(sk, tex);
+    }),
+  );
+
+  const cloned = cloneSkinned(gltf.scene);
+
+  // Detect if LOD0 duplicates individual submeshes (e.g. Body, Legs, Tails)
+  const meshNodes: THREE.Mesh[] = [];
+  cloned.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) meshNodes.push(obj as THREE.Mesh);
+  });
+  const hasNamedSubmeshes = meshNodes.some((m) => !/^lod\d+$/i.test(m.name));
+
+  const group = new THREE.Group();
+  const materials: THREE.MeshStandardMaterial[] = [];
+  const bounds = new THREE.Box3();
+  let visibleMeshCount = 0;
+
+  for (const mesh of meshNodes) {
+    const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const slotName = (origMat?.name || mesh.name || '').toLowerCase();
+    const meshName = mesh.name.toLowerCase();
+    const entry = matBySlot.get(slotName) ?? matBySlot.get(meshName);
+    const blend = entry?.blend ?? '';
+    const isTranslucent = /translucent|additive/i.test(blend);
+    const diffuseTex = texBySlot.get(slotName) ?? texBySlot.get(meshName);
+
+    const isExtraFormMesh =
+      mvId === 'tft19_kayn_heartsteel2' &&
+      /(slayer|assassin|^horn|^helmet|^glass|flipbook)/i.test(`${meshName} ${slotName}`);
+
+    if (
+      (hasNamedSubmeshes && /^lod\d+$/i.test(mesh.name)) ||
+      isExtraFormMesh ||
+      MV_SKIP_MESH_RE.test(mesh.name) ||
+      MV_SKIP_MESH_RE.test(slotName) ||
+      (isTranslucent && !diffuseTex)
+    ) {
+      mesh.visible = false;
+      continue;
+    }
+
+    const isVfxMesh = isTranslucent && (MV_VFX_MESH_RE.test(mesh.name) || MV_VFX_MESH_RE.test(slotName));
+    const isMasked = /masked/i.test(blend);
+    const std = isVfxMesh
+      ? new THREE.MeshStandardMaterial({
+          map: diffuseTex ?? undefined,
+          emissiveMap: diffuseTex ?? undefined,
+          emissive: new THREE.Color(0xffffff),
+          emissiveIntensity: 0.7,
+          color: new THREE.Color(0xffffff),
+          roughness: 0.35,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshStandardMaterial({
+          map: diffuseTex ?? undefined,
+          color: diffuseTex ? 0xffffff : new THREE.Color(fallbackColor),
+          roughness: 0.72,
+          metalness: 0.06,
+          envMapIntensity: 0.55,
+          alphaTest: isMasked && diffuseTex ? 0.45 : 0,
+          side: entry?.twoSided || isMasked ? THREE.DoubleSide : THREE.FrontSide,
+        });
+    mesh.material = std;
+    mesh.castShadow = !isVfxMesh;
+    mesh.receiveShadow = !isVfxMesh;
+    mesh.frustumCulled = false;
+    if (!isVfxMesh) materials.push(std);
+    visibleMeshCount += 1;
+  }
+
+  if (visibleMeshCount === 0) return null;
+
+  cloned.updateMatrixWorld(true);
+  for (const mesh of meshNodes) {
+    if (!mesh.visible) continue;
+    const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (origMat && (origMat as THREE.MeshStandardMaterial).transparent) continue;
+    bounds.expandByObject(mesh);
+  }
+  if (bounds.isEmpty()) {
+    for (const mesh of meshNodes) {
+      if (mesh.visible) bounds.expandByObject(mesh);
+    }
+  }
+  if (bounds.isEmpty()) return null;
+
+  const size = new THREE.Vector3();
+  bounds.getSize(size);
+
+  // modelviewer.lol Set 19 GLBs already place the skeleton origin (0,0,0) between the character's feet on the ground.
+  // Centering X/Z on the full Box3 shifts tailed/winged units (e.g. Neeko, Ahri) off their hex.
+  const scale = targetHeight / Math.max(size.y, 0.01);
+  const offsetY = Math.abs(bounds.min.y) < size.y * 0.08 ? 0 : -bounds.min.y * scale;
+  cloned.scale.setScalar(scale);
+  cloned.position.set(0, offsetY, 0);
+  group.add(cloned);
+
+  const extraClips = await extraClipsPromise;
+  const allClips = [...(gltf.animations ?? []), ...extraClips];
+
+  const topY = bounds.max.y * scale + offsetY;
+  return {
+    group,
+    materials,
+    topY,
+    animations: allClips,
+    isGlb: true,
+  };
+}
+
+export function preloadChampionModel(apiName: string): void {
+  const key = apiName.toLowerCase();
+  if (LOCAL_MODEL_OVERRIDES[key]) return;
+  const mvId = getModelViewerId(apiName);
+  if (!mvId) return;
+  const glbUrl = `/api/mv/${encodeURIComponent(mvId)}/model.glb`;
+  void loadGltfCached(glbUrl).then((gltf) => {
+    if (gltf) void loadMvClipsCached(mvId, gltf);
+  });
+  void loadMvLookCached(mvId).then((look) => {
+    for (const m of look?.materials ?? []) {
+      const file = pickMvDiffuseFile(m);
+      if (file) void loadMvTexCached(mvId, file);
+    }
+  });
+}
+
+export async function loadChampionModelGroup(
   apiName: string,
   targetHeight = 1.65,
   fallbackColor = '#b0c0d4',
-): Promise<{ group: THREE.Group; materials: THREE.MeshStandardMaterial[] } | null> {
+): Promise<LoadedChampionModel | null> {
+  const key = apiName.toLowerCase();
+
+  // Keep verified local overrides (e.g. petpenguknight) before remote lookups.
+  if (!LOCAL_MODEL_OVERRIDES[key]) {
+    const mvId = getModelViewerId(apiName);
+    if (mvId) {
+      const mvLoaded = await loadModelViewerInstance(mvId, targetHeight, fallbackColor);
+      if (mvLoaded) return mvLoaded;
+    }
+  }
+
+  const resolved = await resolveModelMeta(apiName);
+  if (!resolved) return null;
+
+  if (resolved.glbUrl) {
+    const glbLoaded = await loadGlbModelInstance(resolved.glbUrl, targetHeight, fallbackColor);
+    if (glbLoaded) return glbLoaded;
+  }
+
+  if (!resolved.sknUrl) return null;
+
   const cacheKey = `${apiName.toLowerCase()}@${targetHeight.toFixed(2)}`;
   let cached = modelCache.get(cacheKey);
   if (!cached) {
-    cached = resolveAndLoadModel(apiName, targetHeight);
+    cached = resolveAndLoadModel(apiName, targetHeight, resolved);
     modelCache.set(cacheKey, cached);
   }
 
-  return cached.then(async (data) => {
-    if (!data) return null;
-    const group = new THREE.Group();
-    const materials: THREE.MeshStandardMaterial[] = [];
+  const data = await cached;
+  if (!data) return null;
+  const group = new THREE.Group();
+  const materials: THREE.MeshStandardMaterial[] = [];
 
-    for (const sm of data.submeshes) {
-      const tex = sm.textureUrl ? await loadTextureCached(sm.textureUrl) : null;
-      const mat = new THREE.MeshStandardMaterial({
-        map: tex ?? undefined,
-        color: tex ? 0xffffff : new THREE.Color(fallbackColor),
-        roughness: 0.62,
-        metalness: 0.14,
-        side: THREE.DoubleSide,
-      });
-      materials.push(mat);
+  for (const sm of data.submeshes) {
+    const tex = sm.textureUrl ? await loadTextureCached(sm.textureUrl) : null;
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex ?? undefined,
+      color: tex ? 0xffffff : new THREE.Color(fallbackColor),
+      roughness: 0.62,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
+    });
+    materials.push(mat);
 
-      const mesh = new THREE.Mesh(sm.geometry, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.name = sm.name;
-      group.add(mesh);
-    }
+    const mesh = new THREE.Mesh(sm.geometry, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = sm.name;
+    group.add(mesh);
+  }
 
-    group.scale.setScalar(data.scale);
-    group.position.set(data.offsetX, data.offsetY, data.offsetZ);
-    return { group, materials };
-  });
+  group.scale.setScalar(data.scale);
+  group.position.set(data.offsetX, data.offsetY, data.offsetZ);
+  return { group, materials, topY: data.topY, isGlb: false };
 }

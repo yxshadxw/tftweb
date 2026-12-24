@@ -20,6 +20,7 @@ export interface CreateRoomParams {
   roomName: string;
   maxPlayers: number;
   isPublic: boolean;
+  aiFill: boolean;
 }
 
 export class MultiplayerClient {
@@ -28,6 +29,8 @@ export class MultiplayerClient {
   private reconnectTimer: number | null = null;
   private shouldReconnect = false;
   private reconnectAttempt = 0;
+  // Server clock offset so live countdowns are identical on every client.
+  private clockOffset = 0;
 
   // Kept strictly in JS memory (never written to localStorage/sessionStorage)
   private roomCode: string | null = null;
@@ -45,6 +48,15 @@ export class MultiplayerClient {
 
   public getSelfId(): string | null {
     return this.selfId;
+  }
+
+  public now(): number {
+    return Date.now() + this.clockOffset;
+  }
+
+  public joinLive(playerName: string, aiFill = false): void {
+    this.shouldReconnect = false;
+    this.sendPayload({ type: 'live:join', playerName, aiFill });
   }
 
   public async listPublicRooms(): Promise<MultiplayerRoomSummary[]> {
@@ -97,6 +109,12 @@ export class MultiplayerClient {
         msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
       } catch {
         return;
+      }
+
+      const roomClock = (msg.room as { serverNow?: number } | undefined)?.serverNow;
+      const srvNow = typeof msg.serverNow === 'number' ? msg.serverNow : roomClock;
+      if (typeof srvNow === 'number' && Number.isFinite(srvNow)) {
+        this.clockOffset = srvNow - Date.now();
       }
 
       switch (msg.type) {
@@ -191,6 +209,7 @@ export class MultiplayerClient {
       roomName: params.roomName,
       maxPlayers: params.maxPlayers,
       isPublic: params.isPublic,
+      aiFill: params.aiFill,
     });
   }
 
@@ -217,6 +236,10 @@ export class MultiplayerClient {
 
   public startMatch(): void {
     this.sendPayload({ type: 'room:start' });
+  }
+
+  public setRoomAiFill(enabled: boolean): void {
+    this.sendPayload({ type: 'room:setAiFill', enabled });
   }
 
   public sendChat(text: string): void {

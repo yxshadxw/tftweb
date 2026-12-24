@@ -1,14 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { InGameRoomBar, MultiplayerLobby } from './components/MultiplayerLobby';
+import { AuthScreen } from './components/AuthScreen';
 import {
   AugmentModal,
   CarouselOverlay,
   GameOverModal,
   PauseModal,
-  TitleOverlay,
+  RotateHint,
 } from './components/Overlays';
+import { TitleOverlay } from './components/TitleLobby';
 import { ShopDock } from './components/ShopDock';
+import { PenguCustomizer } from './components/PenguCustomizer';
+import {
+  loadPenguCustomization,
+  PenguCustomization,
+  savePenguCustomization,
+} from './game/penguCustomization';
+import {
+  AccountSession,
+  apiGuest,
+  apiLogin,
+  apiLogout,
+  apiMe,
+  apiRecordResult,
+  apiSignup,
+  clearSession,
+  loadSession,
+  saveSession,
+} from './game/account';
 import { TftArenaScene } from './game/arenaScene';
 import { TftGameEngine } from './game/engine';
 import { MultiplayerClient } from './game/multiplayerClient';
@@ -26,12 +46,28 @@ export default function App() {
   const mpClientRef = useRef<MultiplayerClient | null>(null);
 
   const [hud, setHud] = useState<GameHudSnapshot | null>(null);
+  const [dragSell, setDragSell] = useState<{ name: string; sellValue: number; over: boolean } | null>(null);
+  const [session, setSession] = useState<AccountSession | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBypass, setAuthBypass] = useState(false);
+  const [penguConfig, setPenguConfig] = useState<PenguCustomization>(() => loadPenguCustomization());
+  const [penguOpen, setPenguOpen] = useState(false);
+  const penguOpenRef = useRef(false);
+  penguOpenRef.current = penguOpen;
+  const resultSentRef = useRef<string | null>(null);
   const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
   const [mpSelfId, setMpSelfId] = useState<string>('');
   const [mpConnected, setMpConnected] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
   const [publicRooms, setPublicRooms] = useState<MultiplayerRoomSummary[]>([]);
   const [inviteRoomCode, setInviteRoomCode] = useState('');
+  const [aiFill, setAiFill] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tft_ai_fill') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -39,6 +75,7 @@ export default function App() {
     if (!mount || !overlay) return;
 
     const engine = new TftGameEngine((snap) => setHud(snap));
+    engine.setAiFill(localStorage.getItem('tft_ai_fill') === '1');
     engineRef.current = engine;
 
     const mp = new MultiplayerClient({
@@ -47,7 +84,16 @@ export default function App() {
         setMpRoom(room);
         setMpSelfId(selfId);
         if (room.status === 'playing') {
-          engine.applyRemoteRoomState(room);
+          // Reconnected (or late-joined) an already running match.
+          if (engine.getSnapshot().roomCode !== room.code) {
+            engine.startMultiplayerMatch(room, selfId, {
+              onPushState: (state) => mp.pushMatchState(state),
+              onClaimCarousel: (offerId) => mp.pickCarousel(offerId),
+              now: () => mp.now(),
+            });
+          } else {
+            engine.applyRemoteRoomState(room);
+          }
         }
       },
       onRoomState: (room) => {
@@ -63,6 +109,7 @@ export default function App() {
         engine.startMultiplayerMatch(room, selfId, {
           onPushState: (state) => mp.pushMatchState(state),
           onClaimCarousel: (offerId) => mp.pickCarousel(offerId),
+          now: () => mp.now(),
         });
       },
       onLeft: () => {
@@ -70,10 +117,12 @@ export default function App() {
         setMpSelfId('');
         setMpError(null);
       },
-      onCarouselClaimed: () => {
-        // Authoritative room:state broadcast updates carouselOffers
+      onCarouselClaimed: (offerId, playerId) => {
+        // Real-time shared carousel: only the player who won the claim receives the champion.
+        if (playerId === mp.getSelfId()) engine.confirmCarouselClaim(offerId);
       },
-      onCarouselRejected: () => {
+      onCarouselRejected: (offerId) => {
+        engine.rejectCarouselClaim(offerId);
         setMpError('이미 다른 플레이어가 선택한 챔피언입니다.');
         window.setTimeout(() => setMpError(null), 2200);
       },
@@ -85,6 +134,9 @@ export default function App() {
       },
     });
     mpClientRef.current = mp;
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug')) {
+      (window as unknown as Record<string, unknown>).__tft = { engine, mp, get scene() { return scene; } };
+    }
     void mp.listPublicRooms().then(setPublicRooms);
 
     const scene = new TftArenaScene(
@@ -93,16 +145,37 @@ export default function App() {
       {
         onSelectUnit: (uid) => engine.selectUnit(uid),
         onMoveUnit: (uid, dest) => engine.moveUnit(uid, dest),
+        onSellUnit: (uid) => engine.sellUnitByUid(uid),
+        onDragStateChange: (uid, overSellZone) => {
+          if (!uid) {
+            setDragSell(null);
+            return;
+          }
+          const info = engine.getUnitSellInfo(uid);
+          if (!info) {
+            setDragSell(null);
+            return;
+          }
+          setDragSell((prev) =>
+            prev && prev.name === info.name && prev.sellValue === info.sellValue && prev.over === overSellZone
+              ? prev
+              : { name: info.name, sellValue: info.sellValue, over: overSellZone },
+          );
+        },
         onPickupOrb: (orbId) => engine.pickupOrb(orbId),
+        onCarouselTarget: (offerId) => engine.requestCarouselPick(offerId),
         onPickCarousel: (offerId) => engine.pickCarousel(offerId),
         onEquipOnUnit: (uid) => engine.equipSelectedItemOnUnit(uid),
       },
       (dt) => engine.tick(dt),
     );
     sceneRef.current = scene;
+    scene.setTacticianCustomization(loadPenguCustomization());
 
     engine.attachBridge({
       onPhaseChange: (phase, isTitle) => scene.setPhaseState(phase, isTitle),
+      onCarouselRunTarget: (offerId) => scene.setCarouselRunTarget(offerId),
+      onTacticianEmote: (kind) => scene.playTacticianEmote(kind),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),
       onRemoveUnit: (uid) => scene.removeUnitVisual(uid),
@@ -111,13 +184,19 @@ export default function App() {
       onSelection: (uid, hasItem) => scene.setSelectionState(uid, hasItem),
       onVfx: (ev) => scene.emitCombatEvent(ev),
       onSwing: (uid) => scene.triggerUnitSwing(uid),
-      onCast: (uid, spellKind) => scene.triggerUnitCast(uid, spellKind),
+      onCast: (uid, spellKind, lockSeconds) => scene.triggerUnitCast(uid, spellKind, lockSeconds),
+      onScuttleParty: (active) => scene.setScuttleActive(active),
       onFlash: (uid) => scene.triggerUnitFlash(uid),
       onCameraPreset: (preset) => scene.setCameraPreset(preset),
       onHighQuality: (hq) => scene.setHighQuality(hq),
+      onMergeSuck: (uid, champId, newStar, target, sources) =>
+        scene.playMergeSuck(uid, champId, newStar, target, sources),
+      onCarouselSuck: (offerId) => scene.playCarouselSuck(offerId),
+      onOrbSuck: (orbId) => scene.playOrbSuck(orbId),
+      onEquipSuck: (uid, color) => scene.playEquipSuck(uid, color),
     });
 
-    // Honor ?autostart=1 or ?room=CODE
+      // Honor ?autostart=1 or ?room=CODE
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
     if (roomParam && /^[A-Za-z0-9]{6}$/.test(roomParam.trim())) {
@@ -125,6 +204,32 @@ export default function App() {
     } else if (params.get('autostart') === '1') {
       engine.startMatch();
     }
+
+    // Accounts: debug/autostart runs skip the login gate, but still restore a saved session if present.
+    if (params.has('debug') || params.get('autostart') === '1') {
+      setAuthBypass(true);
+    }
+    const stored = loadSession();
+    if (stored) {
+      setSession(stored);
+      if (stored.token) {
+        void apiMe(stored.token)
+          .then((user) => {
+            const fresh = { token: stored.token, user };
+            saveSession(fresh);
+            setSession(fresh);
+            engine.setPlayerName(user.name);
+          })
+          .catch((err: unknown) => {
+            const message = err instanceof Error ? err.message : '';
+            if (message.includes('로그인')) {
+              clearSession();
+              setSession(null);
+            }
+          });
+      }
+    }
+    setAuthReady(true);
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -134,7 +239,9 @@ export default function App() {
 
       const snap = engine.getSnapshot();
       if (snap.screen === 'title') {
-        if ((e.key === 'Enter' || e.key === ' ') && !mp.getRoomCode()) {
+        const activeTag = target?.tagName ?? '';
+        const inDialog = Boolean(target?.closest?.('[role="dialog"]')) || penguOpenRef.current;
+        if ((e.key === 'Enter' || e.key === ' ') && !mp.getRoomCode() && !inDialog && activeTag !== 'BUTTON') {
           e.preventDefault();
           engine.startMatch();
         }
@@ -182,10 +289,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!sceneRef.current) return;
+    sceneRef.current.setTacticianCustomization(penguConfig);
+    savePenguCustomization(penguConfig);
+  }, [penguConfig]);
+
+  useEffect(() => {
     if (!hud || !sceneRef.current) return;
     const selfPlayer = hud.players.find((p) => p.isHuman);
     sceneRef.current.setTacticianLabel(hud.playerName, selfPlayer?.hp ?? 100);
+    sceneRef.current.setInterestGold(hud.gold);
   }, [hud]);
+
+  // Multiplayer rooms own their AI-fill setting; restore the local solo setting on the title screen.
+  useEffect(() => {
+    if (hud?.screen === 'title' && !mpRoom) {
+      engineRef.current?.setAiFill(aiFill);
+    }
+  }, [hud?.screen, mpRoom, aiFill]);
 
   const engine = engineRef.current;
   const mp = mpClientRef.current;
@@ -193,14 +314,82 @@ export default function App() {
     if (!mp) return;
     void mp.listPublicRooms().then(setPublicRooms);
   };
+  const toggleAiFill = () => {
+    setAiFill((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('tft_ai_fill', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      engineRef.current?.setAiFill(next);
+      return next;
+    });
+  };
+
+  const acceptSession = (next: AccountSession) => {
+    saveSession(next);
+    setSession(next);
+    engineRef.current?.setPlayerName(next.user.name);
+  };
+
+  const handleLogin = async (name: string, password: string) => {
+    acceptSession(await apiLogin(name, password));
+  };
+
+  const handleSignup = async (name: string, password: string) => {
+    acceptSession(await apiSignup(name, password));
+  };
+
+  const handleGuest = async (name: string) => {
+    acceptSession(await apiGuest(name));
+  };
+
+  const handleLogout = () => {
+    const token = session?.token;
+    clearSession();
+    setSession(null);
+    engineRef.current?.setPlayerName('전략가');
+    if (token) void apiLogout(token);
+  };
+
+  // Save each finished match to the signed-in account once (placement, TOP 4, wins, level XP).
+  useEffect(() => {
+    if (!hud || hud.screen !== 'gameover' || !hud.endGame) {
+      if (hud && hud.screen !== 'gameover') resultSentRef.current = null;
+      return;
+    }
+    if (!session?.token) return;
+    const eg = hud.endGame;
+    const sig = `${eg.stageLabel}-${eg.placement}-${eg.roundsPlayed}-${hud.standings.length}`;
+    if (resultSentRef.current === sig) return;
+    resultSentRef.current = sig;
+    const token = session.token;
+    void apiRecordResult(token, { placement: eg.placement, top4: eg.top4, victory: eg.victory })
+      .then((user) => {
+        const stored = loadSession();
+        if (stored?.token === token) saveSession({ token, user });
+        setSession((prev) => (prev && prev.token === token ? { ...prev, user } : prev));
+      })
+      .catch(() => {});
+  }, [hud, session]);
 
   return (
-    <div className="tft-game-viewport relative w-full h-full overflow-hidden bg-[#09111a]">
+    <div className="tft-game-viewport relative w-full h-full overflow-hidden bg-black">
       {/* Isolated WebGL 3D Arena Canvas Mount */}
       <div
         ref={mountRef}
         data-testid="tft-canvas-mount"
         className="absolute inset-0 w-full h-full"
+      />
+
+      {/* Footage-like edge vignette over the arena */}
+      <div
+        className="pointer-events-none absolute inset-0 z-[4]"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 48%, rgba(6,8,5,0.22) 78%, rgba(6,8,5,0.48) 100%)',
+        }}
       />
 
       {/* World-to-screen floating HP/Mana bars & damage pops (direct DOM refs) */}
@@ -209,21 +398,38 @@ export default function App() {
         className="fixed inset-0 pointer-events-none overflow-hidden z-[5]"
       />
 
-      {hud && hud.screen === 'title' && engine && !mpRoom && (
+      {authReady && !authBypass && !session && (
+        <AuthScreen
+          defaultName={hud?.playerName && hud.playerName !== '전략가' ? hud.playerName : ''}
+          onLogin={handleLogin}
+          onSignup={handleSignup}
+          onGuest={handleGuest}
+        />
+      )}
+
+      {hud && hud.screen === 'title' && engine && !mpRoom && (authBypass || session) && (
         <TitleOverlay
           playerName={hud.playerName}
           initialRoomCode={inviteRoomCode}
           publicRooms={publicRooms}
           mpError={mpError}
+          account={session?.user ?? null}
+          onLogout={session ? handleLogout : undefined}
           onNameChange={(n) => engine.setPlayerName(n)}
           onStart={() => engine.startMatch()}
-          onCreateRoom={({ roomName, maxPlayers, isPublic }) => {
+          onJoinLive={() => {
+            setMpError(null);
+            // Live rooms always start with AI fill off; the room host can enable it in the lobby.
+            mp?.joinLive(hud.playerName, true);
+          }}
+          onCreateRoom={({ roomName, maxPlayers, isPublic, aiFill: roomAiFill }) => {
             setMpError(null);
             mp?.createRoom({
               playerName: hud.playerName,
               roomName,
               maxPlayers,
               isPublic,
+              aiFill: roomAiFill,
             });
           }}
           onJoinRoom={(code) => {
@@ -231,6 +437,18 @@ export default function App() {
             mp?.joinRoom(code, hud.playerName);
           }}
           onRefreshRooms={refreshRooms}
+          aiFill={aiFill}
+          onToggleAiFill={toggleAiFill}
+          onOpenPenguCustomizer={() => setPenguOpen(true)}
+        />
+      )}
+
+      {penguOpen && (
+        <PenguCustomizer
+          config={penguConfig}
+          onChange={(next) => setPenguConfig(next)}
+          onEmote={(kind) => sceneRef.current?.playTacticianEmote(kind)}
+          onClose={() => setPenguOpen(false)}
         />
       )}
 
@@ -247,6 +465,9 @@ export default function App() {
             refreshRooms();
           }}
           onSendChat={(text) => mp.sendChat(text)}
+          serverNow={() => mp.now()}
+          aiFill={aiFill}
+          onSetAiFill={(enabled) => mp.setRoomAiFill(enabled)}
         />
       )}
 
@@ -281,6 +502,7 @@ export default function App() {
                 engine.leaveMultiplayerMatch();
                 refreshRooms();
               }}
+              serverNow={() => mp.now()}
             />
           )}
 
@@ -295,11 +517,13 @@ export default function App() {
             <AugmentModal
               hud={hud}
               onChooseAugment={(id) => engine.chooseAugment(id)}
+              onRerollAugment={(slotIndex) => engine.rerollAugmentChoices(slotIndex)}
             />
           )}
 
           <ShopDock
             hud={hud}
+            dragSell={dragSell}
             onBuyXp={() => engine.buyXp()}
             onReroll={() => engine.rerollShop()}
             onBuySlot={(idx) => engine.buyShopSlot(idx)}
@@ -335,6 +559,8 @@ export default function App() {
           }}
         />
       )}
+
+      <RotateHint />
     </div>
   );
 }

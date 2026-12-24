@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { IncomingMessage, Server as HttpServer } from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { CAROUSEL_RELEASE_STEP_SEC, ROUND_SCHEDULE, generateRandomCarouselOffers, getLiveTimelineState } from '../game/data';
 import type {
   CarouselOffer,
   MultiplayerChatMessage,
@@ -22,6 +23,8 @@ const RATE_LIMIT_WINDOW_MS = 2_000;
 const RATE_LIMIT_MAX_EVENTS = 30;
 const CHAT_RATE_WINDOW_MS = 3_000;
 const CHAT_RATE_MAX = 5;
+const LIVE_WAIT_MS = 12_000; // live room: everyone starts together 12s after the room opens
+const ROOM_START_COUNTDOWN_MS = 3_000; // custom room: synchronized 3s countdown after host starts
 
 const TACTICIAN_AVATAR_URLS = [
   'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/loadouts/companions/tooltip_penguknight_classic_tier1.png',
@@ -43,17 +46,6 @@ const PLAYER_COLORS = [
   '#c084fc',
   '#f28238',
   '#7ee8fa',
-];
-
-const CAROUSEL_POOL: Array<{ champId: string; itemId: string }> = [
-  { champId: 'DA_Gnar19', itemId: 'DA_Component_BFSword' },
-  { champId: 'DA_Lillia19', itemId: 'DA_Component_ChainVest' },
-  { champId: 'DA_Kayn19', itemId: 'DA_Component_GiantsBelt' },
-  { champId: 'DA_Taric19', itemId: 'DA_Component_NeedlesslyLargeRod' },
-  { champId: 'DA_Zoe19', itemId: 'DA_Component_NegatronCloak' },
-  { champId: 'DA_Olaf19', itemId: 'DA_Component_RecurveBow' },
-  { champId: 'DA_Katarina19', itemId: 'DA_Component_SparringGloves' },
-  { champId: 'DA_Yunara19', itemId: 'DA_Component_TearOfTheGoddess' },
 ];
 
 function wrapProxied(url: string): string {
@@ -103,8 +95,8 @@ export function sanitizeBoardUnits(raw: unknown): OwnedUnit[] {
     const champId = sanitizeText(rec.champId, 48);
     if (!champId || !/^[A-Za-z0-9_]+$/.test(champId)) continue;
     const uid = sanitizeText(rec.uid, 32, `u_${i}`);
-    const starRaw = clampInt(rec.star, 1, 3, 1);
-    const star = (starRaw === 3 ? 3 : starRaw === 2 ? 2 : 1) as 1 | 2 | 3;
+    const starRaw = clampInt(rec.star, 1, 4, 1);
+    const star = (starRaw === 4 ? 4 : starRaw === 3 ? 3 : starRaw === 2 ? 2 : 1) as 1 | 2 | 3 | 4;
     const col = clampInt(rec.col, 0, 6, 3);
     const row = clampInt(rec.row, 4, 7, 5);
     const itemsRaw = Array.isArray(rec.items) ? rec.items : [];
@@ -134,13 +126,9 @@ function tokensEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function buildCarouselOffers(): CarouselOffer[] {
-  return CAROUSEL_POOL.map((entry, idx) => ({
-    id: `car_${idx}`,
-    champId: entry.champId,
-    itemId: entry.itemId,
-    taken: false,
-  }));
+function buildCarouselOffers(stage = 2): CarouselOffer[] {
+  // Real Set 19 carousel tables by stage (champions + items per holding slot).
+  return generateRandomCarouselOffers(Math.random, stage);
 }
 
 interface InternalPlayer extends MultiplayerRoomPlayer {
@@ -154,8 +142,14 @@ interface InternalRoom {
   maxPlayers: number;
   isPublic: boolean;
   status: RoomStatus;
+  isLive: boolean;
+  aiFill: boolean;
+  startAt: number | null;
+  startedAt: number | null;
+  startTimer: NodeJS.Timeout | null;
   players: InternalPlayer[];
   carouselOffers: CarouselOffer[];
+  carouselRoundKey: number | null;
   chat: MultiplayerChatMessage[];
   updatedAt: number;
 }
@@ -177,6 +171,11 @@ function toPublicRoom(room: InternalRoom): MultiplayerRoomState {
     maxPlayers: room.maxPlayers,
     isPublic: room.isPublic,
     status: room.status,
+    isLive: room.isLive,
+    aiFill: room.aiFill,
+    startAt: room.startAt,
+    startedAt: room.startedAt,
+    serverNow: Date.now(),
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -218,11 +217,13 @@ export class MultiplayerRoomServer {
   private clients = new Set<SocketMeta>();
   private wss: WebSocketServer | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private carouselTimer: NodeJS.Timeout | null = null;
 
   public listPublicRooms(): MultiplayerRoomSummary[] {
     this.pruneRooms();
     const out: MultiplayerRoomSummary[] = [];
     for (const room of this.rooms.values()) {
+      if (room.isLive) continue;
       if (!room.isPublic || room.status !== 'waiting') continue;
       if (room.players.length >= room.maxPlayers) continue;
       const host = room.players.find((p) => p.id === room.hostId) ?? room.players[0];
@@ -302,12 +303,61 @@ export class MultiplayerRoomServer {
       }
     }, HEARTBEAT_INTERVAL_MS);
     this.heartbeatTimer.unref?.();
+    // Fast tick so live rooms refresh the shared carousel draft exactly when a carousel round begins.
+    this.carouselTimer = setInterval(() => {
+      for (const room of this.rooms.values()) this.syncLiveCarouselRound(room);
+    }, 350);
+    this.carouselTimer.unref?.();
+  }
+
+  /** Roll a fresh shared carousel pool at the start of each live carousel round (x-4). */
+  private syncLiveCarouselRound(room: InternalRoom): void {
+    if (!room.isLive || room.status !== 'playing' || !room.startedAt) return;
+    const elapsed = Math.max(0, (Date.now() - room.startedAt) / 1000);
+    const tl = getLiveTimelineState(elapsed);
+    if (tl.phase === 'carousel' && room.carouselRoundKey !== tl.index) {
+      room.carouselRoundKey = tl.index;
+      room.carouselOffers = buildCarouselOffers(ROUND_SCHEDULE[tl.index]?.stage ?? 2);
+      room.updatedAt = Date.now();
+      this.broadcastRoom(room);
+    }
+  }
+
+  public getLiveStatus(): {
+    waiting: boolean;
+    code: string | null;
+    startAt: number | null;
+    playerCount: number;
+    serverNow: number;
+  } {
+    for (const room of this.rooms.values()) {
+      if (room.isLive && room.status === 'waiting') {
+        return {
+          waiting: true,
+          code: room.code,
+          startAt: room.startAt,
+          playerCount: room.players.length,
+          serverNow: Date.now(),
+        };
+      }
+    }
+    return { waiting: false, code: null, startAt: null, playerCount: 0, serverNow: Date.now() };
   }
 
   public dispose(): void {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.carouselTimer) {
+      clearInterval(this.carouselTimer);
+      this.carouselTimer = null;
+    }
+    for (const room of this.rooms.values()) {
+      if (room.startTimer) {
+        clearTimeout(room.startTimer);
+        room.startTimer = null;
+      }
     }
     this.wss?.close();
     this.wss = null;
@@ -361,6 +411,10 @@ export class MultiplayerRoomServer {
     for (const [code, room] of this.rooms.entries()) {
       const anyConnected = room.players.some((p) => p.connected);
       if (!anyConnected && now - room.updatedAt > ROOM_IDLE_TTL_MS) {
+        if (room.startTimer) {
+          clearTimeout(room.startTimer);
+          room.startTimer = null;
+        }
         this.rooms.delete(code);
       }
     }
@@ -385,11 +439,13 @@ export class MultiplayerRoomServer {
 
     const type = msg.type;
     if (type === 'room:create') this.onCreateRoom(meta, msg);
+    else if (type === 'live:join') this.onJoinLive(meta, msg);
     else if (type === 'room:join') this.onJoinRoom(meta, msg);
     else if (type === 'room:reconnect') this.onReconnect(meta, msg);
     else if (type === 'room:leave') this.onLeaveRoom(meta);
     else if (type === 'room:ready') this.onToggleReady(meta, msg);
     else if (type === 'room:start') this.onStartMatch(meta);
+    else if (type === 'room:setAiFill') this.onSetAiFill(meta, msg);
     else if (type === 'carousel:pick') this.onCarouselPick(meta, msg);
     else if (type === 'match:state') this.onMatchState(meta, msg);
     else if (type === 'chat:send') this.onChatSend(meta, msg);
@@ -409,6 +465,7 @@ export class MultiplayerRoomServer {
     const roomName = sanitizeText(msg.roomName, 24, `${playerName}의 방`);
     const maxPlayers = clampInt(msg.maxPlayers, 2, 8, 8);
     const isPublic = msg.isPublic !== false;
+    const aiFill = msg.aiFill === true;
 
     const playerId = `p_${crypto.randomBytes(6).toString('hex')}`;
     const token = crypto.randomBytes(24).toString('hex');
@@ -437,8 +494,14 @@ export class MultiplayerRoomServer {
       maxPlayers,
       isPublic,
       status: 'waiting',
+      isLive: false,
+      aiFill,
+      startAt: null,
+      startedAt: null,
+      startTimer: null,
       players: [host],
       carouselOffers: buildCarouselOffers(),
+      carouselRoundKey: null,
       chat: [],
       updatedAt: Date.now(),
     };
@@ -454,6 +517,152 @@ export class MultiplayerRoomServer {
       token,
       room: toPublicRoom(room),
     });
+  }
+
+  private scheduleRoomStart(room: InternalRoom): void {
+    if (room.startTimer) {
+      clearTimeout(room.startTimer);
+      room.startTimer = null;
+    }
+    if (!room.startAt) return;
+    const delay = Math.max(0, room.startAt - Date.now());
+    room.startTimer = setTimeout(() => {
+      room.startTimer = null;
+      const current = this.rooms.get(room.code);
+      if (!current || current.status !== 'waiting' || current.players.length === 0) return;
+      this.beginMatch(current);
+    }, delay);
+    room.startTimer.unref?.();
+  }
+
+  private beginMatch(room: InternalRoom): void {
+    room.status = 'playing';
+    room.startedAt = Date.now();
+    room.startAt = room.startedAt;
+    room.carouselOffers = buildCarouselOffers();
+    room.carouselRoundKey = null;
+    room.updatedAt = Date.now();
+    for (const p of room.players) {
+      p.hp = 100;
+      p.level = 1;
+      p.gold = 0;
+      p.streak = 0;
+      p.eliminated = false;
+      p.boardUnits = [];
+    }
+    this.pushSystemMessage(
+      room,
+      room.isLive
+        ? '전체 라이브 매치가 시작되었습니다! 모든 플레이어가 같은 라운드를 실시간으로 진행합니다.'
+        : '대전이 시작되었습니다! 모든 플레이어가 같은 라운드를 실시간으로 진행합니다.',
+    );
+    this.broadcastRoom(room, { type: 'room:started', room: toPublicRoom(room) });
+  }
+
+  private onJoinLive(meta: SocketMeta, msg: Record<string, unknown>): void {
+    this.pruneRooms();
+    const playerName = sanitizeText(msg.playerName, 14, '전략가');
+    const requestedAiFill = msg.aiFill === true;
+    let live: InternalRoom | undefined;
+    for (const room of this.rooms.values()) {
+      if (room.isLive && room.status === 'waiting' && room.players.length < room.maxPlayers) {
+        live = room;
+        break;
+      }
+    }
+
+    this.detachFromCurrentRoom(meta, false);
+
+    if (!live) {
+      if (this.rooms.size >= MAX_ROOMS) {
+        this.send(meta.ws, { type: 'error', message: '현재 대기방이 가득 찼습니다. 잠시 후 다시 시도해 주세요.' });
+        return;
+      }
+      const code = generateRoomCode(new Set(this.rooms.keys()));
+      const playerId = `p_${crypto.randomBytes(6).toString('hex')}`;
+      const token = crypto.randomBytes(24).toString('hex');
+      const host: InternalPlayer = {
+        id: playerId,
+        token,
+        name: playerName,
+        avatarColor: PLAYER_COLORS[0],
+        avatarUrl: wrapProxied(TACTICIAN_AVATAR_URLS[0]),
+        isHost: true,
+        ready: true,
+        connected: true,
+        hp: 100,
+        level: 1,
+        gold: 0,
+        streak: 0,
+        eliminated: false,
+        boardUnits: [],
+      };
+      const room: InternalRoom = {
+        code,
+        name: '전체 라이브 매치',
+        hostId: playerId,
+        maxPlayers: 8,
+        isPublic: true,
+        status: 'waiting',
+        isLive: true,
+        aiFill: requestedAiFill,
+        startAt: Date.now() + LIVE_WAIT_MS,
+        startedAt: null,
+        startTimer: null,
+        players: [host],
+        carouselOffers: buildCarouselOffers(),
+        carouselRoundKey: null,
+        chat: [],
+        updatedAt: Date.now(),
+      };
+      this.pushSystemMessage(
+        room,
+        `전체 라이브 매치가 열렸습니다. ${Math.round(LIVE_WAIT_MS / 1000)}초 뒤 모두 같은 시간에 시작합니다!`,
+      );
+      this.rooms.set(code, room);
+      meta.roomCode = code;
+      meta.playerId = playerId;
+      this.scheduleRoomStart(room);
+      this.send(meta.ws, {
+        type: 'room:joined',
+        selfId: playerId,
+        token,
+        room: toPublicRoom(room),
+      });
+      return;
+    }
+
+    const slotIdx = live.players.length;
+    const playerId = `p_${crypto.randomBytes(6).toString('hex')}`;
+    const token = crypto.randomBytes(24).toString('hex');
+    const player: InternalPlayer = {
+      id: playerId,
+      token,
+      name: playerName,
+      avatarColor: PLAYER_COLORS[slotIdx % PLAYER_COLORS.length],
+      avatarUrl: wrapProxied(TACTICIAN_AVATAR_URLS[slotIdx % TACTICIAN_AVATAR_URLS.length]),
+      isHost: false,
+      ready: true,
+      connected: true,
+      hp: 100,
+      level: 1,
+      gold: 0,
+      streak: 0,
+      eliminated: false,
+      boardUnits: [],
+    };
+    live.players.push(player);
+    live.updatedAt = Date.now();
+    this.pushSystemMessage(live, `${playerName}님이 라이브 매치에 참가했습니다.`);
+    meta.roomCode = live.code;
+    meta.playerId = playerId;
+    this.send(meta.ws, {
+      type: 'room:joined',
+      selfId: playerId,
+      token,
+      room: toPublicRoom(live),
+    });
+    this.broadcastRoom(live);
   }
 
   private onJoinRoom(meta: SocketMeta, msg: Record<string, unknown>): void {
@@ -568,20 +777,31 @@ export class MultiplayerRoomServer {
       return;
     }
     if (room.status !== 'waiting') return;
+    if (room.isLive) return; // live rooms start automatically at their scheduled time
+    if (room.startAt) return; // synchronized countdown already running
 
-    room.status = 'playing';
-    room.carouselOffers = buildCarouselOffers();
+    room.startAt = Date.now() + ROOM_START_COUNTDOWN_MS;
     room.updatedAt = Date.now();
-    for (const p of room.players) {
-      p.hp = 100;
-      p.level = 2;
-      p.gold = 6;
-      p.streak = 0;
-      p.eliminated = false;
-      p.boardUnits = [];
+    this.pushSystemMessage(
+      room,
+      `모두 같은 시간에 시작합니다! ${Math.round(ROOM_START_COUNTDOWN_MS / 1000)}초 후 대전이 시작됩니다.`,
+    );
+    this.scheduleRoomStart(room);
+    this.broadcastRoom(room);
+  }
+
+  private onSetAiFill(meta: SocketMeta, msg: Record<string, unknown>): void {
+    const room = meta.roomCode ? this.rooms.get(meta.roomCode) : undefined;
+    if (!room || !meta.playerId) return;
+    if (room.hostId !== meta.playerId) {
+      this.send(meta.ws, { type: 'error', message: '방장만 AI 설정을 바꿀 수 있습니다.' });
+      return;
     }
-    this.pushSystemMessage(room, '대전이 시작되었습니다! 빈 자리는 AI 전략가로 채워집니다.');
-    this.broadcastRoom(room, { type: 'room:started', room: toPublicRoom(room) });
+    if (room.status !== 'waiting') return;
+    room.aiFill = msg.enabled === true;
+    room.updatedAt = Date.now();
+    this.pushSystemMessage(room, `AI 상대 채우기: ${room.aiFill ? '켬' : '끔'}`);
+    this.broadcastRoom(room);
   }
 
   private onCarouselPick(meta: SocketMeta, msg: Record<string, unknown>): void {
@@ -591,6 +811,24 @@ export class MultiplayerRoomServer {
     if (!player) return;
 
     const offerId = sanitizeText(msg.offerId, 24);
+    // Live rooms: the shared clock decides the carousel round, and players are released
+    // lowest HP first (1.6s apart), so early picks from higher-HP seats are rejected.
+    if (room.isLive && room.startedAt) {
+      this.syncLiveCarouselRound(room);
+      const elapsed = Math.max(0, (Date.now() - room.startedAt) / 1000);
+      const tl = getLiveTimelineState(elapsed);
+      if (tl.phase !== 'carousel') {
+        this.send(meta.ws, { type: 'carousel:rejected', offerId });
+        return;
+      }
+      const order = [...room.players.filter((p) => !p.eliminated)].sort((a, b) => a.hp - b.hp);
+      const idx = order.findIndex((p) => p.id === player.id);
+      const elapsedInRound = tl.totalSec - tl.remainingSec;
+      if (idx >= 0 && elapsedInRound + 0.35 < idx * CAROUSEL_RELEASE_STEP_SEC) {
+        this.send(meta.ws, { type: 'carousel:rejected', offerId });
+        return;
+      }
+    }
     const offer = room.carouselOffers.find((o) => o.id === offerId);
     if (!offer || offer.taken) {
       this.send(meta.ws, { type: 'carousel:rejected', offerId });
@@ -681,6 +919,10 @@ export class MultiplayerRoomServer {
     room.updatedAt = Date.now();
 
     if (room.players.length === 0) {
+      if (room.startTimer) {
+        clearTimeout(room.startTimer);
+        room.startTimer = null;
+      }
       this.rooms.delete(room.code);
       return;
     }

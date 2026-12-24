@@ -71,6 +71,16 @@ export function augmentStatBonus(
       const count = new Set(boardUnits.filter((u) => unlockable.has(u.champId)).map((u) => u.champId)).size;
       return { flatHp: 40 * count, asPct: 0.03 * count };
     }
+    case 'DA_SoloPlate':
+      return unit.items.some((i) => i.startsWith('DA_GargoyleStoneplate')) && !boardUnits.some((u) => u.uid !== unit.uid && u.row === unit.row)
+        ? { hpPct: 0.17 }
+        : {};
+    case 'DA_PromisedProtection':
+      return unit.items.some((i) => i.startsWith('DA_ProtectorsVow')) ? { flatHp: 175 } : {};
+    case 'DA_DemonVision19_RockAllNite':
+      return CHAMPIONS[unit.champId]?.traits.includes('락') ? { adPct: 0.1, apPct: 0.1 } : {};
+    case 'DA_IonicSpark19_ForeverBurningBrighter':
+      return CHAMPIONS[unit.champId]?.traits.includes('Ionic Spark') ? { adPct: 0.05, apPct: 0.05 } : {};
     case 'DA_LateGameScaling':
       return cost === 5 ? { hpPct: 0.12, asPct: 0.12 } : {};
     default:

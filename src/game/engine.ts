@@ -6,6 +6,7 @@ import {
   AUGMENTS,
   CAROUSEL_RELEASE_STEP_SEC,
   CHAMPION_DUPLICATOR_ID,
+  ARTIFACT_ITEM_IDS,
   CHAMPIONS,
   INFERNAL_IDOL_ID,
   COMPLETED_ITEM_IDS,
@@ -469,6 +470,21 @@ export class TftGameEngine {
   private beltLater = 0;
   private lateGameSpecialistPaid = false;
   private takedownBonus = { ad: 0, ap: 0 };
+  /** Permanent per-unit growth from augments (lost if the unit is combined or sold). */
+  private unitGrowth = new Map<string, { hp: number; power: number }>();
+  private investHp = 0;
+  private pilferId: string | null = null;
+  private pilferGold = 0;
+  private hardCommitTrait: string | null = null;
+  private replication = { item: '', rounds: 0 };
+  private sliceCount = 0;
+  private luxuryLeft = 0;
+  private cutsPaid = 0;
+  private cutsAttacks = 0;
+  private rockTakedowns = 0;
+  private heartHp = 0;
+  private heartsAligned = 0;
+  private gatheringHp = 0;
   /** Shops rolled per unlocked champion while the player owns no copy. */
   private ignoredUnlockRolls = new Map<string, number>();
   private hyperpopDamageBank = 0;
@@ -904,6 +920,10 @@ export class TftGameEngine {
 
   /** Level-up augment triggers (Caretaker's Favor, Epic Rolldown, Upward Mobility, Shopping Spree, Birthday Present, Caretaker's Ally). */
   private handleLevelUp(prevLevel: number, newLevel: number): void {
+    if (prevLevel < 9 && newLevel >= 9 && this.hasAugment('DA_MaxBuild')) {
+      this.freeRerolls += 3;
+      this.grantItemToBench(CHAMPION_DUPLICATOR_ID);
+    }
     if (newLevel >= 9 && !this.lateGameSpecialistPaid && this.hasAugment('DA_LateGameSpecialist')) {
       this.lateGameSpecialistPaid = true;
       this.gold += 27;
@@ -1622,6 +1642,20 @@ export class TftGameEngine {
     this.beltLater = 0;
     this.lateGameSpecialistPaid = false;
     this.takedownBonus = { ad: 0, ap: 0 };
+    this.unitGrowth.clear();
+    this.investHp = 0;
+    this.pilferId = null;
+    this.pilferGold = 0;
+    this.hardCommitTrait = null;
+    this.replication = { item: '', rounds: 0 };
+    this.sliceCount = 0;
+    this.luxuryLeft = 0;
+    this.cutsPaid = 0;
+    this.cutsAttacks = 0;
+    this.rockTakedowns = 0;
+    this.heartHp = 0;
+    this.heartsAligned = 0;
+    this.gatheringHp = 0;
     this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
@@ -1747,6 +1781,20 @@ export class TftGameEngine {
     this.beltLater = 0;
     this.lateGameSpecialistPaid = false;
     this.takedownBonus = { ad: 0, ap: 0 };
+    this.unitGrowth.clear();
+    this.investHp = 0;
+    this.pilferId = null;
+    this.pilferGold = 0;
+    this.hardCommitTrait = null;
+    this.replication = { item: '', rounds: 0 };
+    this.sliceCount = 0;
+    this.luxuryLeft = 0;
+    this.cutsPaid = 0;
+    this.cutsAttacks = 0;
+    this.rockTakedowns = 0;
+    this.heartHp = 0;
+    this.heartsAligned = 0;
+    this.gatheringHp = 0;
     this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
@@ -3549,6 +3597,7 @@ export class TftGameEngine {
     if (this.hasAugment('DA_GlassCannon_Silver') || this.hasAugment('DA_GlassCannon_Gold')) {
       for (const a of this.combatActors) if (a.team === 'player' && a.row >= 7) a.hp = Math.round(a.maxHp * 0.8);
     }
+    this.applyGrowthBonuses();
     const beachCosts = new Set(
       pBoard.filter((u) => this.instruments.player.some((spot) => hexDistance(spot, u) <= 1)).map((u) => CHAMPIONS[u.champId]?.cost),
     );
@@ -6678,6 +6727,9 @@ export class TftGameEngine {
       this.gold += 1;
     }
     if (killer?.team === 'player' && dead.team === 'enemy') {
+      if (this.hasAugment('DA_Pilfer') && !this.pilferId && STANDARD_CHAMPION_IDS.includes(dead.champId)) this.pilferId = dead.champId;
+      if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === 'DA_InfernalIdol19')) this.rockTakedowns += 1;
+      if (this.hasAugment('DA_Pentakill19_GatheringStorm') && killer.traits.includes('펜타킬')) this.gatheringHp += 8;
       if (this.hasAugment('DA_DeadlierBlades') && killer.items.includes('DA_Deathblade')) this.takedownBonus.ad += 0.01;
       if (this.hasAugment('DA_DeadlierCaps') && killer.items.includes('DA_RabadonsDeathcap')) this.takedownBonus.ap += 0.01;
     }
@@ -7000,6 +7052,15 @@ export class TftGameEngine {
     }
     if (target.team === 'player') this.addThresholdProgress('damageTaken', dealt);
     if (attacker.team === 'player' && opts.isBasic) this.addThresholdProgress('attacks', 1);
+    if (attacker.team === 'player' && opts.isBasic && attacker.traits.includes('신속타격대') && this.hasAugment('DA_Swiftstriker19_DeathByAThousandCuts')) {
+      this.cutsAttacks += 1;
+      const goal = this.cutsPaid === 0 ? 250 : 1000;
+      if (this.cutsPaid < 2 && this.cutsAttacks >= goal) {
+        this.cutsPaid += 1;
+        this.gold += 7;
+        this.grantNamedItems([COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)]]);
+      }
+    }
     if (attacker.team === 'player') {
       this.combatDealt += dealt;
       this.combatDamageByUid.set(attacker.uid, (this.combatDamageByUid.get(attacker.uid) ?? 0) + dealt);
@@ -7798,10 +7859,188 @@ export class TftGameEngine {
         parts.push(...this.grantNamedItems([comp, comp]));
         break;
       }
+      case 'DA_ReunionShowI':
+        parts.push(...this.grantReunion(10));
+        break;
+      case 'DA_ReunionShowII':
+        parts.push(...this.grantReunion(16));
+        break;
+      case 'DA_HardCommit': {
+        const emblemTraits = EMBLEM_ITEM_IDS.map((id) => ITEMS[id]?.grantedTrait).filter((t): t is string => !!t);
+        const last = this.itemBench[this.itemBench.length - 1];
+        this.hardCommitTrait = ITEMS[last]?.grantedTrait ?? emblemTraits[Math.floor(Math.random() * emblemTraits.length)] ?? null;
+        parts.push(...this.payHardCommit(this.currentStage()));
+        break;
+      }
+      case 'DA_Replication': {
+        const comp = COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)];
+        this.replication = { item: comp, rounds: 2 };
+        break;
+      }
+      case 'DA_LuxurySubscription':
+        this.luxuryLeft = 2;
+        parts.push(...this.grantChampionOfCost(5, 1), ...this.grantChampionOfCost(1, 1, 2));
+        break;
+      case 'DA_LuckyGlovesPlus':
+        this.delayedItemGrants.push({ combatsLeft: 4, items: ['DA_Component_SparringGloves'], label: aug.name });
+        break;
+      case 'DA_PandorasBox':
+      case 'DA_Recombobulator':
+        this.upgradeBoardChampions();
+        break;
       case 'DA_ChampionAirdrop':
         parts.push(...this.grantChampionOfCost(2, 3));
         this.airdrop = { roundsLeft: 5, delay: 5, count: 3 };
         break;
+    }
+  }
+
+  private currentStage(): number {
+    return ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+  }
+
+  /** Champions sharing one trait, worth about `gold` in total. */
+  private grantReunion(gold: number): string[] {
+    const traits = Array.from(new Set(this.units.flatMap((u) => CHAMPIONS[u.champId]?.traits ?? [])));
+    const trait = traits[Math.floor(Math.random() * traits.length)];
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => !trait || CHAMPIONS[id].traits.includes(trait));
+    const got: string[] = [];
+    let left = gold;
+    while (left > 0) {
+      const fit = pool.filter((id) => CHAMPIONS[id].cost <= left);
+      const id = fit[Math.floor(Math.random() * fit.length)];
+      if (!id || !this.addUnitToRoster(id)) break;
+      left -= CHAMPIONS[id].cost;
+      got.push(CHAMPIONS[id].name);
+    }
+    this.gold += left;
+    return got;
+  }
+
+  private payHardCommit(stage: number): string[] {
+    const cost = Math.min(5, Math.max(1, stage));
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].traits.includes(this.hardCommitTrait ?? ''));
+    const best = pool.filter((id) => CHAMPIONS[id].cost === cost);
+    const id = (best.length ? best : pool)[Math.floor(Math.random() * (best.length || pool.length))];
+    this.gold += 3;
+    return id && this.addUnitToRoster(id) ? [CHAMPIONS[id].name, '3골드'] : ['3골드'];
+  }
+
+  private randomChampOfCost(cost: number, not: string): string | undefined {
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && id !== not);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private upgradeBoardChampions(): void {
+    for (const u of this.units) {
+      if (u.location !== 'board') continue;
+      const cost = CHAMPIONS[u.champId]?.cost ?? 0;
+      const next = cost > 0 ? this.randomChampOfCost(Math.min(5, cost + 1), u.champId) : undefined;
+      if (next) u.champId = next;
+    }
+  }
+
+  /** Pandora's augments, growth effects and other rewards paid at the start of a round. */
+  private applyRoundStartGrowth(entry: RoundScheduleEntry): void {
+    const newStage = entry.round === 1;
+    if (this.augments.some((a) => a.id.startsWith('DA_PandorasItems'))) {
+      this.itemBench = this.itemBench.map((id) => {
+        const item = ITEMS[id];
+        if (!item || item.isConsumable) return id;
+        const pool = item.isComponent
+          ? COMPONENT_ITEM_IDS
+          : item.isEmblem
+            ? EMBLEM_ITEM_IDS
+            : item.isRadiant
+              ? RADIANT_ITEM_IDS
+              : item.isArtifact
+                ? ARTIFACT_ITEM_IDS
+                : COMPLETED_ITEM_IDS.filter((x) => !ITEMS[x]?.isRadiant && !ITEMS[x]?.isArtifact);
+        return pool[Math.floor(Math.random() * pool.length)] ?? id;
+      });
+    }
+    if (this.hasAugment('DA_PandorasBench')) {
+      for (const u of this.units.filter((x) => x.location === 'bench').sort((a, b) => b.benchIndex - a.benchIndex).slice(0, 3)) {
+        const next = this.randomChampOfCost(CHAMPIONS[u.champId]?.cost ?? 0, u.champId);
+        if (next) u.champId = next;
+      }
+    }
+    if (this.hasAugment('DA_CookingPot')) {
+      const board = this.units.filter((u) => u.location === 'board');
+      for (const giver of board) {
+        if (!giver.items.some((i) => i === 'DA_Component_FryingPan' || i === 'DA_Component_Spatula')) continue;
+        const near = board
+          .filter((u) => u.uid !== giver.uid)
+          .sort((a, b) => Math.hypot(a.col - giver.col, a.row - giver.row) - Math.hypot(b.col - giver.col, b.row - giver.row))[0];
+        if (near) this.growUnit(near.uid, 70, 0);
+      }
+    }
+    if (this.replication.rounds > 0) {
+      this.replication.rounds -= 1;
+      this.grantItemToBench(this.replication.item);
+    }
+    if (this.hasAugment('DA_HardCommit') && newStage) this.payHardCommit(entry.stage);
+    if (this.hasAugment('DA_LuxurySubscription') && newStage && this.luxuryLeft > 0) {
+      this.luxuryLeft -= 1;
+      this.gold += 5;
+      this.grantChampionOfCost(5, 1);
+      this.grantChampionOfCost(1, 1, 2);
+    }
+    if (this.hasAugment('DA_SliceOfLife') && this.sliceCount >= 0 && (entry.round === 2 || entry.round === 5)) {
+      const cost = Math.min(5, Math.max(1, entry.stage - 1));
+      this.grantChampionOfCost(cost, 1);
+      this.sliceCount = cost >= 5 ? -1 : this.sliceCount + 1;
+    }
+    if (this.hasAugment('DA_InfinityProtection') && entry.label === '3-7') this.grantItemToBench('DA_Artifact_InfinityForce');
+    if (this.hasAugment('DA_Glitterbomb19_RerollExe') && newStage) {
+      this.freeRerolls += 2 + Math.floor(this.unlockStats.hype / 250);
+    }
+    if (this.hasAugment('DA_Pilfer') && this.pilferId) {
+      const champ = CHAMPIONS[this.pilferId];
+      if (champ && this.addUnitToRoster(this.pilferId)) {
+        if (this.pilferGold < 21 && this.pilferGold + champ.cost >= 21) this.grantItemToBench('DA_ThiefsGloves');
+        this.pilferGold += champ.cost;
+      }
+      this.pilferId = null;
+    }
+    if (this.hasAugment('DA_SpeedyDoubleKill') && this.thresholdProgress.get('DA_SpeedyDoubleKill') !== 1) {
+      if (this.players.filter((p) => p.eliminated).length >= 2) {
+        this.thresholdProgress.set('DA_SpeedyDoubleKill', 1);
+        this.gold += 40;
+        this.showToast('빠른 더블 킬: +40G');
+      }
+    }
+  }
+
+  private growUnit(uid: string, hp: number, power: number): void {
+    const cur = this.unitGrowth.get(uid) ?? { hp: 0, power: 0 };
+    this.unitGrowth.set(uid, { hp: cur.hp + hp, power: cur.power + power });
+  }
+
+  /** Permanent growth bonuses, applied to the player's combat actors once they are spawned. */
+  private applyGrowthBonuses(): void {
+    for (const a of this.combatActors) {
+      if (a.team !== 'player') continue;
+      const g = this.unitGrowth.get(a.uid);
+      let hp = (g?.hp ?? 0) + this.investHp;
+      if (a.items.some((i) => i.startsWith('DA_SteadfastHeart'))) hp += this.heartHp;
+      if (a.traits.includes('펜타킬')) hp += this.gatheringHp;
+      a.maxHp += hp;
+      a.hp += hp;
+      if (a.traits.includes('락') || a.traits.includes('지옥의 우상')) {
+        const n = Math.floor(this.rockTakedowns / 2);
+        a.maxHp += 15 * n;
+        a.hp += 15 * n;
+        a.adPct += 0.02 * n;
+        a.apPct += 0.02 * n;
+      }
+      if (g) {
+        a.adPct += g.power;
+        a.apPct += g.power;
+      }
+      if (this.hasAugment('DA_SeraphimsStaff') && a.items.some((i) => i.startsWith('DA_ArchangelsStaff')) && a.apPct >= 0.1) {
+        a.manaRegen += 2;
+      }
     }
   }
 
@@ -7852,6 +8091,16 @@ export class TftGameEngine {
       const survivors = this.combatActors.filter((a) => a.alive && a.team === 'player').length;
       for (let i = 0; i < survivors; i++) if (Math.random() < 0.05 + 0.15 * dancers) this.gold += 1;
     }
+    if (this.hasAugment('DA_Slammin') || this.hasAugment('DA_SlamminPlus')) {
+      if (!this.itemBench.some((id) => !ITEMS[id]?.isConsumable)) {
+        const prev = this.level;
+        const next = applyXpGain(this.level, this.xp, 2, this.xpDiscount());
+        this.level = next.level;
+        this.xp = next.xp;
+        this.handleLevelUp(prev, this.level);
+      }
+    }
+    if (this.hasAugment('DA_NoScoutNoPivot')) for (const u of fielded) this.growUnit(u.uid, Math.round((CHAMPIONS[u.champId]?.hp ?? 0) * 0.01), 0.01);
     if (this.hasAugment('DA_Cloning')) {
       if (new Set(fielded.map((u) => u.champId)).size < 3) this.gold += 2;
       else this.addUnitToRoster(fielded[Math.floor(Math.random() * fielded.length)].champId);
@@ -7859,6 +8108,14 @@ export class TftGameEngine {
   }
 
   private addThresholdProgress(stat: 'attacks' | 'damageTaken' | 'manaSpent', amount: number): void {
+    if (stat === 'manaSpent' && this.hasAugment('DA_IonicSpark19_OurHeartsAligned')) {
+      this.heartsAligned += amount;
+      for (; this.heartsAligned >= 650; this.heartsAligned -= 650) {
+        for (const a of this.combatActors) {
+          if (a.alive && a.team === 'player' && a.traits.includes('Ionic Spark')) this.addShield(a, a, a.maxHp * 0.1);
+        }
+      }
+    }
     for (const [id, def] of Object.entries(THRESHOLD_AUGMENTS)) {
       if (def.stat !== stat || !this.hasAugment(id)) continue;
       const before = this.thresholdProgress.get(id) ?? 0;
@@ -7885,6 +8142,29 @@ export class TftGameEngine {
         a.apPct += 0.04;
       }
     }
+    const every = (period: number) => Math.floor(this.combatElapsed / period) > Math.floor((this.combatElapsed - dt) / period);
+    if (this.hasAugment('DA_HeartOfSteel') && every(10) && allies.some((a) => a.items.some((i) => i.startsWith('DA_SteadfastHeart')))) {
+      this.heartHp += 18;
+    }
+    if (this.hasAugment('DA_DemonVision19_RockAllNite') && every(2) && allies.some((a) => a.champId === 'DA_InfernalIdol19')) {
+      for (const a of allies) if (a.traits.includes('락')) {
+        a.adPct += 0.01;
+        a.apPct += 0.01;
+      }
+    }
+    if (this.hasAugment('DA_SpiritOfRedemption') && every(5)) {
+      for (const holder of allies.filter((a) => a.items.some((i) => i.startsWith('DA_SpiritVisage')))) {
+        for (const a of allies) {
+          if (Math.hypot(a.x - holder.x, a.z - holder.z) <= holder.rangeWorld + 1.2) this.addShield(holder, a, (a.maxHp - a.hp) * 0.08);
+        }
+      }
+    }
+    if (this.hasAugment('DA_IonicSpark19_LightUpTheSky') && every(3)) {
+      const sparks = allies.filter((a) => a.traits.includes('Ionic Spark'));
+      const source = sparks[0] ?? allies[0];
+      const foes = this.combatActors.filter((a) => a.alive && a.team === 'enemy').sort((a, b) => b.hp - a.hp).slice(0, 3);
+      if (source) for (const foe of foes) this.applyDamage(source, foe, foe.maxHp * (0.05 + 0.01 * sparks.length), 'magic', { isSkill: true, echo: true });
+    }
     if (this.hasAugment('DA_ArcaneViktory') && (crossed(8) || crossed(18))) {
       for (const foe of this.combatActors) if (foe.alive && foe.team === 'enemy') this.applyStun(null, foe, 1.5);
     }
@@ -7895,6 +8175,7 @@ export class TftGameEngine {
     const has = (id: string): boolean => this.augments.some((a) => a.id === id);
     this.grantSeraphineGift(entry.stage, entry.round);
     this.applyRoundStartEconomy(entry);
+    this.applyRoundStartGrowth(entry);
     if (this.units.some((u) => u.champId === 'DA_Malzahar19') && this.malzaharInstruments < 5) {
       this.malzaharInstruments += 1;
       this.showToast(`작곡가: 악기 ${this.malzaharInstruments}/5 (아군 주문력 +${this.malzaharInstruments * 3}%)`);

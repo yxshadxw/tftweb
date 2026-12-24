@@ -685,7 +685,25 @@ interface RawItem {
   effects?: Record<string, number>;
 }
 
-const RAW_ITEMS = SET19_RAW.items as unknown as RawItem[];
+/** Trait emblems that augments hand out but the scraped item list does not include. */
+const EXTRA_EMBLEMS: RawItem[] = (
+  [
+    ['DA_Choreographer19_Emblem', '안무가'],
+    ['DA_Jazz19_Emblem', '재즈'],
+    ['DA_Manager19_Emblem', '매니저'],
+    ['DA_TrueDamage19_Emblem', 'True Damage'],
+  ] as const
+).map(([apiName, trait]) => ({
+  apiName,
+  name: `${trait} 상징`,
+  desc: `장착 시 ${trait} 특성 획득`,
+  isComponent: false,
+  isEmblem: true,
+  composition: [],
+  grantedTrait: trait,
+}));
+
+const RAW_ITEMS = [...(SET19_RAW.items as unknown as RawItem[]), ...EXTRA_EMBLEMS];
 const RAW_ITEM_MAP = new Map<string, RawItem>(RAW_ITEMS.map((i) => [i.apiName, i]));
 
 /** Real component stats come straight from the scraped Riot item effects (BF +10% AD, Rod +10% AP, ...). */
@@ -1368,6 +1386,13 @@ const PARSED_EFFECT_FIXES: Record<string, Partial<AugmentDef['effects']>> = {
   DA_Choreographer19_DanceParty: { gold: 0 },
   DA_BeltSmith1: { completedItems: 0, grantItems: [] },
   DA_BeltSmith2: { completedItems: 0, grantItems: [] },
+  DA_Pilfer: { gold: 0, grantItems: [] },
+  DA_ReunionShowI: { gold: 0 },
+  DA_ReunionShowII: { gold: 0 },
+  DA_SpeedyDoubleKill: { gold: 0 },
+  DA_InfinityProtection: { grantItems: [] },
+  DA_Swiftstriker19_DeathByAThousandCuts: { gold: 0, completedItems: 0 },
+  DA_MaxBuild: { grantItems: [] },
 };
 
 const PARSED_AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {

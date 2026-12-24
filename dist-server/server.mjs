@@ -1952,7 +1952,21 @@ var SERAPHINE_FORM_IDS = ["SeraphineRisingStar", "SeraphineSuperstar"];
 var SERAPHINE_ALL_IDS = ["DA_Seraphine19_Indie", ...SERAPHINE_FORM_IDS];
 var STANDARD_CHAMPION_IDS = Object.values(CHAMPIONS).filter((c) => !c.isPvE && c.cost >= 1 && c.cost <= 5 && !SERAPHINE_FORM_IDS.includes(c.id)).map((c) => c.id);
 var SEVEN_COST_CHAMPION_IDS = Object.values(CHAMPIONS).filter((c) => !c.isPvE && c.cost === 7).map((c) => c.id);
-var RAW_ITEMS = SET19_RAW.items;
+var EXTRA_EMBLEMS = [
+  ["DA_Choreographer19_Emblem", "\uC548\uBB34\uAC00"],
+  ["DA_Jazz19_Emblem", "\uC7AC\uC988"],
+  ["DA_Manager19_Emblem", "\uB9E4\uB2C8\uC800"],
+  ["DA_TrueDamage19_Emblem", "True Damage"]
+].map(([apiName, trait]) => ({
+  apiName,
+  name: `${trait} \uC0C1\uC9D5`,
+  desc: `\uC7A5\uCC29 \uC2DC ${trait} \uD2B9\uC131 \uD68D\uB4DD`,
+  isComponent: false,
+  isEmblem: true,
+  composition: [],
+  grantedTrait: trait
+}));
+var RAW_ITEMS = [...SET19_RAW.items, ...EXTRA_EMBLEMS];
 var RAW_ITEM_MAP = new Map(RAW_ITEMS.map((i) => [i.apiName, i]));
 function componentStats(raw) {
   const out = {};
@@ -2472,7 +2486,14 @@ var PARSED_EFFECT_FIXES = {
   DA_GoodForSomethingI: { gold: 0 },
   DA_Choreographer19_DanceParty: { gold: 0 },
   DA_BeltSmith1: { completedItems: 0, grantItems: [] },
-  DA_BeltSmith2: { completedItems: 0, grantItems: [] }
+  DA_BeltSmith2: { completedItems: 0, grantItems: [] },
+  DA_Pilfer: { gold: 0, grantItems: [] },
+  DA_ReunionShowI: { gold: 0 },
+  DA_ReunionShowII: { gold: 0 },
+  DA_SpeedyDoubleKill: { gold: 0 },
+  DA_InfinityProtection: { grantItems: [] },
+  DA_Swiftstriker19_DeathByAThousandCuts: { gold: 0, completedItems: 0 },
+  DA_MaxBuild: { grantItems: [] }
 };
 var PARSED_AUGMENTS = SET19_RAW.augments.map((raw) => {
   const tier = raw.tier === "prismatic" ? "prismatic" : raw.tier === "gold" ? "gold" : "silver";

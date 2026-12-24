@@ -181,6 +181,7 @@ export function rollChampionForLevel(
   level: number,
   rng: () => number = Math.random,
   remaining: Map<string, number> = getPoolRemaining([]),
+  weights: ReadonlyMap<string, number> = new Map(),
 ): string | null {
   // Set 19: 7-cost champions are unlock-only and never appear in the normal shop.
   // Unlocked 7-costs (added by rollShop) share the 5-cost odds.
@@ -194,9 +195,10 @@ export function rollChampionForLevel(
   let tier = 0;
   while (tier < 4 && roll >= odds[tier]) roll -= odds[tier++];
   const pool = stock[tier];
-  let pick = rng() * pool.reduce((sum, id) => sum + remaining.get(id)!, 0);
+  const weight = (id: string) => remaining.get(id)! * (weights.get(id) ?? 1);
+  let pick = rng() * pool.reduce((sum, id) => sum + weight(id), 0);
   for (const id of pool) {
-    pick -= remaining.get(id)!;
+    pick -= weight(id);
     if (pick < 0) return id;
   }
   return pool[pool.length - 1];
@@ -209,6 +211,7 @@ export function rollShop(
   held: Array<Pick<OwnedUnit, 'champId' | 'star'>> = [],
   locked: ReadonlySet<string> = new Set(),
   unlocked: ReadonlySet<string> = new Set(),
+  weights: ReadonlyMap<string, number> = new Map(),
 ): Array<string | null> {
   const remaining = getPoolRemaining(held);
   for (const id of locked) if (remaining.has(id)) remaining.set(id, 0);
@@ -219,7 +222,7 @@ export function rollShop(
   }
   const out: Array<string | null> = [];
   for (let i = 0; i < size; i++) {
-    const id = rollChampionForLevel(level, rng, remaining);
+    const id = rollChampionForLevel(level, rng, remaining, weights);
     // Cards already in this shop are out of the pool for the remaining slots.
     if (id) remaining.set(id, remaining.get(id)! - 1);
     out.push(id);

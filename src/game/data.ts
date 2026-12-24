@@ -812,10 +812,23 @@ const ITEM_COLORS: Record<string, string> = {
   DA_Component_FryingPan: '#f09e52',
 };
 
+/** Items whose stats are not the sum of their components (patch 19.1 reworks and 19.2 changes). */
+const BASE_ITEM_STATS: Record<string, Partial<ItemDef>> = {
+  DA_Deathblade: { adPct: 0.6 },
+  DA_RabadonsDeathcap: { apPct: 0.6 },
+  DA_Crownguard: { hp: 150, apPct: 0.1 },
+  DA_Bloodthirster: { adPct: 0.15, apPct: 0.15 },
+  DA_SpearOfShojin: { adPct: 0.18, apPct: 0.18 },
+  DA_IonicSpark: { hp: 350 },
+  DA_BlueBuff: { startMana: 10, manaRegen: 6 },
+  DA_NashorsTooth: { attackSpeed: 0.15 },
+  DA_SteadfastHeart: { hp: 300 },
+};
+
 // Build ALL 65 real TFT Set 19 items
 export const ITEMS: Record<ItemId, ItemDef> = {};
 for (const raw of RAW_ITEMS) {
-  const parsed = parseItemStats(raw);
+  const parsed = { ...parseItemStats(raw), ...BASE_ITEM_STATS[raw.apiName] };
   const comp = raw.composition.length === 2 ? ([raw.composition[0], raw.composition[1]] as [ItemId, ItemId]) : undefined;
   const fullDesc = raw.desc.replace(/\n+/g, ' / ').replace(/\s+/g, ' ').trim();
   ITEMS[raw.apiName] = {

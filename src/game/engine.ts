@@ -461,6 +461,8 @@ export class TftGameEngine {
   /** Unlocked champions waiting for the rightmost slot of the next shop. */
   private pendingUnlocks: string[] = [];
   private hypeRewardIndex = 0;
+  /** Shops rolled per unlocked champion while the player owns no copy. */
+  private ignoredUnlockRolls = new Map<string, number>();
   private hyperpopDamageBank = 0;
   private bitScore = 0;
   private bitTierIndex = 0;
@@ -1600,6 +1602,7 @@ export class TftGameEngine {
     this.pendingUnlocks = [];
     this.hypeRewardIndex = 0;
     this.hyperpopDamageBank = 0;
+    this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
     this.delayedChampGrants = [];
@@ -1717,6 +1720,7 @@ export class TftGameEngine {
     this.pendingUnlocks = [];
     this.hypeRewardIndex = 0;
     this.hyperpopDamageBank = 0;
+    this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
     this.delayedChampGrants = [];
@@ -1993,7 +1997,15 @@ export class TftGameEngine {
 
   private rollShopSlots(): void {
     const locked = new Set([...UNLOCKABLE_IDS].filter((id) => !this.unlockedSet19Champs.has(id)));
-    const ids = rollShop(this.level, 5, Math.random, this.pooledUnits(), locked, this.unlockedSet19Champs);
+    // An unlocked champion nobody here owns drifts down to 20% of its normal rate.
+    const owned = new Set(this.units.map((u) => u.champId));
+    const weights = new Map<string, number>();
+    for (const id of this.unlockedSet19Champs) {
+      const ignored = owned.has(id) ? 0 : (this.ignoredUnlockRolls.get(id) ?? 0);
+      weights.set(id, Math.max(0.2, 1 - ignored * 0.1));
+      this.ignoredUnlockRolls.set(id, owned.has(id) ? 0 : ignored + 1);
+    }
+    const ids = rollShop(this.level, 5, Math.random, this.pooledUnits(), locked, this.unlockedSet19Champs, weights);
     const fresh = this.pendingUnlocks.shift();
     if (fresh) ids[ids.length - 1] = fresh;
     this.shop = ids.map((champId, idx) => ({
@@ -3776,7 +3788,7 @@ export class TftGameEngine {
       }
       if (starSum >= 15) kda15Timer = 8;
     }
-    const itemsWithLifesteal = stats.lifesteal + (has('DA_Bloodthirster') ? 0.15 : 0) + (has('DA_HextechGunblade') ? 0.15 : 0);
+    const itemsWithLifesteal = stats.lifesteal + (has('DA_HextechGunblade') ? 0.15 : 0);
     const baseLifesteal = itemsWithLifesteal - slayerOmniBase;
     const evenshroudBonus = has('DA_EvenshroudRadiant') ? 50 : has('DA_Evenshroud') ? 15 : 0;
     const extraRange = (has('DA_Artifact_Fishbones') ? 2 : 0) + (has('DA_Artifact_RapidFireCannon') ? 1 : 0);
@@ -3799,7 +3811,7 @@ export class TftGameEngine {
         (has('DA_CrownguardRadiant')
           ? Math.round(stats.maxHp * 0.30)
           : has('DA_Crownguard')
-            ? Math.round(stats.maxHp * 0.25)
+            ? Math.round(stats.maxHp * 0.2)
             : 0),
       mana: stats.startMana,
       maxMana: stats.maxMana,
@@ -3982,6 +3994,9 @@ export class TftGameEngine {
     adPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.soulStacks * 0.015;
     apPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.seekerStacks * 0.20 + a.soulStacks * 0.015;
     if (a.hasFocusedFire) adPct += a.focusedFireStacks * 0.04;
+    // Deathblade / Deathcap amplify AD / AP from every source by 15%.
+    if (a.items.includes('DA_Deathblade')) adPct *= 1.15;
+    if (a.items.includes('DA_RabadonsDeathcap')) apPct *= 1.15;
     if (a.hasHoJ && hpRatio <= 0.5) {
       const hojDelta = item('DA_HandOfJusticeRadiant') ? 0.35 : 0.18;
       adPct -= hojDelta;
@@ -4015,7 +4030,7 @@ export class TftGameEngine {
     a.mr = Math.max(0, Math.round(mr));
     const hojLifesteal = item('DA_HandOfJusticeRadiant') ? 0.25 : 0.12;
     let ls = a.baseLifesteal + (a.hasHoJ && hpRatio <= 0.5 ? hojLifesteal : 0);
-    if (item('DA_BloodthirsterRadiant') && a.btShieldUsed) ls += 0.30;
+    if (a.btShieldUsed) ls += item('DA_BloodthirsterRadiant') ? 0.3 : item('DA_Bloodthirster') ? 0.15 : 0;
     if (a.slayerOmniBase > 0) ls += a.slayerOmniBase * missing;
     a.lifesteal = ls;
     // Rapid Firecannon / Fishbones range bonuses (RF range grows per takedown).
@@ -6600,9 +6615,8 @@ export class TftGameEngine {
 
   private checkTitansMax(a: SimCombatActor): void {
     if (a.titansStacks < 25 || a.titansMaxed) return;
-    if (!a.items.includes('DA_TitansResolve_Radiant')) return;
     a.titansMaxed = true;
-    const bonus = Math.round(a.maxHp * 0.30);
+    const bonus = Math.round(a.maxHp * (a.items.includes('DA_TitansResolve_Radiant') ? 0.3 : 0.15));
     a.maxHp += bonus;
     a.hp += bonus;
     a.ccImmune = true;
@@ -7066,7 +7080,7 @@ export class TftGameEngine {
         target.sterakUsed = true;
         this.addShield(target, target, target.maxHp * (target.items.includes('DA_SteraksGageRadiant') ? 0.8 : 0.25), '스테락');
       }
-      if (target.hasBT && !target.btShieldUsed && ratio <= (target.items.includes('DA_BloodthirsterRadiant') ? 0.5 : 0.6)) {
+      if (target.hasBT && !target.btShieldUsed && ratio <= 0.5) {
         target.btShieldUsed = true;
         this.addShield(target, target, target.maxHp * (target.items.includes('DA_BloodthirsterRadiant') ? 0.5 : 0.25), '피바라기');
         this.refreshActorDerived(target);

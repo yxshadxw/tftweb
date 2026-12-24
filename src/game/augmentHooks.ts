@@ -1,0 +1,79 @@
+/**
+ * Effects of augments whose text is not covered by the description parser in data.ts:
+ * economy over time, delayed rewards, and combat stat bonuses.
+ */
+import { CHAMPIONS, ITEMS } from './data';
+import type { AugmentDef, OwnedUnit } from './types';
+
+/** Items handed over after a number of finished player combats. */
+export const DELAYED_ITEM_AUGMENTS: Record<string, { combats: number; items: string[] }> = {
+  DA_CasterApprentice: { combats: 3, items: ['DA_Component_NeedlesslyLargeRod'] },
+  DA_FighterApprentice: { combats: 3, items: ['DA_Component_ChainVest'] },
+  DA_MarksmanApprentice: { combats: 3, items: ['DA_Component_BFSword'] },
+  DA_BandOfThievesII: { combats: 5, items: ['DA_ThiefsGloves'] },
+  DA_BandOfThievesIIPlus: { combats: 5, items: ['DA_ThiefsGloves'] },
+  DA_BandOfThievesIIPlusPlus: { combats: 3, items: ['DA_ThiefsGloves'] },
+  DA_SalvageBin: { combats: 8, items: ['component'] },
+  DA_SalvageBinPlus: { combats: 4, items: ['component'] },
+};
+
+/** Items handed over once a team-wide combat total is reached. */
+export const THRESHOLD_AUGMENTS: Record<string, { stat: 'attacks' | 'damageTaken' | 'manaSpent'; goal: number; items: string[] }> = {
+  DA_BackupBows: { stat: 'attacks', goal: 1000, items: ['DA_Component_RecurveBow', 'DA_Component_RecurveBow'] },
+  DA_ExtraBuckles: { stat: 'damageTaken', goal: 75000, items: ['DA_Component_GiantsBelt', 'DA_Component_GiantsBelt'] },
+  DA_FlowingTears: { stat: 'manaSpent', goal: 7000, items: ['DA_Component_TearOfTheGoddess', 'DA_Component_TearOfTheGoddess'] },
+};
+
+export interface AugmentStatBonus {
+  flatHp: number;
+  hpPct: number;
+  adPct: number;
+  apPct: number;
+  asPct: number;
+  dmgAmp: number;
+  durability: number;
+  critChance: number;
+  manaRegen: number;
+}
+
+/** Static combat stats one augment gives one unit. Player rows run from 4 (front) to 7 (back). */
+export function augmentStatBonus(
+  augmentId: string,
+  unit: OwnedUnit,
+  boardUnits: OwnedUnit[],
+  unlockable: ReadonlySet<string>,
+): Partial<AugmentStatBonus> {
+  const cost = CHAMPIONS[unit.champId]?.cost ?? 0;
+  const itemized = unit.items.length > 0;
+  switch (augmentId) {
+    case 'DA_GlassCannon_Silver':
+      return unit.row >= 7 ? { dmgAmp: 0.16 } : {};
+    case 'DA_GlassCannon_Gold':
+      return unit.row >= 7 ? { dmgAmp: 0.25 } : {};
+    case 'DA_FindYourCenter':
+      return unit.row === 4 && unit.col === 3 ? { dmgAmp: 0.15, hpPct: 0.25 } : {};
+    case 'DA_CritQuintessence':
+    case 'DA_CritQuintessencePlus':
+      return { critChance: 0.01 };
+    case 'DA_CyberneticImplants_Gold':
+      return itemized ? { flatHp: 100, adPct: 0.15 } : {};
+    case 'DA_CyberneticUplink_Gold':
+      return itemized ? { flatHp: 100, manaRegen: 2 } : {};
+    case 'DA_CryMeARiver':
+      return { manaRegen: 1 };
+    case 'DA_ThatsThatEspresso':
+      return { asPct: 0.1 };
+    case 'DA_GildedSteel':
+      return cost <= 4 && boardUnits.some((u) => CHAMPIONS[u.champId]?.cost === 5) ? { durability: 0.08 } : {};
+    case 'DA_LegionOfThrees':
+      return cost === 3 || unit.items.some((i) => ITEMS[i]?.isEmblem) ? { flatHp: 150, asPct: 0.12 } : {};
+    case 'DA_19_RareCollection': {
+      const count = new Set(boardUnits.filter((u) => unlockable.has(u.champId)).map((u) => u.champId)).size;
+      return { flatHp: 40 * count, asPct: 0.03 * count };
+    }
+    case 'DA_LateGameScaling':
+      return cost === 5 ? { hpPct: 0.12, asPct: 0.12 } : {};
+    default:
+      return {};
+  }
+}

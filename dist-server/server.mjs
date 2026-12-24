@@ -2466,7 +2466,15 @@ var AUG_TIER_COLOR = {
   gold: "#f0c456",
   prismatic: "#6df5ef"
 };
-var AUGMENTS = SET19_RAW.augments.map((raw) => {
+var PARSED_EFFECT_FIXES = {
+  DA_Hustler: { gold: 3 },
+  DA_LateGameSpecialist: { gold: 0 },
+  DA_GoodForSomethingI: { gold: 0 },
+  DA_Choreographer19_DanceParty: { gold: 0 },
+  DA_BeltSmith1: { completedItems: 0, grantItems: [] },
+  DA_BeltSmith2: { completedItems: 0, grantItems: [] }
+};
+var PARSED_AUGMENTS = SET19_RAW.augments.map((raw) => {
   const tier = raw.tier === "prismatic" ? "prismatic" : raw.tier === "gold" ? "gold" : "silver";
   return {
     id: raw.apiName,
@@ -2479,6 +2487,9 @@ var AUGMENTS = SET19_RAW.augments.map((raw) => {
     effects: parseAugmentEffects(raw)
   };
 });
+var AUGMENTS = PARSED_AUGMENTS.map(
+  (a) => PARSED_EFFECT_FIXES[a.id] ? { ...a, effects: { ...a.effects, ...PARSED_EFFECT_FIXES[a.id] } } : a
+);
 var AI_NAMES = [
   {
     name: "\uD504\uB9AC\uC998 \uB9C8\uC5D0\uC2A4\uD2B8\uB85C",

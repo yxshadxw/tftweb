@@ -1,3 +1,5 @@
+import { augmentStatBonus } from './augmentHooks';
+import { UNLOCKABLE_IDS } from './unlocks';
 import {
   CHAMPION_DUPLICATOR_ID,
   CHAMPIONS,
@@ -965,6 +967,16 @@ export function computeUnitStats(
     if (e.trueDmgBonus) trueDmgBonus += e.trueDmgBonus;
     if (e.precision) precision = true;
     if (e.teamSize) teamSize += e.teamSize;
+    const bonus = augmentStatBonus(aug.id, unit, teamUnits, UNLOCKABLE_IDS);
+    flatHp += bonus.flatHp ?? 0;
+    hpPct += bonus.hpPct ?? 0;
+    adPct += bonus.adPct ?? 0;
+    apPct += bonus.apPct ?? 0;
+    asPct += bonus.asPct ?? 0;
+    dmgAmp += bonus.dmgAmp ?? 0;
+    durability += bonus.durability ?? 0;
+    critChance += bonus.critChance ?? 0;
+    manaRegen += bonus.manaRegen ?? 0;
     switch (aug.id) {
       case 'DA_HoldTheLine': {
         const isBack = ctx.unitSide === 'enemy' ? unit.row <= 1 : unit.row >= 6;

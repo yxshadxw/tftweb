@@ -1360,7 +1360,17 @@ const AUG_TIER_COLOR: Record<AugmentTier, string> = {
 };
 
 // Build ALL 355 real TFT Set 19 augments!
-export const AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
+/** Parsed one-off rewards that are wrong for these augments (the gold or items arrive later, or conditionally). */
+const PARSED_EFFECT_FIXES: Record<string, Partial<AugmentDef['effects']>> = {
+  DA_Hustler: { gold: 3 },
+  DA_LateGameSpecialist: { gold: 0 },
+  DA_GoodForSomethingI: { gold: 0 },
+  DA_Choreographer19_DanceParty: { gold: 0 },
+  DA_BeltSmith1: { completedItems: 0, grantItems: [] },
+  DA_BeltSmith2: { completedItems: 0, grantItems: [] },
+};
+
+const PARSED_AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
   const tier: AugmentTier =
     raw.tier === 'prismatic' ? 'prismatic' : raw.tier === 'gold' ? 'gold' : 'silver';
   return {
@@ -1374,6 +1384,10 @@ export const AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
     effects: parseAugmentEffects(raw),
   };
 });
+
+export const AUGMENTS: AugmentDef[] = PARSED_AUGMENTS.map((a) =>
+  PARSED_EFFECT_FIXES[a.id] ? { ...a, effects: { ...a.effects, ...PARSED_EFFECT_FIXES[a.id] } } : a,
+);
 
 // XP needed to advance FROM level -> level+1
 export const XP_TO_NEXT: Record<number, number> = {

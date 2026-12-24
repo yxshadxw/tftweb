@@ -158,36 +158,62 @@ export function getShopOddsForLevel(level: number): [number, number, number, num
   return SHOP_ODDS[clamped];
 }
 
+/** Copies of each champion in the shared pool, by cost (common values of recent TFT sets). */
+export const POOL_SIZE_BY_COST: Record<number, number> = { 1: 30, 2: 25, 3: 18, 4: 10, 5: 9 };
+
+/** Copies left in the shared pool after removing every held unit (a 2★ holds 3, a 3★ holds 9). */
+export function getPoolRemaining(held: Array<Pick<OwnedUnit, 'champId' | 'star'>>): Map<string, number> {
+  const left = new Map<string, number>(
+    STANDARD_CHAMPION_IDS.map((id) => [id, POOL_SIZE_BY_COST[CHAMPIONS[id].cost]]),
+  );
+  for (const u of held) {
+    const have = left.get(u.champId);
+    if (have !== undefined) left.set(u.champId, Math.max(0, have - 3 ** (u.star - 1)));
+  }
+  return left;
+}
+
+/**
+ * Rolls a cost by the level odds, then a champion of that cost weighted by the copies left.
+ * A cost with nothing left drops out of the odds. Returns null only when the whole pool is empty.
+ */
 export function rollChampionForLevel(
   level: number,
   rng: () => number = Math.random,
-): string {
-  // Set 19: 7-cost champions are unlock-only and never appear in the normal shop,
-  // so the rolled cost distribution always matches the displayed odds table.
-  const odds = getShopOddsForLevel(level);
-  const roll = rng() * 100;
-  let acc = 0;
-  let chosenCost = 1;
-  for (let i = 0; i < 5; i++) {
-    acc += odds[i];
-    if (roll < acc) {
-      chosenCost = i + 1;
-      break;
-    }
+  remaining: Map<string, number> = getPoolRemaining([]),
+): string | null {
+  // Set 19: 7-cost champions are unlock-only and never appear in the normal shop.
+  const stock = [1, 2, 3, 4, 5].map((cost) =>
+    STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && (remaining.get(id) ?? 0) > 0),
+  );
+  const odds = getShopOddsForLevel(level).map((o, i) => (stock[i].length ? o : 0));
+  const total = odds.reduce((sum, o) => sum + o, 0);
+  if (total === 0) return null;
+  let roll = rng() * total;
+  let tier = 0;
+  while (tier < 4 && roll >= odds[tier]) roll -= odds[tier++];
+  const pool = stock[tier];
+  let pick = rng() * pool.reduce((sum, id) => sum + remaining.get(id)!, 0);
+  for (const id of pool) {
+    pick -= remaining.get(id)!;
+    if (pick < 0) return id;
   }
-  const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === chosenCost);
-  if (pool.length === 0) return STANDARD_CHAMPION_IDS[0] ?? DEFAULT_CHAMPION_ID;
-  return pool[Math.floor(rng() * pool.length) % pool.length];
+  return pool[pool.length - 1];
 }
 
 export function rollShop(
   level: number,
   size = 5,
   rng: () => number = Math.random,
-): string[] {
-  const out: string[] = [];
+  held: Array<Pick<OwnedUnit, 'champId' | 'star'>> = [],
+): Array<string | null> {
+  const remaining = getPoolRemaining(held);
+  const out: Array<string | null> = [];
   for (let i = 0; i < size; i++) {
-    out.push(rollChampionForLevel(level, rng));
+    const id = rollChampionForLevel(level, rng, remaining);
+    // Cards already in this shop are out of the pool for the remaining slots.
+    if (id) remaining.set(id, remaining.get(id)! - 1);
+    out.push(id);
   }
   return out;
 }
@@ -1375,13 +1401,15 @@ export function generateAiBoard(
   stage: number,
   rng: () => number = Math.random,
   levelHint?: number,
+  held: Array<Pick<OwnedUnit, 'champId' | 'star'>> = [],
 ): OwnedUnit[] {
+  const remaining = getPoolRemaining(held);
   const level = Math.max(1, Math.min(10, Math.floor(levelHint ?? Math.min(9, stage + 2))));
   const unitCount = Math.min(8, Math.max(1, level));
   const maxCost = stage <= 1 ? 2 : stage === 2 ? 3 : stage === 3 ? 4 : 5;
   const pool = STANDARD_CHAMPION_IDS.filter((id) => {
     const c = CHAMPIONS[id];
-    return c && c.cost <= maxCost && c.cost >= 1 && c.cost <= 5;
+    return c && c.cost <= maxCost && c.cost >= 1 && c.cost <= 5 && (remaining.get(id) ?? 0) > 0;
   });
   if (pool.length === 0) return [];
 
@@ -1479,6 +1507,8 @@ export function generateAiBoard(
     if (roll < star3Chance) star = 3;
     else if (roll < star3Chance + star2Chance) star = 2;
     if (star === 3 && def.cost >= 4 && stage < 5) star = 2;
+    // Never field more copies than the pool still has.
+    while (star > 1 && 3 ** (star - 1) > (remaining.get(champId) ?? 0)) star = (star - 1) as 1 | 2;
 
     placed.push({
       uid: `ai_${stage}_${i}_${Math.floor(rng() * 1e6)}`,

@@ -1884,8 +1884,22 @@ export class TftGameEngine {
     return this.cameraPreset === 'iso' ? '기본 뷰' : this.cameraPreset === 'close' ? '근접 뷰' : '회전 뷰';
   }
 
+  /** Every unit drawn from the shared pool: mine (board and bench) and living opponents' boards. */
+  private pooledUnits(): Array<Pick<OwnedUnit, 'champId' | 'star'>> {
+    return [...this.units, ...this.players.filter((p) => !p.isHuman && !p.eliminated).flatMap((p) => p.boardUnits)];
+  }
+
+  /**
+   * Redraws the AI boards one at a time, each from what the pool has left.
+   * Multiplayer clients must derive identical bot boards, so there the local holdings are not counted.
+   */
+  private redrawBotBoards(bots: PlayerSummary[], stage: number, rng: () => number): void {
+    for (const p of bots) p.boardUnits = [];
+    for (const p of bots) p.boardUnits = generateAiBoard(stage, rng, p.level, this.mpRoomCode ? [] : this.pooledUnits());
+  }
+
   private rollShopSlots(): void {
-    const ids = rollShop(this.level, 5);
+    const ids = rollShop(this.level, 5, Math.random, this.pooledUnits());
     this.shop = ids.map((champId, idx) => ({
       slotIndex: idx,
       champId,
@@ -7263,8 +7277,8 @@ export class TftGameEngine {
           p.hp = 0;
           p.eliminated = true;
         }
-        p.boardUnits = generateAiBoard(curStage, botRng, p.level);
       }
+      this.redrawBotBoards(bots, curStage, botRng);
     } else {
       const pool = bots.filter((p) => p.id !== this.currentEnemyId);
       for (let i = pool.length - 1; i > 0; i--) {
@@ -7291,9 +7305,7 @@ export class TftGameEngine {
           loser.eliminated = true;
         }
       }
-      for (const p of bots) {
-        p.boardUnits = generateAiBoard(curStage, botRng, p.level);
-      }
+      this.redrawBotBoards(bots, curStage, botRng);
     }
 
     // Sync human summary.

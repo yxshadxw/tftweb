@@ -47,6 +47,7 @@ import {
   calcRoundPlayerDamage,
   calcStreakBonus,
   computeActiveTraits,
+
   HEX_WIDTH,
   BOARD_ROWS,
   countTeamSlots,
@@ -92,6 +93,7 @@ import {
   RoundScheduleEntry,
   ShopSlot,
   TraitId,
+  HexCoord,
 } from './types';
 
 export interface MultiplayerEngineHooks {
@@ -487,6 +489,11 @@ export class TftGameEngine {
   private combatDealt = 0;
   private combatTaken = 0;
   private combatDamageByUid = new Map<string, number>();
+  private combatElapsed = 0;
+  /** Classical: captivated enemy uids, and when each team first captivated one. */
+  private captivated = new Set<string>();
+  private captivatedSince: Partial<Record<'player' | 'enemy', number>> = {};
+  private instruments: Record<'player' | 'enemy', HexCoord[]> = { player: [], enemy: [] };
   private combatStatsByUid = new Map<string, { physical: number; magic: number; true: number; taken: number }>();
   /** Per idol uid: blast/bolt timers and the Rock damage waiting to be echoed. */
   private idols = new Map<string, { stars: number; blast: number; bolt: number; echo: number }>();
@@ -3402,6 +3409,11 @@ export class TftGameEngine {
       this.combatActors.push(this.spawnCombatActor(voidUnit, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp));
     });
     this.idols.clear();
+    this.combatElapsed = 0;
+    this.captivated.clear();
+    this.captivatedSince = {};
+    this.placeInstruments('player', pBoard);
+    this.placeInstruments('enemy', this.currentEnemyUnits);
     this.spawnInfernalIdol('player', pBoard, playerLevelCtx);
     this.spawnInfernalIdol('enemy', this.currentEnemyUnits, enemyLevelCtx);
     // Eternal Pact: bond each wearer to the highest-max-HP ally on the same team.
@@ -3570,6 +3582,21 @@ export class TftGameEngine {
         }
       }
     }
+  }
+
+  /**
+   * Beach Pop 3/5 grants 1/2 placeable instruments. There is no placement UI yet, so each goes where it
+   * reaches the most allies (on a Beach Pop champion's hex).
+   */
+  private placeInstruments(team: 'player' | 'enemy', board: OwnedUnit[]): void {
+    const traits = team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    const count = traits.find((t) => t.id === '비치 팝')?.count ?? 0;
+    const reach = (u: OwnedUnit) => board.filter((o) => hexDistance(o, u) <= 1).length;
+    this.instruments[team] = count < 3 ? [] : board
+      .filter((u) => getUnitTraits(u).includes('비치 팝'))
+      .sort((a, b) => reach(b) - reach(a))
+      .slice(0, count >= 5 ? 2 : 1)
+      .map((u) => ({ col: u.col, row: u.row }));
   }
 
   private spawnCombatActor(
@@ -4473,10 +4500,10 @@ export class TftGameEngine {
             }
           }
         }
-        if (discoCount >= 1 && a.traits.includes('디스코') && Math.random() < dt) {
-          this.healActor(a, a, a.maxHp * 0.008, false);
+        if (discoCount >= 1) {
+          this.healActor(a, a, a.maxHp * 0.008 * dt, false);
         }
-        if (beachCount >= 3) {
+        if (beachCount >= 3 && this.instruments[team].some((spot) => hexDistance(spot, { col: a.col, row: a.row }) <= 1)) {
           a.beachTimer += dt;
           if (a.beachTimer >= 3) {
             a.beachTimer -= 3;
@@ -4485,10 +4512,14 @@ export class TftGameEngine {
               this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7ff0c8', text: `+${healed}` });
             }
             if (a.traits.includes('비치 팝')) {
-              const manaGain = beachCount >= 5 ? 9 : 5;
-              a.mana = Math.min(a.maxMana, a.mana + manaGain);
+              a.mana = Math.min(a.maxMana, a.mana + (beachCount >= 5 ? 9 : 5));
             }
           }
+        }
+        // Beach Pop 7: an ocean breeze every 10s.
+        if (beachCount >= 7 && a.traits.includes('비치 팝') && Math.floor(this.combatElapsed / 10) > Math.floor((this.combatElapsed - dt) / 10)) {
+          this.healActor(a, a, a.maxHp * 0.2, true);
+          a.mana = Math.min(a.maxMana, a.mana + 30);
         }
         if (a.hasIonicItem || a.items.includes('DA_IonicSparkRadiant')) {
           const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
@@ -4506,6 +4537,7 @@ export class TftGameEngine {
     for (const a of this.combatActors) a.targetCount = 0;
     this.tickPendingCasts(dt);
     this.tickPendingHits(dt);
+    this.combatElapsed += dt;
     this.tickInfernalIdols(dt);
     this.tickSpellNumbers(dt);
 
@@ -4722,20 +4754,6 @@ export class TftGameEngine {
     this.refreshActorDerived(attacker);
 
     const teamTraits = attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
-    // Encore: 25/50% chance to fire an extra projectile at another enemy.
-    const encoreCount = teamTraits.find((t) => t.id === '앙코르')?.count ?? 0;
-    if (attacker.traits.includes('앙코르') && encoreCount >= 2) {
-      const chance = encoreCount >= 4 ? 0.5 : 0.25;
-      if (Math.random() < chance) {
-        const extra = this.combatActors
-          .filter((a) => a.alive && a.team !== attacker.team)
-          .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))[0];
-        if (extra) {
-          const exDmg = this.applyDamage(attacker, extra, rawDmg * 0.6, 'physical', {});
-          this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: extra.x, toZ: extra.z, color: '#ff9ef0', text: `${exDmg} (앙코르)` });
-        }
-      }
-    }
     // Trickshot: bounce to nearby enemies for a % of the attack damage.
     const trickCount = teamTraits.find((t) => t.id === '재주꾼')?.count ?? 0;
     if (attacker.traits.includes('재주꾼') && trickCount >= 2 && target.alive) {
@@ -6369,14 +6387,10 @@ export class TftGameEngine {
       this.bridge?.onVfx({ kind: 'spell', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd} (찬란한 이온)` });
     }
     this.healFromSpellDamage(caster, totalDealt);
-    // Prodigy 5 and Classical 4 team heals.
+    // Prodigy 5 team heal.
     if (traitCount('신동') >= 5 && caster.traits.includes('신동')) {
       const t = lowestAlly();
       showHeal(t, this.healActor(caster, t, t.maxHp * 0.1, false));
-    }
-    if (traitCount('클래식') >= 4 && caster.traits.includes('클래식')) {
-      const t = lowestAlly();
-      showHeal(t, this.healActor(caster, t, t.maxHp * 0.08, false));
     }
   }
 
@@ -6452,6 +6466,30 @@ export class TftGameEngine {
     return amt;
   }
 
+  /** Encore fires one more projectile at 25/50% power; Trickshot bounces ability hits like attacks. */
+  private echoSkillHit(attacker: SimCombatActor, target: SimCombatActor, dealt: number, damageType: 'physical' | 'magic' | 'true'): void {
+    const traits = attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    const count = (id: string): number => (attacker.traits.includes(id) ? traits.find((t) => t.id === id)?.count ?? 0 : 0);
+    const encore = count('앙코르');
+    const trick = count('재주꾼');
+    if (encore < 2 && trick < 2) return;
+    const near = this.combatActors
+      .filter((a) => a.alive && a.team !== attacker.team && a.uid !== target.uid)
+      .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z));
+    const hit = (foe: SimCombatActor, amount: number): void => {
+      this.bridge?.onVfx({ kind: 'attack', fromX: target.x, fromZ: target.z, toX: foe.x, toZ: foe.z, color: '#ff9ef0' });
+      this.applyDamage(attacker, foe, amount, damageType, { isSkill: true, echo: true });
+    };
+    if (encore >= 2) {
+      const foe = near[0] ?? (target.alive ? target : undefined);
+      if (foe) hit(foe, dealt * (encore >= 4 ? 0.5 : 0.25));
+    }
+    if (trick >= 2) {
+      const pct = trick >= 3 ? 0.3 : 0.22;
+      for (const foe of near.slice(0, trick >= 4 ? 2 : 1)) if (foe.alive) hit(foe, dealt * pct);
+    }
+  }
+
   private applyBurn(target: SimCombatActor, pctPerSec: number, wound: boolean, duration = 3): void {
     if (!target.alive) return;
     // Mittens: immune to burn, wound and slow effects.
@@ -6485,6 +6523,20 @@ export class TftGameEngine {
   }
 
   private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    if (this.captivated.has(dead.uid)) {
+      const team = dead.team === 'player' ? 'enemy' : 'player';
+      const count = (team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '클래식')?.count ?? 0;
+      if (count >= 4) {
+        for (const a of this.combatActors) {
+          if (a.alive && a.team === team && a.traits.includes('클래식')) this.healActor(a, a, a.maxHp * 0.08, true);
+        }
+      }
+      // Classical 6: a 15% chance the fallen champion joins the bench.
+      const def = CHAMPIONS[dead.champId];
+      if (count >= 6 && team === 'player' && def && !def.isPvE && Math.random() < 0.15 && this.addUnitToRoster(dead.champId)) {
+        this.showToast(`클래식: ${def.name} 대기석 합류`);
+      }
+    }
     const deadItems = dead.items;
     // Void Gauntlet: release stored HP as magic damage split among enemies within 4 hexes.
     if (deadItems.includes('DA_Artifact_VoidGauntlet') && dead.voidStored > 0) {
@@ -6549,9 +6601,13 @@ export class TftGameEngine {
       }
     }
     // Record Executive (Dr. Mundo): player enemy takedown permanently adds +25 max HP.
-    if (dead.team === 'enemy') {
+    if (dead.team === 'enemy' && killer?.team === 'player') {
       const hasMundo = this.combatActors.some((a) => a.team === 'player' && a.champId === 'DA_DrMundo19');
-      if (hasMundo) {
+      // The contract goes to the most expensive ally other than Mundo (same pick as the stat bonus).
+      const contracted = this.combatActors
+        .filter((a) => a.team === 'player' && a.champId !== 'DA_DrMundo19' && !a.uid.startsWith('idol_'))
+        .reduce<SimCombatActor | null>((best, a) => (!best || (CHAMPIONS[a.champId]?.cost ?? 0) > (CHAMPIONS[best.champId]?.cost ?? 0) ? a : best), null);
+      if (hasMundo && contracted?.uid === killer.uid) {
         this.mundoContractHp += 25;
         for (const a of this.combatActors) {
           if (a.alive && a.team === 'player' && a.champId === 'DA_DrMundo19') {
@@ -6656,7 +6712,7 @@ export class TftGameEngine {
     target: SimCombatActor,
     rawAmount: number,
     damageType: 'physical' | 'magic' | 'true',
-    opts: { isBasic?: boolean; isSkill?: boolean; crit?: boolean; dotTick?: boolean } = {},
+    opts: { isBasic?: boolean; isSkill?: boolean; crit?: boolean; dotTick?: boolean; echo?: boolean } = {},
   ): number {
     if (!target.alive || !attacker.alive) return 0;
     if (target.invulnTimer > 0) return 0;
@@ -6673,6 +6729,16 @@ export class TftGameEngine {
     if (target.items.includes('DA_SteadfastHeartRadiant')) dur += missing <= 0.5 ? 0.30 : 0.10;
     dur = Math.max(0, Math.min(0.92, dur));
     dmg *= 1 - dur;
+    const classical = (team: 'player' | 'enemy'): number =>
+      (team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '클래식')?.count ?? 0;
+    // Classical 2+: captivated enemies deal 10% less damage.
+    if (this.captivated.has(attacker.uid) && classical(target.team) >= 2) dmg *= 0.9;
+    if (attacker.traits.includes('클래식') && classical(attacker.team) >= 2) {
+      // Champions damaged by a Classical champion become captivated; its damage grows 1% per 6s of that.
+      this.captivated.add(target.uid);
+      const since = (this.captivatedSince[attacker.team] ??= this.combatElapsed);
+      dmg *= 1 + Math.floor((this.combatElapsed - since) / 6) * 0.01;
+    }
     let amp = attacker.dmgAmp + (attacker.hasStrikers ? attacker.strikersStacks * (attacker.items.includes('DA_StrikersFlailRadiant') ? 0.10 : 0.05) : 0);
     if (attacker.hasGiantSlayer && target.maxHp >= 1600) {
       amp += attacker.items.includes('DA_GiantSlayer_Radiant') ? 0.30 : 0.15;
@@ -6771,6 +6837,7 @@ export class TftGameEngine {
         this.recordCollabHit(attacker);
         this.recordCollabHit(target);
       }
+      if (opts.isSkill && !opts.dotTick && !opts.echo) this.echoSkillHit(attacker, target, dealt, damageType);
       if (attacker.traits.includes('락')) {
         const idol = this.idols.get(`idol_${attacker.team}`);
         if (idol) idol.echo += dealt;
@@ -7168,7 +7235,7 @@ export class TftGameEngine {
     this.roundsPlayed += 1;
     if (this.encounter?.superstar && this.startChampionId && CHAMPIONS[this.startChampionId]) {
       this.superstarCombats += 1;
-      if (this.superstarCombats % 2 === 0) {
+      if (this.superstarCombats % 3 === 0) {
         this.addUnitToRoster(this.startChampionId);
         this.runAutoMerges();
         this.showToast(`슈퍼스타: ${CHAMPIONS[this.startChampionId].name} 복사본 획득`);

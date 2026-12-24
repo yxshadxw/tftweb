@@ -1114,7 +1114,7 @@ function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentE
   // keep only a single immediate grant when the sentence is conditional.
   if (gold > 0) eff.gold = Math.min(60, gold);
 
-  if (id === 'DA_LevelUp') eff.xp = 10;
+  if (id === 'DA_LevelUp') eff.xp = 8; // patch 19.2
   const xpMatch = desc.match(/(\d+)\s*경험치|경험치(?:를)?\s*(\d+)/);
   if (xpMatch && !isRecurringBefore(xpMatch.index ?? 0)) {
     const n = Number(xpMatch[1] ?? xpMatch[2]);

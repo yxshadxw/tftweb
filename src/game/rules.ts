@@ -421,6 +421,13 @@ export function computeActiveTraits(boardUnits: OwnedUnit[]): ActiveTrait[] {
     counts.set('K/DA', getKdaStarTotal(boardUnits));
   }
 
+  if (uniqueByChamp.has('DA_Sona19')) {
+    const band = ['락', '재즈', 'EDM', '하이퍼팝', '비치 팝', 'R&B', '클래식']
+      .filter((t) => counts.has(t))
+      .sort((a, b) => counts.get(b)! - counts.get(a)!)[0];
+    if (band) counts.set(band, counts.get(band)! + 1);
+  }
+
   const results: ActiveTrait[] = [];
   for (const [id, count] of counts.entries()) {
     const def = TRAITS[id];
@@ -912,11 +919,6 @@ export function computeUnitStats(
     asPct += 0.20;
     apPct += 0.25;
     maxMana = Math.max(20, maxMana - 15);
-  }
-  // Hypeman / 바람잡이 (1): boosts Hyperpop champions.
-  if (traitCount('바람잡이') >= 1 && hasTrait('하이퍼팝')) {
-    hpPct += 0.10;
-    asPct += 0.10;
   }
   // Record Executive / 음반계 거물 (1): highest-cost non-Mundo ally gains 5% damage amp.
   if (traitCount('음반계 거물') >= 1) {

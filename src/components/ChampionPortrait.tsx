@@ -48,7 +48,7 @@ export function ChampionPortrait({
       aria-label={def.name}
       role="img"
     >
-      {def.name.slice(0, 2)}
+      {def.name.slice(0, def.isPvE ? 1 : 2)}
     </div>
   );
 }

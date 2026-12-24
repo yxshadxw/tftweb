@@ -585,6 +585,9 @@ CHAMPIONS.pve_krug = {
   damageType: 'physical',
 };
 
+/** Rock (3+) summon. Riot publishes no stats for it: the engine scales these placeholders by Rock star levels. */
+export const INFERNAL_IDOL_ID = 'summon_infernal_idol';
+
 CHAMPIONS.pve_voidspawn = {
   id: 'pve_voidspawn',
   apiName: 'sru_voidspawn',
@@ -614,6 +617,40 @@ CHAMPIONS.pve_voidspawn = {
   critChance: 0.25,
   spellName: '공허 강타',
   spellDesc: '공허 에너지로 대상을 강타합니다.',
+  spellKind: 'shield_slam',
+  spellPower: 140,
+  damageType: 'magic',
+};
+
+CHAMPIONS[INFERNAL_IDOL_ID] = {
+  id: INFERNAL_IDOL_ID,
+  apiName: 'summon_infernal_idol',
+  name: '지옥의 우상',
+  title: '락 특성의 소환수',
+  cost: 3,
+  traits: [],
+  archetype: 'golem',
+  isPvE: true,
+  palette: {
+    primary: '#c2361f',
+    secondary: '#2a0b08',
+    accent: '#ff7a2f',
+    skin: '#8a2418',
+    weapon: '#ffc14d',
+    glow: '#ff7a2f',
+  },
+  hp: 600,
+  ad: 55,
+  ap: 100,
+  armor: 30,
+  mr: 30,
+  attackSpeed: 0.6,
+  range: 4,
+  maxMana: 80,
+  startMana: 0,
+  critChance: 0.25,
+  spellName: '지옥불',
+  spellDesc: '아군 락 챔피언의 별 레벨에 따라 강해집니다.',
   spellKind: 'shield_slam',
   spellPower: 140,
   damageType: 'magic',

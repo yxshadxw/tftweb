@@ -345,6 +345,11 @@ export interface ChampionDamageEntry {
   name: string;
   star: 1 | 2 | 3 | 4;
   damage: number;
+  /** `damage` split by type, and the damage this champion soaked. */
+  physical: number;
+  magic: number;
+  trueDamage: number;
+  taken: number;
 }
 
 export interface RoundResultSummary {

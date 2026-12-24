@@ -7,6 +7,7 @@ import {
   CAROUSEL_RELEASE_STEP_SEC,
   CHAMPION_DUPLICATOR_ID,
   CHAMPIONS,
+  INFERNAL_IDOL_ID,
   COMPLETED_ITEM_IDS,
   COMPONENT_ITEM_IDS,
   DEFAULT_CHAMPION_ID,
@@ -46,6 +47,8 @@ import {
   calcRoundPlayerDamage,
   calcStreakBonus,
   computeActiveTraits,
+  HEX_WIDTH,
+  BOARD_ROWS,
   countTeamSlots,
   computeUnitStats,
   equipItemOnUnit,
@@ -484,6 +487,9 @@ export class TftGameEngine {
   private combatDealt = 0;
   private combatTaken = 0;
   private combatDamageByUid = new Map<string, number>();
+  private combatStatsByUid = new Map<string, { physical: number; magic: number; true: number; taken: number }>();
+  /** Per idol uid: blast/bolt timers and the Rock damage waiting to be echoed. */
+  private idols = new Map<string, { stars: number; blast: number; bolt: number; echo: number }>();
   private pveLootPlans = new Map<number, PveLootSpec[][]>();
   private combatPlayerTraits: ActiveTrait[] = [];
   private combatEnemyTraits: ActiveTrait[] = [];
@@ -1544,6 +1550,7 @@ export class TftGameEngine {
     this.combatDealt = 0;
     this.combatTaken = 0;
     this.combatDamageByUid.clear();
+    this.combatStatsByUid.clear();
     this.pveLootPlans.clear();
     this.top4Reached = false;
     this.finalStandings = [];
@@ -1657,6 +1664,7 @@ export class TftGameEngine {
     this.combatDealt = 0;
     this.combatTaken = 0;
     this.combatDamageByUid.clear();
+    this.combatStatsByUid.clear();
     this.pveLootPlans.clear();
     this.top4Reached = false;
     this.finalStandings = [];
@@ -3393,6 +3401,9 @@ export class TftGameEngine {
       };
       this.combatActors.push(this.spawnCombatActor(voidUnit, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp));
     });
+    this.idols.clear();
+    this.spawnInfernalIdol('player', pBoard, playerLevelCtx);
+    this.spawnInfernalIdol('enemy', this.currentEnemyUnits, enemyLevelCtx);
     // Eternal Pact: bond each wearer to the highest-max-HP ally on the same team.
     for (const a of this.combatActors) {
       if (!a.items.includes('DA_Artifact_EternalPact')) continue;
@@ -3436,6 +3447,7 @@ export class TftGameEngine {
     this.combatDealt = 0;
     this.combatTaken = 0;
     this.combatDamageByUid.clear();
+    this.combatStatsByUid.clear();
     // Keep the selected unit during combat so its live stats/stacks stay visible.
     if (this.selectedUnitUid && !this.combatActors.some((a) => a.uid === this.selectedUnitUid)) {
       this.selectedUnitUid = null;
@@ -3491,6 +3503,72 @@ export class TftGameEngine {
         .sort((a, b) => worldDistance(janna.x, janna.z, a.x, a.z) - worldDistance(janna.x, janna.z, b.x, b.z))
         .slice(0, 3);
       for (const f of foes) this.applyStun(null, f, dur);
+    }
+  }
+
+  /** Rock (3+): a non-champion Infernal Idol that grows with the star levels of the fielded Rock champions. */
+  private spawnInfernalIdol(team: 'player' | 'enemy', board: OwnedUnit[], level: number): void {
+    const traits = team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+    if ((traits.find((t) => t.id === '락')?.count ?? 0) < 3) return;
+    const rock = new Map<string, number>();
+    for (const u of board) {
+      if (getUnitTraits(u).includes('락')) rock.set(u.champId, Math.max(u.star, rock.get(u.champId) ?? 0));
+    }
+    const stars = Array.from(rock.values()).reduce((sum, v) => sum + v, 0);
+    const row = team === 'player' ? BOARD_ROWS - 1 : 0;
+    const col = [0, 6, 1, 5, 2, 4, 3].find((c) => !board.some((u) => u.col === c && u.row === row)) ?? 0;
+    const unit: OwnedUnit = { uid: `idol_${team}`, champId: INFERNAL_IDOL_ID, star: 1, location: 'board', col, row, benchIndex: -1, items: [] };
+    const idol = this.spawnCombatActor(unit, team, [], [], board, level, this.playerHp);
+    // Estimated stats: the real values are not published.
+    idol.maxHp = idol.baseMaxHp = idol.hp = 500 + 150 * stars;
+    idol.baseAd = 20 + 10 * stars;
+    this.refreshActorDerived(idol);
+    this.combatActors.push(idol);
+    this.idols.set(idol.uid, { stars, blast: 6, bolt: 3, echo: 0 });
+  }
+
+  /** Rock 5: a piercing blast through the most enemies. Rock 7: two bolts every 3s echoing 18% of Rock damage. */
+  private tickInfernalIdols(dt: number): void {
+    for (const [uid, state] of this.idols) {
+      const idol = this.combatActors.find((a) => a.uid === uid && a.alive);
+      if (!idol) continue;
+      const traits = idol.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
+      const rock = traits.find((t) => t.id === '락')?.count ?? 0;
+      const foes = this.combatActors.filter((a) => a.alive && a.team !== idol.team);
+      if (!foes.length) continue;
+      const bolt = (foe: SimCombatActor, color: string): void => {
+        this.bridge?.onVfx({ kind: 'attack', fromX: idol.x, fromZ: idol.z, toX: foe.x, toZ: foe.z, color });
+      };
+      if (rock >= 5 && (state.blast -= dt) <= 0) {
+        state.blast += 6;
+        // Foes within one hex width of the idol-to-target line; aim at the line holding the most.
+        const onLine = (aim: SimCombatActor) => {
+          const dx = aim.x - idol.x;
+          const dz = aim.z - idol.z;
+          const len = Math.hypot(dx, dz) || 1;
+          return foes.filter((f) => {
+            const along = ((f.x - idol.x) * dx + (f.z - idol.z) * dz) / len;
+            const off = Math.abs((f.x - idol.x) * dz - (f.z - idol.z) * dx) / len;
+            return along > 0 && off <= HEX_WIDTH / 2;
+          });
+        };
+        const line = foes.map(onLine).reduce((best, l) => (l.length > best.length ? l : best), [] as SimCombatActor[]);
+        for (const f of line) {
+          bolt(f, '#ff5a1f');
+          this.applyDamage(idol, f, 60 * state.stars, 'magic', { isSkill: true });
+        }
+      }
+      if (rock >= 7 && (state.bolt -= dt) <= 0) {
+        state.bolt += 3;
+        const share = (state.echo * 0.18) / 2;
+        state.echo = 0;
+        const near = [...foes].sort((a, b) => worldDistance(idol.x, idol.z, a.x, a.z) - worldDistance(idol.x, idol.z, b.x, b.z));
+        for (let i = 0; i < 2 && share > 0; i++) {
+          const f = near[i % near.length];
+          bolt(f, '#ffc14d');
+          this.applyDamage(idol, f, share, 'magic', { isSkill: true });
+        }
+      }
     }
   }
 
@@ -4428,6 +4506,7 @@ export class TftGameEngine {
     for (const a of this.combatActors) a.targetCount = 0;
     this.tickPendingCasts(dt);
     this.tickPendingHits(dt);
+    this.tickInfernalIdols(dt);
     this.tickSpellNumbers(dt);
 
     for (const actor of this.combatActors) {
@@ -6675,6 +6754,8 @@ export class TftGameEngine {
       n.crit ||= Boolean(opts.crit);
       this.spellNumbers.set(target.uid, n);
     }
+    if (attacker.team === 'player') this.combatStats(attacker.uid)[damageType] += dealt;
+    if (target.team === 'player') this.combatStats(target.uid).taken += dealt;
     if (attacker.team === 'player') {
       this.combatDealt += dealt;
       this.combatDamageByUid.set(attacker.uid, (this.combatDamageByUid.get(attacker.uid) ?? 0) + dealt);
@@ -6689,6 +6770,10 @@ export class TftGameEngine {
       if (!opts.dotTick) {
         this.recordCollabHit(attacker);
         this.recordCollabHit(target);
+      }
+      if (attacker.traits.includes('락')) {
+        const idol = this.idols.get(`idol_${attacker.team}`);
+        if (idol) idol.echo += dealt;
       }
       // R&B (2): Rell heals for 25% of damage dealt by Mel.
       const atkTraits = attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
@@ -7328,7 +7413,7 @@ export class TftGameEngine {
 
     // Round summary stats for the HUD (shown briefly after each round).
     const alivePlayerUnits = this.combatActors.filter((a) => a.team === 'player' && a.alive).length;
-    const championDamage = this.collectChampionDamage();
+    const championDamage = this.collectChampionDamage().filter((e) => e.damage > 0).slice(0, 6);
     this.roundResult = {
       label: entry?.label ?? '1-1',
       opponent: this.currentEnemyName,
@@ -8149,23 +8234,32 @@ export class TftGameEngine {
     };
   }
 
-  /** Per-champion damage dealt this combat, sorted from highest to lowest. */
+  private combatStats(uid: string) {
+    let row = this.combatStatsByUid.get(uid);
+    if (!row) this.combatStatsByUid.set(uid, (row = { physical: 0, magic: 0, true: 0, taken: 0 }));
+    return row;
+  }
+
+  /** Per-champion damage dealt and taken this combat, sorted by damage dealt. */
   private collectChampionDamage() {
-    return Array.from(this.combatDamageByUid.entries())
-      .map(([uid, dmg]) => {
+    return Array.from(this.combatStatsByUid.entries())
+      .map(([uid, row]) => {
         const actor = this.combatActors.find((a) => a.uid === uid);
-        if (!actor || dmg <= 0) return null;
+        if (!actor) return null;
         return {
           uid,
           champId: actor.champId,
           name: CHAMPIONS[actor.champId]?.name ?? actor.champId,
           star: actor.star,
-          damage: Math.round(dmg),
+          damage: Math.round(this.combatDamageByUid.get(uid) ?? 0),
+          physical: Math.round(row.physical),
+          magic: Math.round(row.magic),
+          trueDamage: Math.round(row.true),
+          taken: Math.round(row.taken),
         };
       })
-      .filter((v): v is NonNullable<typeof v> => v !== null)
-      .sort((a, b) => b.damage - a.damage)
-      .slice(0, 6);
+      .filter((v): v is NonNullable<typeof v> => v !== null && (v.damage > 0 || v.taken > 0))
+      .sort((a, b) => b.damage - a.damage);
   }
 
   private emitHud(force: boolean): void {

@@ -748,7 +748,7 @@ export function computeUnitStats(
     if (members.has('아펠리오스')) hsAs += 0.06;
     if (members.has('소나')) hsHeal += 0.05;
     hsDur += 0.03 * emblemCount;
-    const hsMult = traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.2 : 1;
+    const hsMult = traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.4 : 1;
     flatHp += hsHp * hsMult;
     adPct += hsAd * hsMult;
     apPct += hsAp * hsMult;
@@ -772,14 +772,13 @@ export function computeUnitStats(
     const c = traitCount('Ionic Spark');
     flatHp += c >= 7 ? 400 : c >= 5 ? 225 : 100;
   }
-  // Jazz: per active non-unique trait +1/1.5/2% HP and +1/1.5/1.75% damage amp.
+  // Jazz: per active non-unique trait +1/1.5/1.5% HP and damage amp; at 4, Jazz champions gain 50% more.
   if (traitCount('재즈') >= 2) {
     const c = traitCount('재즈');
     const activeNonUnique = activeTraits.filter((t) => t.tier > 0 && (t.breakpoints[0] ?? 1) > 1).length;
-    const hpPer = c >= 4 ? 0.02 : c >= 3 ? 0.015 : 0.01;
-    const daPer = c >= 4 ? 0.0175 : c >= 3 ? 0.015 : 0.01;
-    hpPct += activeNonUnique * hpPer;
-    dmgAmp += activeNonUnique * daPer;
+    const per = (c >= 3 ? 0.015 : 0.01) * (c >= 4 && hasTrait('재즈') ? 1.5 : 1);
+    hpPct += activeNonUnique * per;
+    dmgAmp += activeNonUnique * per;
   }
   // K/DA songs from the team's unique star level sum (3/5/7/10/13/15/21).
   if (traitCount('K/DA') >= 3 && hasTrait('K/DA')) {

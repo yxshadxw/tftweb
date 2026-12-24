@@ -4,11 +4,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CombatEventVfx } from './arenaScene';
+import { SURF_SECONDS, THROWN } from './skillFlight';
 
 type Kind =
   | 'glow' | 'puff' | 'note' | 'heart' | 'star' | 'card'
   | 'ring' | 'disc' | 'crack' | 'slash' | 'cone'
-  | 'beam' | 'pillar' | 'shard' | 'rock' | 'ball';
+  | 'beam' | 'pillar' | 'shard' | 'rock' | 'ball' | 'ribbon' | 'rocket' | 'water';
 
 interface Node {
   obj: THREE.Object3D;
@@ -19,6 +20,12 @@ interface Node {
   step: (k: number, node: Node) => void;
 }
 
+/** Points along a ribbon, and its position as a function of progress (0 to 1). */
+const RIBBON_POINTS = 18;
+type Path = (k: number) => [number, number, number];
+/** Roughly the direction from the board to the camera, so ribbons always show their flat side. */
+const VIEW = new THREE.Vector3(0, 0.8, 0.6);
+
 interface P {
   x: number;
   z: number;
@@ -26,9 +33,9 @@ interface P {
 
 const CHEST = 1.25;
 const MAX_PER_KIND: Record<Kind, number> = {
-  glow: 110, puff: 40, note: 24, heart: 6, star: 16, card: 6,
+  glow: 110, puff: 40, note: 24, heart: 16, star: 90, card: 6,
   ring: 28, disc: 12, crack: 10, slash: 28, cone: 6,
-  beam: 56, pillar: 14, shard: 60, rock: 14, ball: 14,
+  beam: 56, pillar: 14, shard: 60, rock: 14, ball: 24, ribbon: 170, rocket: 14, water: 3,
 };
 const SPRITES: ReadonlySet<Kind> = new Set(['glow', 'puff', 'note', 'heart', 'star', 'card']);
 
@@ -209,6 +216,64 @@ const TEXTURES: Partial<Record<Kind, () => THREE.CanvasTexture>> = {
       g.fillRect(x, 0, 1, s);
     }
   }),
+  // Trail behind a projectile: full at the head (right), thinning out to nothing.
+  ribbon: () => canvasTexture(128, (g, s) => {
+    for (let x = 0; x < s; x++) {
+      const k = x / (s - 1);
+      const half = (s / 2) * (0.25 + 0.75 * k ** 0.7);
+      const grad = g.createLinearGradient(0, s / 2 - half, 0, s / 2 + half);
+      const a = (k ** 1.3).toFixed(3);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.3, `rgba(255,255,255,${a})`);
+      grad.addColorStop(0.7, `rgba(255,255,255,${a})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.fillRect(x, 0, 1, s);
+    }
+  }),
+  rocket: () => canvasTexture(64, (g, s) => {
+    ['#ffe23a', '#1d2a1c', '#8dff3a', '#1d2a1c', '#ffe23a', '#1d2a1c', '#8dff3a', '#ffe23a'].forEach((c, i) => {
+      g.fillStyle = c;
+      g.fillRect(0, (i * s) / 8, s, s / 8 + 1);
+    });
+  }),
+  // Pool water: bright caustic lines over a see-through body, soft at the edges.
+  water: () => canvasTexture(128, (g, s) => {
+    // Light gathers along the borders between neighbouring cells, as it does on a pool floor.
+    const cells = Array.from({ length: 22 }, (_, i) => [((i * 0.618) % 1) * s, ((i * 0.367 + 0.13) % 1) * s]);
+    const img = g.createImageData(s, s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        let d1 = 1e9;
+        let d2 = 1e9;
+        for (const [cx, cy] of cells) {
+          const d = Math.hypot(x - cx + Math.sin(y * 0.16) * 3, y - cy + Math.sin(x * 0.13) * 3);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+          } else if (d < d2) d2 = d;
+        }
+        const light = Math.max(0, 1 - (d2 - d1) / 4.5) ** 1.5;
+        img.data.set([110 + 145 * light, 175 + 80 * light, 215 + 40 * light, 205 + 50 * light], (y * s + x) * 4);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    g.globalCompositeOperation = 'destination-in';
+    const r = g.createLinearGradient(0, 0, s, 0);
+    r.addColorStop(0, 'rgba(0,0,0,0)');
+    r.addColorStop(0.18, 'rgba(0,0,0,1)');
+    r.addColorStop(0.82, 'rgba(0,0,0,1)');
+    r.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, s, s);
+    const v = g.createLinearGradient(0, 0, 0, s);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(0.5, 'rgba(0,0,0,0.8)');
+    v.addColorStop(0.93, 'rgba(0,0,0,1)');
+    v.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = v;
+    g.fillRect(0, 0, s, s);
+  }),
   pillar: () => canvasTexture(64, (g, s) => {
     const r = g.createLinearGradient(0, 0, 0, s);
     r.addColorStop(0, 'rgba(255,255,255,0)');
@@ -233,6 +298,25 @@ interface MissileOpts {
   delay?: number;
 }
 
+interface StreakOpts {
+  head?: Kind;
+  headColor?: string;
+  size?: number;
+  width?: number;
+  time?: number;
+  /** Share of the flight the trail covers. */
+  tail?: number;
+  /** Sideways launch: how far it swings out, and at what angle from the straight line (0 = forwards). */
+  out?: number;
+  outAngle?: number;
+  lift?: number;
+  fromY?: number;
+  toY?: number;
+  /** Hangs in the air this long before it flies. */
+  hold?: number;
+  land?: () => void;
+}
+
 /** What a champion's effect gets to work with. */
 interface Ctx {
   from: P;
@@ -243,6 +327,8 @@ interface Ctx {
   hits: number;
   radius: number;
   seconds: number;
+  /** Time until the hit lands; 0 when it lands right now. */
+  flight: number;
 }
 
 export class SkillFx {
@@ -266,6 +352,8 @@ export class SkillFx {
 
   public play(ev: CombatEventVfx): void {
     const look = ev.champId ? LOOKS[ev.champId] : undefined;
+    // A thrown skill was drawn, impact included, when it left the hand.
+    if (ev.champId && ev.champId in THROWN && !ev.flight && (!ev.part || ev.part === 'big')) return;
     look?.(this, {
       from: { x: ev.fromX, z: ev.fromZ },
       to: { x: ev.toX, z: ev.toZ },
@@ -275,7 +363,19 @@ export class SkillFx {
       hits: ev.hits ?? 1,
       radius: ev.radius ?? 2.4,
       seconds: ev.seconds ?? 1,
+      flight: ev.flight ?? 0,
     });
+  }
+
+  /** Draws every kind of effect once, unseen, so no shader is built in the middle of a fight. */
+  public prewarm(): void {
+    for (const kind of Object.keys(MAX_PER_KIND) as Kind[]) {
+      this.spawn(kind, '#ffffff', 0.5, (_k, n) => {
+        n.obj.position.set(0, 0.3, 0);
+        n.obj.scale.setScalar(0.01);
+        n.mat.opacity = 0;
+      });
+    }
   }
 
   public update(dt: number): void {
@@ -321,6 +421,7 @@ export class SkillFx {
   public dispose(): void {
     this.clear();
     for (const pool of this.pools.values()) for (const n of pool) n.mat.dispose();
+    for (const n of this.pools.get('ribbon') ?? []) (n.obj as THREE.Mesh).geometry.dispose();
     for (const t of this.textures.values()) t.dispose();
     for (const g of this.geometries.values()) g.dispose();
     this.root.removeFromParent();
@@ -342,12 +443,28 @@ export class SkillFx {
   }
 
   private geometry(kind: Kind): THREE.BufferGeometry {
+    if (kind === 'ribbon') {
+      // Every ribbon bends along its own path, so each one owns its geometry.
+      const n = RIBBON_POINTS;
+      const own = new THREE.BufferGeometry();
+      const uv: number[] = [];
+      const index: number[] = [];
+      for (let i = 0; i < n; i++) {
+        uv.push(i / (n - 1), 0, i / (n - 1), 1);
+        if (i < n - 1) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+      }
+      own.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+      own.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      own.setIndex(index);
+      return own;
+    }
     let g = this.geometries.get(kind);
     if (g) return g;
     if (kind === 'beam') {
       const a = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
       g = mergeGeometries([a, a.clone().rotateZ(Math.PI / 2)]);
-    } else if (kind === 'pillar') g = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0);
+    } else if (kind === 'rocket') g = new THREE.CylinderGeometry(0.03, 0.2, 1, 10, 4).rotateX(Math.PI / 2);
+    else if (kind === 'pillar') g = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0);
     else if (kind === 'shard') g = new THREE.OctahedronGeometry(0.5, 0);
     else if (kind === 'rock') g = new THREE.DodecahedronGeometry(0.5, 0);
     else if (kind === 'ball') g = new THREE.SphereGeometry(0.5, 14, 10);
@@ -362,7 +479,7 @@ export class SkillFx {
     let node = pool.find((n) => !n.active);
     if (!node) {
       if (pool.length >= MAX_PER_KIND[kind]) return null;
-      const solid = kind === 'shard' || kind === 'rock' || kind === 'ball';
+      const solid = kind === 'shard' || kind === 'rock' || kind === 'ball' || kind === 'rocket';
       const map = this.texture(kind);
       let obj: THREE.Object3D;
       let mat: Node['mat'];
@@ -376,6 +493,7 @@ export class SkillFx {
           : new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: solid, side: THREE.DoubleSide, toneMapped: false });
         obj = new THREE.Mesh(this.geometry(kind), mat);
         obj.rotation.order = 'YXZ';
+        if (kind === 'ribbon') obj.frustumCulled = false;
       }
       obj.userData = { kind: 'vfx' };
       this.root.add(obj);
@@ -390,7 +508,9 @@ export class SkillFx {
     if (color !== '#ffffff' && kind !== 'puff' && kind !== 'rock' && kind !== 'ball') vivid(node.mat.color);
     if (kind === 'rock' || kind === 'ball') node.mat.color.multiplyScalar(0.45); // the arena lights are strong
     node.mat.opacity = 1;
+    node.obj.position.set(0, 0, 0);
     node.obj.rotation.set(0, 0, 0);
+    node.obj.scale.set(1, 1, 1);
     node.obj.visible = true;
     step(0, node);
     return node;
@@ -503,15 +623,17 @@ export class SkillFx {
   }
 
   /** Straight ray between two champions. */
-  public beam(a: P, b: P, color: string, width: number, life = 0.25, ya = CHEST, yb = CHEST): void {
-    for (const [c, w] of [[color, width], ['#ffffff', width * 0.38]] as const) {
+  public beam(a: P, b: P, color: string, width: number, life = 0.25, ya = CHEST, yb = CHEST, core = '#ffffff', steady = false): void {
+    for (const [c, w] of [[color, width], [core, width * 0.38]] as const) {
       this.spawn('beam', c, life, (k, n) => {
         const len = Math.max(0.1, Math.hypot(dist(a, b), ya - yb));
         n.obj.position.set(a.x, ya, a.z);
         n.obj.rotation.set(Math.asin((ya - yb) / len), angle(a, b), 0);
-        const pulse = w * (0.85 + 0.15 * Math.sin(n.t * 60)) * Math.min(1, (1 - k) * 2.5);
+        // A held beam keeps its strength until just before it ends.
+        const fade = steady ? Math.min(1, (life - n.t) * 14) : Math.min(1, (1 - k) * 2.5);
+        const pulse = w * (0.85 + 0.15 * Math.sin(n.t * 60)) * fade;
         n.obj.scale.set(pulse, pulse, len);
-        n.mat.opacity = 0.95 * Math.min(1, (1 - k) * 2.5);
+        n.mat.opacity = 0.95 * fade;
       });
     }
   }
@@ -565,6 +687,121 @@ export class SkillFx {
     this.after(life, () => this.impact(q, color, opts.impact ?? 0.55, yb));
   }
 
+  /** Light ribbon flowing along `path`; its tail covers `tail` of the way and drains into the end point. */
+  public ribbon(path: Path, color: string, width: number, time: number, tail = 0.35): void {
+    const dir = new THREE.Vector3();
+    const side = new THREE.Vector3();
+    this.spawn('ribbon', color, time * (1 + tail), (_k, n) => {
+      const head = n.t / time;
+      const from = Math.max(0, head - tail);
+      const to = Math.min(1, head);
+      const pos = (n.obj as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute;
+      const w = width * 0.5;
+      for (let i = 0; i < RIBBON_POINTS; i++) {
+        const k = lerp(from, to, i / (RIBBON_POINTS - 1));
+        const [x, y, z] = path(k);
+        const [ax, ay, az] = path(Math.max(0, k - 0.02));
+        const [bx, by, bz] = path(Math.min(1, k + 0.02));
+        side.crossVectors(dir.set(bx - ax, by - ay, bz - az), VIEW);
+        if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
+        side.normalize().multiplyScalar(w);
+        pos.setXYZ(i * 2, x - side.x, y - side.y, z - side.z);
+        pos.setXYZ(i * 2 + 1, x + side.x, y + side.y, z + side.z);
+      }
+      pos.needsUpdate = true;
+      n.mat.opacity = 0.95;
+    });
+  }
+
+  /** The standard TFT projectile: a small bright head on a long thin trail, swinging out before it homes in. */
+  public streak(a: P, b: P, color: string, o: StreakOpts = {}): void {
+    const time = o.time ?? 0.6;
+    const size = o.size ?? 0.55;
+    const headColor = o.headColor ?? '#ffffff';
+    const head = o.head ?? 'star';
+    const ya = o.fromY ?? CHEST;
+    const yb = o.toY ?? CHEST;
+    const r = angle(a, b);
+    const out = o.out ?? 0;
+    const p1 = around(a, out || dist(a, b) * 0.33, r + (out ? o.outAngle ?? 0 : 0));
+    const p2 = out ? around(p1, dist(a, b) * 0.45, r) : toward(a, b, dist(a, b) * 0.66);
+    const lift = o.lift ?? 0.3;
+    const path: Path = (t) => {
+      const k = t ** 1.2;
+      const m = 1 - k;
+      const [c0, c1, c2, c3] = [m * m * m, 3 * m * m * k, 3 * m * k * k, k * k * k];
+      return [
+        c0 * a.x + c1 * p1.x + c2 * p2.x + c3 * b.x,
+        c0 * ya + c1 * (ya + lift) + c2 * (yb + lift) + c3 * yb,
+        c0 * a.z + c1 * p1.z + c2 * p2.z + c3 * b.z,
+      ];
+    };
+    const place = (n: Node, k: number): void => {
+      const [x, y, z] = path(k);
+      n.obj.position.set(x, y, z);
+      if (head === 'rocket' || head === 'shard') {
+        const [ax, ay, az] = path(Math.max(0, k - 0.03));
+        const [bx, by, bz] = path(Math.min(1, k + 0.03));
+        const flat = Math.hypot(bx - ax, bz - az);
+        n.obj.rotation.set(-Math.atan2(by - ay, flat), Math.atan2(bx - ax, bz - az), 0);
+        if (head === 'rocket') n.obj.scale.set(size, size, size);
+        else n.obj.scale.set(size * 0.3, size * 0.3, size * 1.5);
+      } else n.obj.scale.setScalar(size);
+      n.mat.opacity = 1;
+    };
+    const hold = o.hold ?? 0;
+    if (hold > 0) {
+      this.spawn(head, headColor, hold, (k, n) => {
+        place(n, 0);
+        n.obj.scale.multiplyScalar(Math.min(1, k * 4));
+        n.obj.position.y += Math.sin(n.t * 9 + a.x * 3) * 0.05;
+      });
+    }
+    this.after(hold, () => {
+      this.ribbon(path, color, o.width ?? size * 0.6, time, o.tail ?? 0.35);
+      this.ribbon(path, headColor, (o.width ?? size * 0.6) * 0.4, time, (o.tail ?? 0.35) * 0.45);
+      this.spawn(head, headColor, time, (k, n) => place(n, k));
+      this.after(time, o.land ?? (() => this.impact(b, color, size * 1.1, yb)));
+    });
+  }
+
+  /** Bolts of current braided around each other from end to end. */
+  public braid(a: P, b: P, color: string, core: string, width: number, life = 0.28): void {
+    const r = angle(a, b) + Math.PI / 2;
+    const turns = Math.max(2, dist(a, b) * 0.45);
+    this.beam(a, b, color, width * 1.5, life, CHEST, CHEST, core);
+    for (const phase of [0, Math.PI]) {
+      const path: Path = (k) => {
+        const s = Math.sin(k * turns * Math.PI + phase) * width * 0.75;
+        return [lerp(a.x, b.x, k) + Math.sin(r) * s, CHEST + Math.cos(k * turns * Math.PI + phase) * width * 0.4, lerp(a.z, b.z, k) + Math.cos(r) * s];
+      };
+      this.ribbon(path, color, width * 1.1, life * 0.45, 1.2);
+    }
+  }
+
+  /** A wave of pool water rolling from `a` to `b`. */
+  public surf(a: P, b: P, color: string, width: number, time: number): void {
+    const r = angle(a, b);
+    const len = Math.max(4.5, dist(a, b) * 0.9);
+    this.spawn('water', color, time + 0.55, (_k, n) => {
+      const k = Math.min(1, n.t / time);
+      const head = toward(a, b, dist(a, b) * k);
+      const l = Math.min(len, 1.6 + dist(a, b) * k);
+      const mid = around(head, -l / 2 + 0.6, r);
+      n.obj.position.set(mid.x, 0.35 + Math.sin(k * Math.PI) * 0.25, mid.z);
+      n.obj.rotation.set(-0.06, r, 0);
+      n.obj.scale.set(width, 1, l);
+      n.mat.opacity = Math.min(1, (time + 0.55 - n.t) * 2.2) * 0.9;
+    });
+    for (let i = 0; i < 6; i++) {
+      this.after((i * time) / 6, () => {
+        const p = toward(a, b, (dist(a, b) * i) / 5);
+        this.dust(p, '#d8fbff', 4, width * 0.35, 0.5);
+        this.sparks(p.x, 0.9, p.z, '#8ff4ff', 8);
+      });
+    }
+  }
+
   /** Projectile with a body and a light trail. */
   public missile(a: P, b: P, color: string, o: MissileOpts = {}): void {
     if (o.delay) {
@@ -580,7 +817,6 @@ export class SkillFx {
     const r = angle(a, b) + Math.PI / 2;
     // A trail would swallow the outline of notes and hearts.
     const trail = o.trail ?? !(body === 'note' || body === 'heart');
-    let lastTrail = 0;
     const at = (k: number): [number, number, number] => {
       const side = Math.sin(k * Math.PI) * (o.bend ?? 0);
       return [lerp(a.x, b.x, k) + Math.sin(r) * side, lerp(ya, yb, k) + Math.sin(k * Math.PI) * arc, lerp(a.z, b.z, k) + Math.cos(r) * side];
@@ -596,11 +832,8 @@ export class SkillFx {
         n.obj.scale.setScalar(size);
       }
       n.mat.opacity = 1;
-      if (trail && n.t - lastTrail > 0.022) {
-        lastTrail = n.t;
-        this.glow({ x, z }, color, size * 0.9, 0.2, y);
-      }
     });
+    if (trail) this.ribbon(at, color, size * 0.75, time, 0.55);
     if (body === 'glow') {
       this.spawn('glow', '#ffffff', time, (k, n) => {
         const [x, y, z] = at(k);
@@ -680,6 +913,18 @@ export class SkillFx {
     this.dust(a, '#d9d2c6', 3, 0.6, 0.4);
   }
 
+  /** Something floating in place for a while. */
+  public hover(p: P, color: string, body: Kind, size: number, seconds: number, y = CHEST): void {
+    this.spawn(body, color, seconds, (_k, n) => {
+      const s = size * Math.min(1, n.t * 5, (seconds - n.t) * 5);
+      n.obj.position.set(p.x, y + Math.sin(n.t * 4) * 0.08, p.z);
+      n.obj.rotation.set(0, n.t * 2.2, 0);
+      if (body === 'shard') n.obj.scale.set(s * 0.55, s, s * 0.55);
+      else n.obj.scale.setScalar(s);
+      n.mat.opacity = 0.9;
+    });
+  }
+
   /** A protective flash around the champion; the lasting shield bubble is drawn with the unit. */
   public guard(p: P, color: string): void {
     this.ring(p, color, 1.7, 0.45);
@@ -693,20 +938,41 @@ type Look = (f: SkillFx, c: Ctx) => void;
 const alternate = (c: Ctx): number => (c.hit % 2 === 0 ? 1 : -1);
 const face = (c: Ctx): number => angle(c.from, c.to);
 
+/** Livestream of Note: a stream of gold notes on pink trails that swings out around her and homes in on the target. */
 const seraphine: Look = (f, c) => {
-  const note = c.part === 'note';
-  f.missile(c.from, c.to, note ? '#ff9ef0' : '#ff8be6', { body: 'note', size: note ? 0.9 : 1.25, bend: alternate(c) * 0.7, arc: 0.5, time: 0.2 });
-  if (!note) f.ring(c.from, '#7fe0ff', 1.5, 0.35);
+  if (c.part === 'stage') {
+    // Two crystal speakers hover beside her while she poses.
+    for (const s of [-1, 1]) {
+      const p = around(c.from, 1.15, face(c) + (s * Math.PI) / 2);
+      f.hover(p, s < 0 ? '#a9b8ff' : '#e3a8ff', 'shard', 0.95, c.seconds, 0.9);
+    }
+    return;
+  }
+  if (c.part === 'high') {
+    f.streak(around(c.from, 0.8, face(c) + Math.PI + rand(-0.9, 0.9)), c.to, '#2aa8ff', {
+      headColor: '#8ff4ff', size: 0.95, width: 0.34, time: c.flight, tail: 0.3, out: rand(1.6, 2.6), outAngle: Math.PI + rand(-1.1, 1.1), lift: 0.5,
+      land: () => { f.impact(c.to, '#5fd8ff', 1.3); f.ring(c.to, '#5fd8ff', 1.2, 0.3); },
+    });
+    return;
+  }
+  const bonus = c.part === 'note';
+  // Every note leaves on another side; the stream closes in again at the target.
+  const swing = [-1.9, 1.5, -1.1, 2.3, -2.5, 0.9][c.hit % 6] + rand(-0.2, 0.2);
+  f.streak(c.from, c.to, bonus ? '#c65cff' : '#ff4f86', {
+    headColor: bonus ? '#ffc4f6' : '#ffb04a', size: bonus ? 0.5 : 0.62, width: 0.24, time: c.flight, tail: 0.32, out: rand(1.3, 2.3), outAngle: swing, lift: 0.25,
+    land: () => f.impact(c.to, '#ff8a6a', 0.65, rand(0.9, 1.6)),
+  });
 };
 
 export const LOOKS: Record<string, Look> = {
   DA_19_Ahri: (f, c) => {
     if (c.part === 'heart') {
-      f.missile(c.from, c.to, '#ff5fae', { body: 'heart', size: 1.5, arc: 0.4, time: 0.16, land: () => f.explosion(c.to, '#ff66c4', '#ffd1ec', 1.8) });
+      f.streak(c.from, c.to, '#ff3f9e', { head: 'heart', headColor: '#ff86c8', size: 1.6, width: 0.7, time: c.flight, tail: 0.5, lift: 0.4, land: () => f.explosion(c.to, '#ff66c4', '#ffd1ec', 1.8) });
       return;
     }
+    // The foxfires circling her peel off one after another.
     const a = (c.hit / c.hits) * Math.PI * 2;
-    f.missile(around(c.from, 0.9, a), c.to, '#ff8ad8', { size: 0.6, bend: Math.sin(a) * 1.1, arc: 0.6, time: 0.18 });
+    f.streak(around(c.from, 1, a), c.to, '#ff3fae', { head: 'glow', headColor: '#ffc4ec', size: 0.62, width: 0.42, time: c.flight, tail: 0.4, out: 1.5, outAngle: a - face(c), lift: 0.6, land: () => f.impact(c.to, '#ff8ad8', 0.9) });
   },
   DA_Akali_TrueDamage19: (f, c) => {
     if (c.part === 'bomb') {
@@ -753,9 +1019,10 @@ export const LOOKS: Record<string, Look> = {
     f.wave(p, face(c), '#ff8a4d', 0.7, 1.2, 0.2);
     if (c.hit === c.hits - 1) f.ring(c.to, '#ffb347', 1.7, 0.3);
   },
-  DA_Jinx19: (f, c) => f.missile(c.from, c.to, '#ff6fb1', {
-    body: 'shard', size: 0.75, arc: 0.9, bend: alternate(c) * 1.2, time: 0.2,
-    land: () => f.explosion(c.to, '#ff8a4d', '#ffe9a8', 1.1),
+  DA_Jinx19: (f, c) => f.streak(c.from, c.to, '#58f0c8', {
+    // Striped cartoon rockets fan out over the board, then dive.
+    head: 'rocket', headColor: '#ffffff', size: 1.7, width: 0.42, time: c.flight, tail: 0.3, fromY: 1.5, lift: 1.3, out: 2.2, outAngle: alternate(c) * (0.5 + (c.hit % 3) * 0.35),
+    land: () => { f.explosion(c.to, '#b8ff3a', '#fff6a0', 1.4); f.rise(c.to, '#ffe23a', 'star', 3, 0.9, 0.45); },
   }),
   DA_Jhin19: (f, c) => {
     // Every fourth shot is the crescendo: a gold round that pierces the whole line.
@@ -771,10 +1038,11 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Aphelios19: (f, c) => {
     if (c.part === 'shard') {
-      f.bolt(c.from, around(c.from, 3.2, (c.hit / c.hits) * Math.PI * 2 * 5), '#c9a2ff', { width: 0.16, length: 0.9, impact: 0.3, time: 0.18 });
+      const end = around(c.from, 3.2, (c.hit / c.hits) * Math.PI * 2 * 5);
+      f.streak(c.from, end, '#8f5cff', { head: 'shard', headColor: '#e6d4ff', size: 0.6, width: 0.24, time: 0.3, tail: 0.5, lift: 0, land: () => undefined });
       return;
     }
-    f.bolt(c.from, c.to, '#ff7d9c', { width: 0.36, length: 1.7, impact: 1.3 });
+    f.streak(c.from, c.to, '#ff3f7a', { head: 'shard', headColor: '#ffd1de', size: 1.2, width: 0.5, time: c.flight || 0.2, tail: 0.5, lift: 0.1, land: () => f.impact(c.to, '#ff7d9c', 1.3) });
   },
   DA_DrMundo19: (f, c) => {
     if (c.hit === 0) f.zone(c.from, '#b6f25a', Math.min(5, c.radius), 1, 1.2);
@@ -799,7 +1067,7 @@ export const LOOKS: Record<string, Look> = {
       }
       return;
     }
-    f.missile(c.from, c.to, '#a8f0d8', { size: 1.1, arc: 1, bend: (c.hit - 1) * 1.4, time: 0.24, land: () => { f.impact(c.to, '#a8f0d8', 1.3); f.ring(c.to, '#d8fff2', 1.5, 0.35); } });
+    f.missile(c.from, c.to, '#a8f0d8', { size: 1.1, arc: 1, bend: (c.hit - 1) * 1.4, time: c.flight || 0.24, land: () => { f.impact(c.to, '#a8f0d8', 1.3); f.ring(c.to, '#d8fff2', 1.5, 0.35); } });
   },
   DA_LeeSin19: (f, c) => {
     const p = toward(c.to, c.from, 0.3);
@@ -814,9 +1082,9 @@ export const LOOKS: Record<string, Look> = {
       f.slam(c.to, '#ffe066', 3);
     }
   },
-  DA_MissFortune19: (f, c) => f.missile(c.from, c.to, '#ffd0a0', {
-    body: 'ball', size: 0.5, arc: 0.25, time: 0.12,
-    land: () => { f.impact(c.to, '#ff8a5b', 0.9); f.ring(c.to, '#ffd452', 1.1, 0.25); },
+  DA_MissFortune19: (f, c) => f.streak(c.from, c.to, '#6a2cff', {
+    head: 'ball', headColor: '#b06aff', size: 0.75, width: 0.85, time: c.flight, tail: 0.75, lift: 0.1,
+    land: () => { f.impact(c.to, '#8a4dff', 1.5); f.ring(c.to, '#c06aff', 1.3, 0.28); f.rise(c.to, '#5ff0ff', 'star', 3, 0.9, 0.5); },
   }),
   DA_Mordekaiser19: (f, c) => {
     if (c.part === 'slam') {
@@ -879,24 +1147,22 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Taliyah19: (f, c) => {
     if (c.part === 'surf') {
-      const n = 6;
-      for (let i = 0; i < n; i++) {
-        const p = toward(c.from, c.to, (dist(c.from, c.to) * i) / (n - 1));
-        f.after(i * 0.07, () => { f.missile(p, p, '#c9925e', { body: 'rock', size: 1.1, arc: 1, time: 0.4, fromY: 0.2, toY: 0.2, trail: false, land: () => undefined }); f.dust(p, '#d9b48a', 3, 0.9); });
-      }
+      f.surf(c.from, toward(c.from, c.to, dist(c.from, c.to) + 1.2), '#1fd0e6', 6, SURF_SECONDS);
       return;
     }
     if (c.part === 'surfhit') {
-      f.slam(c.to, '#e0b07a', 1.7, '#d9b48a');
+      f.ring(c.to, '#5ff0ff', 1.7, 0.4);
+      f.dust(c.to, '#d8fbff', 6, 1.1);
+      f.impact(c.to, '#5fe4ff', 1.2);
       return;
     }
-    f.missile(around(c.from, 0.9, c.hit * 2.1), c.to, '#c9925e', {
-      body: 'rock', size: 0.75, arc: 0.7, time: 0.18, trail: false,
-      land: () => { f.impact(c.to, '#ffcf96', 1.1); f.dust(c.to, '#d9b48a', 4, 0.9); },
+    f.streak(around(c.from, 0.9, c.hit * 2.1), c.to, '#22c0f0', {
+      head: 'rock', headColor: '#4fd6f2', size: 0.85, width: 0.55, time: c.flight, tail: 0.4, lift: 0.9, out: 0.9, outAngle: (c.hit - 1) * 1.1,
+      land: () => { f.impact(c.to, '#5fe4ff', 1.2); f.dust(c.to, '#d8fbff', 5, 0.9); },
     });
   },
   DA_Teemo19: (f, c) => f.missile(c.from, c.to, '#ff6f91', {
-    body: 'ball', size: 0.9, arc: 2.2, time: 0.24, toY: 0.4, trail: false,
+    body: 'ball', size: 0.9, arc: 2.2, time: c.flight || 0.24, toY: 0.4,
     land: () => { f.explosion(c.to, '#b86bff', '#ffd1f4', 4.4); f.dust(c.to, '#a4e36b', 12, 4.2, 1.1); },
   }),
   DA_Vi19: (f, c) => {
@@ -918,9 +1184,11 @@ export const LOOKS: Record<string, Look> = {
     f.impact(c.to, '#e0304f', 0.9);
   },
   DA_Zeri19: (f, c) => {
-    f.beam(c.from, toward(c.from, c.to, dist(c.from, c.to) + 0.8), alternate(c) > 0 ? '#f5f051' : '#8dff7a', 0.3, 0.13);
-    f.lightning(c.from, c.to, '#d8ff6b', 0.12);
-    f.impact(c.to, '#f5f051', 0.8);
+    // Braided gold current over a violet core, running far past the target.
+    const start = toward(c.from, c.to, 0.5);
+    f.braid(start, toward(c.from, c.to, Math.max(10, dist(c.from, c.to) + 3)), '#ffc21a', '#8a4dff', 0.5, 0.3);
+    f.impact(start, '#ffe04a', 0.8);
+    f.impact(c.to, '#ffd24a', 1.1);
   },
   DA_Alune19: (f, c) => {
     f.pillar(c.to, '#ffb3cb', 1.5, 8, 0.7);
@@ -967,8 +1235,10 @@ export const LOOKS: Record<string, Look> = {
     f.slash(c.to, face(c), '#ff4f4f', 1.8, 0.9);
     f.explosion(c.to, '#b8263f', '#ffb3b3', 1.6);
   },
-  DA_Mel19: (f, c) => f.missile(c.from, c.to, c.hit % 3 === 0 ? '#ffe08a' : '#c496ff', {
-    size: 0.42, arc: rand(0.1, 1.1), bend: rand(-1.4, 1.4), time: rand(0.16, 0.22), trail: c.hit % 2 === 0, land: () => f.impact(c.to, '#d9b8ff', 0.5, rand(0.8, 1.7)),
+  DA_Mel19: (f, c) => f.streak(c.from, c.to, '#e8922a', {
+    // Gold arrows on thin winding trails.
+    headColor: '#ffd45a', size: 0.5, width: 0.16, time: c.flight, tail: 0.6, fromY: 1.7, toY: rand(0.8, 1.7), out: rand(1.4, 3.4), outAngle: rand(-1.7, 1.7), lift: rand(0.2, 1),
+    land: () => f.impact(c.to, '#ffc45a', 0.5, rand(0.8, 1.7)),
   }),
   DA_Shyvana19: (f, c) => {
     f.guard(c.from, '#ff8a4d');
@@ -993,8 +1263,15 @@ export const LOOKS: Record<string, Look> = {
     f.ring(c.from, '#ffd452', 3.8, 0.4, c.part === 'back');
   },
   DA_Xayah19: (f, c) => {
-    const a = around(c.from, 1.1, c.hit * 2.399);
-    f.bolt(a, c.to, c.hit % 3 === 0 ? '#ff7bd5' : '#ffd86b', { width: 0.17, length: 0.75, spread: 0.3, impact: 0.45, fromY: rand(1.6, 2.8) });
+    // The feathers gather in fanned rows above her, then rain onto the target.
+    const row = c.hit % 3;
+    const col = Math.floor(c.hit / 3) % 10;
+    const slot = around(c.from, 1 + row * 0.55, face(c) + Math.PI + (col - 4.5) * 0.24);
+    const fly = Math.min(0.42, c.flight);
+    f.streak(slot, c.to, '#e01f5a', {
+      headColor: '#ff8f3a', size: 0.55, width: 0.26, hold: c.flight - fly, time: fly, tail: 0.55, fromY: 1.7 + row * 0.35, toY: rand(0.8, 1.6), lift: 0.4,
+      land: () => f.impact(c.to, '#ff5a4a', 0.55, rand(0.8, 1.6)),
+    });
   },
   DA_Yone19: (f, c) => {
     if (c.part === 'cleave') {
@@ -1021,7 +1298,7 @@ export const LOOKS: Record<string, Look> = {
       f.explosion(c.to, '#ff8be6', '#e0e4ff', 2.6);
       return;
     }
-    f.missile(c.from, c.to, '#7a8bff', { body: 'ball', size: 0.55, arc: 0.2, bend: 1, time: 0.18, land: () => { f.spin(c.to, '#9aa8ff', 1, 2, 0.4, 2); f.impact(c.to, '#7a8bff', 0.9); } });
+    f.missile(c.from, c.to, '#7a8bff', { body: 'ball', size: 0.55, arc: 0.2, bend: 1, time: c.flight || 0.18, land: () => { f.spin(c.to, '#9aa8ff', 1, 2, 0.4, 2); f.impact(c.to, '#7a8bff', 0.9); } });
   },
   DA_Zac19: (f, c) => {
     f.slam(c.to, '#4fc8f5', 2.9, '#a9e6ff');
@@ -1058,7 +1335,7 @@ export const LOOKS: Record<string, Look> = {
       for (let i = 0; i < 6; i++) f.after(i * 0.5, () => f.spin(c.to, '#ff9a4d', c.radius * 0.9, 1.2, 0.5, 0.45));
       return;
     }
-    f.missile(c.from, c.to, '#ffb347', { size: 1.3, arc: 0.3, time: 0.13, land: () => { f.spin(c.to, '#ffd452', 1.6, 1.5, 0.35); f.impact(c.to, '#ffd452', 1.3); } });
+    f.missile(c.from, c.to, '#ffb347', { size: 1.3, arc: 0.3, time: c.flight || 0.13, land: () => { f.spin(c.to, '#ffd452', 1.6, 1.5, 0.35); f.impact(c.to, '#ffd452', 1.3); } });
   },
   DA_Ekko19: (f, c) => {
     f.ring(c.from, '#34f2c3', 2, 0.4, true);
@@ -1074,7 +1351,7 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Galio19: (f, c) => {
     f.guard(c.from, '#ffcf8a');
-    f.missile(c.from, c.to, '#ffcf8a', { size: 1.2, arc: 0.2, time: 0.17, land: () => { f.spin(c.to, '#ffe0b0', 1.2, 2, 0.6, 0.8); f.impact(c.to, '#ffcf8a', 1.2); } });
+    f.missile(c.from, c.to, '#ffcf8a', { size: 1.2, arc: 0.2, time: c.flight || 0.17, land: () => { f.spin(c.to, '#ffe0b0', 1.2, 2, 0.6, 0.8); f.impact(c.to, '#ffcf8a', 1.2); } });
   },
   DA_Kaisa19: (f, c) => f.missile(around(c.from, 0.7, face(c) + Math.PI * (0.6 + c.hit * 0.4)), c.to, '#b86bff', { size: 0.6, arc: 0.8, bend: (c.hit - 1) * 1.1, time: 0.17 }),
   DA_KSante19: (f, c) => {
@@ -1087,9 +1364,10 @@ export const LOOKS: Record<string, Look> = {
     f.slam(c.to, '#ff9a3d', 2.3);
   },
   DA_Malzahar19: (f, c) => {
-    f.beam(c.from, c.to, '#b87dff', 0.55, c.seconds + 0.06);
-    f.ring(c.to, '#d9b0ff', 2.4, 0.4);
-    f.impact(c.to, '#b87dff', 1.2);
+    f.beam(c.from, c.to, '#3fd81a', 1.15, c.seconds + 0.08, 1.7, CHEST, '#e4ffb0', true);
+    f.zone(c.to, '#7dff3a', 2.4, c.seconds + 0.12, 0.8);
+    f.ring(c.to, '#b6ff5a', 2.4, 0.4);
+    f.impact(c.to, '#8dff4a', 1.2);
   },
   DA_Senna19: (f, c) => {
     f.beam(c.from, c.to, '#5fffd8', 0.45, 0.25);
@@ -1109,7 +1387,7 @@ export const LOOKS: Record<string, Look> = {
     f.ring(c.from, '#ff5a5a', c.radius, 0.5, true);
   },
   DA_Syndra19: (f, c) => f.missile(c.from, c.to, '#e9dcff', {
-    body: 'ball', size: 0.7, arc: c.part === 'bounce' ? 1.2 : 0.1, time: c.part === 'bounce' ? 0.2 : 0.12,
+    body: 'ball', size: 0.7, arc: c.part === 'bounce' ? 1.2 : 0.1, time: c.flight || 0.2,
     land: () => f.explosion(c.to, '#b98bff', '#ffffff', c.part === 'bounce' ? 1 : 1.7),
   }),
   DA_Tibbers19: (f, c) => {
@@ -1126,7 +1404,7 @@ export const LOOKS: Record<string, Look> = {
       f.zone(c.to, '#4dffb0', 1.9, c.seconds + 0.4, 1);
       return;
     }
-    f.bolt(around(c.to, 1.9, (c.hit / c.hits) * Math.PI * 2), c.to, '#4dffb0', { width: 0.26, length: 1.2, impact: 0.7, fromY: 2 });
+    f.streak(around(c.to, 1.9, (c.hit / c.hits) * Math.PI * 2), c.to, '#2fe08a', { head: 'shard', headColor: '#c8ffe4', size: 1, width: 0.35, time: c.flight || 0.12, tail: 0.8, fromY: 2, lift: 0, land: () => f.impact(c.to, '#4dffb0', 0.7) });
   },
   DA_Annie19: (f, c) => {
     const r = face(c);
@@ -1135,7 +1413,10 @@ export const LOOKS: Record<string, Look> = {
     for (let i = 0; i < 9; i++) f.missile(c.from, around(c.from, rand(2.2, 3.6), r + rand(-0.6, 0.6)), i % 2 ? '#ff7a2d' : '#ffd05a', { size: rand(0.6, 1), arc: 0.3, time: rand(0.2, 0.36), trail: false, toY: 0.6, land: () => undefined });
   },
   DA_Ashe19: (f, c) => {
-    for (const o of [-0.16, 0, 0.16]) f.bolt(c.from, around(c.from, dist(c.from, c.to), face(c) + o), '#9fe8ff', { width: 0.18, length: 1.3, impact: o === 0 ? 0.8 : 0.3 });
+    for (const o of [-1, 0, 1]) {
+      const end = around(c.from, dist(c.from, c.to) + (o ? 0.8 : 0), face(c) + o * 0.1);
+      f.streak(toward(c.from, c.to, 0.5), end, '#2fb4ff', { head: 'shard', headColor: '#d4f7ff', size: 0.8, width: 0.3, time: c.flight, tail: 0.6, lift: 0.15, land: () => f.impact(end, '#8fe4ff', o ? 0.4 : 0.9) });
+    }
   },
   DA_Camille19: (f, c) => {
     f.slash(c.from, face(c), '#ff5a5a', 2.7, 0.12, 0.3);
@@ -1143,14 +1424,14 @@ export const LOOKS: Record<string, Look> = {
     f.impact(c.to, '#ff8a8a', 1.1);
   },
   DA_Elise19: (f, c) => f.missile(c.from, c.to, '#f0f4ff', {
-    size: 0.7, arc: 0.1, time: 0.14,
+    size: 0.7, arc: 0.1, time: c.flight || 0.14,
     land: () => { f.spin(c.to, '#ffffff', 0.7, 1.4, 0.6, 0.7); f.spin(c.to, '#e0e8ff', 0.6, -1.4, 0.6, 1.4); f.impact(c.to, '#ffffff', 0.8); },
   }),
   DA_Ezreal19: (f, c) => {
-    f.missile(c.from, c.to, '#7fd0ff', { size: 0.8, arc: 0, time: 0.1 });
-    f.missile(c.from, c.to, '#ff5f87', { size: 1, arc: 0, time: 0.1, delay: 0.07, land: () => f.explosion(c.to, '#ff5f87', '#ffe0ea', c.part === 'big' ? 3.4 : 2) });
+    f.missile(c.from, c.to, '#7fd0ff', { size: 0.8, arc: 0, time: c.flight || 0.1 });
+    f.missile(c.from, c.to, '#ff5f87', { size: 1, arc: 0, time: c.flight || 0.1, delay: 0.05, land: () => f.explosion(c.to, '#ff5f87', '#ffe0ea', c.part === 'big' ? 3.4 : 2) });
   },
-  DA_Gnar19: (f, c) => f.missile(c.from, c.to, '#c98a55', { body: 'rock', size: 0.85, arc: 0.9, time: 0.2, trail: false, land: () => { f.impact(c.to, '#ffb37a', 1.1); f.dust(c.to, '#d9b48a', 4, 0.9); } }),
+  DA_Gnar19: (f, c) => f.missile(c.from, c.to, '#c98a55', { body: 'rock', size: 0.85, arc: 0.9, time: c.flight || 0.2, land: () => { f.impact(c.to, '#ffb37a', 1.1); f.dust(c.to, '#d9b48a', 4, 0.9); } }),
   DA_Gragas19: (f, c) => {
     if (c.part === 'cheer') {
       f.rise(c.from, c.hit % 2 ? '#7fd0ff' : '#ff8be6', 'star', 4, 1.1);
@@ -1201,7 +1482,11 @@ export const LOOKS: Record<string, Look> = {
     f.slam(c.to, '#d96bff', 2.2, '#ffd1ec');
     f.rise(c.to, '#ffd1ec', 'star', 5, 1.5);
   },
-  DA_Lucian19: (f, c) => f.beam(c.from, toward(c.from, c.to, dist(c.from, c.to) + 0.3), c.hit === 0 ? '#ff86a4' : '#ffd1dc', 0.36, 0.2),
+  DA_Lucian19: (f, c) => {
+    const end = toward(c.from, c.to, dist(c.from, c.to) + 0.4);
+    f.streak(toward(c.from, c.to, 0.5), end, '#ff1f4a', { head: 'shard', headColor: '#ffb0c0', size: 1.3, width: 0.6, time: c.flight, tail: 0.7, lift: 0, land: () => { f.impact(c.to, '#ff4a6a', 1.4); f.rise(c.to, '#ff6a8a', 'heart', 2, 0.6, 0.5); } });
+    f.impact(toward(c.from, c.to, 0.6), '#ff6a8a', 0.7);
+  },
   DA_Lulu19: (f, c) => {
     if (c.part === 'grow') {
       f.pillar(c.to, '#7bd88f', 1.2, 3.4, 0.6);
@@ -1221,7 +1506,10 @@ export const LOOKS: Record<string, Look> = {
     f.zone(c.from, '#ffe9a8', c.radius * 0.6, c.seconds, -0.5);
     for (let i = 0; i < c.seconds; i++) f.after(i, () => f.ring(c.from, '#ffd98a', c.radius, 0.7));
   },
-  DA_Neeko19: (f, c) => f.missile(c.from, c.to, ['#ff8bd8', '#ffd86b', '#8df0c0'][c.hit % 3], { size: 0.7, arc: 1.3, bend: (c.hit - 1) * 1.2, time: 0.22, land: () => { f.impact(c.to, '#ff8bd8', 0.9); f.dust(c.to, '#ffc4ec', 3, 0.8, 0.5); } }),
+  DA_Neeko19: (f, c) => {
+    const col = ['#ff5fc0', '#ffc23a', '#4fe0a8'][c.hit % 3];
+    f.streak(c.from, c.to, col, { head: 'ball', headColor: col, size: 0.6, width: 0.45, time: c.flight, tail: 0.6, lift: 1.5, out: 1.6, outAngle: (c.hit - 1) * 1.2, land: () => { f.impact(c.to, col, 1); f.ring(c.to, col, 1.3, 0.35); f.dust(c.to, '#ffc4ec', 4, 0.9, 0.6); } });
+  },
   DA_Olaf19: (f, c) => {
     f.slash(c.to, face(c), '#ff6036', 1.9, 0.9);
     f.impact(c.to, '#ff8a5a', 1.4);
@@ -1246,7 +1534,9 @@ export const LOOKS: Record<string, Look> = {
     f.dust(c.from, '#cfc4b4', 6, 1.8);
   },
   DA_Samira19: (f, c) => {
-    f.bolt(around(c.from, 0.35 * alternate(c), face(c) + Math.PI / 2), c.to, '#ff8a5a', { width: 0.2, length: 1.2, spread: 0.15, impact: 0.6 });
+    f.streak(around(c.from, 0.35 * alternate(c), face(c) + Math.PI / 2), c.to, '#ff4a3a', {
+      head: 'shard', headColor: '#ffe0a0', size: 0.6, width: 0.26, time: c.flight || 0.2, tail: 0.6, lift: 0, toY: rand(0.9, 1.6), land: () => f.impact(c.to, '#ff8a5a', 0.6, rand(0.9, 1.6)),
+    });
     f.glow(toward(c.from, c.to, 0.7), '#ffe0a0', 0.6, 0.08);
   },
   DA_Taric19: (f, c) => {
@@ -1255,7 +1545,7 @@ export const LOOKS: Record<string, Look> = {
     f.rise(c.from, '#ffb3f0', 'star', 8, 2.6);
   },
   DA_Tristana19: (f, c) => {
-    if (c.part === 'throw') f.missile(c.from, c.to, '#ff9ed8', { body: 'ball', size: 0.5, arc: 1.5, time: 0.38, toY: 0.6, trail: false, land: () => undefined });
+    if (c.part === 'throw') f.missile(c.from, c.to, '#ff9ed8', { body: 'ball', size: 0.5, arc: 1.5, time: 0.38, toY: 0.6, land: () => undefined });
     else f.explosion(c.to, '#ff8a4d', '#ffe9a8', c.part === 'big' ? 2.4 : 1.4);
   },
   DA_TwistedFate19: (f, c) => f.rise(c.from, '#ffd452', 'card', 5, 1, 0.9),
@@ -1270,8 +1560,8 @@ export const LOOKS: Record<string, Look> = {
     for (const s of [-1, 0, 1]) f.missile(c.from, c.to, '#8fe0ff', { size: 0.5, arc: 0.3, bend: s * 0.8, time: 0.17 });
     f.ring(c.from, '#ffb3d8', 1.5, 0.4);
   },
-  DA_Ziggs19: (f, c) => f.missile(c.from, c.to, '#5a5f7a', { body: 'ball', size: 0.7, arc: 1.9, time: 0.22, toY: 0.4, trail: false, land: () => f.explosion(c.to, '#ff8be6', '#ffe14f', 2.3) }),
-  DA_Zoe19: (f, c) => f.missile(c.from, c.to, '#ffb3f0', { body: 'ball', size: 0.75, arc: 0.7, bend: c.part === 'bounce' ? 0 : 1.6, time: 0.22, land: () => { f.explosion(c.to, '#ff8be6', '#e0fbff', 1.5); f.rise(c.to, '#ffe9a8', 'star', 4, 1); } }),
+  DA_Ziggs19: (f, c) => f.missile(c.from, c.to, '#5a5f7a', { body: 'ball', size: 0.7, arc: 1.9, time: c.flight || 0.22, toY: 0.4, land: () => f.explosion(c.to, '#ff8be6', '#ffe14f', 2.3) }),
+  DA_Zoe19: (f, c) => f.missile(c.from, c.to, '#ffb3f0', { body: 'ball', size: 0.75, arc: 0.7, bend: c.part === 'bounce' ? 0 : 1.6, time: c.flight || 0.22, land: () => { f.explosion(c.to, '#ff8be6', '#e0fbff', 1.5); f.rise(c.to, '#ffe9a8', 'star', 4, 1); } }),
   DA_Nidalee19: (f, c) => {
     if (c.part === 'flower') {
       f.drop(c.to, '#ff8bd8', 'glow', 0.8, () => { f.ring(c.to, '#7bd88f', 1.6, 0.45); f.rise(c.to, '#ffb3d8', 'star', 5, 1); }, 0.12);

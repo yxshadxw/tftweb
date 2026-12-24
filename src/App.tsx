@@ -179,6 +179,7 @@ export default function App() {
       onCarouselRunTarget: (offerId) => scene.setCarouselRunTarget(offerId),
       onTacticianEmote: (kind) => scene.playTacticianEmote(kind),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
+      onSyncBench: (pu) => scene.syncPlanningUnits(pu, [], true),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),
       onRemoveUnit: (uid) => scene.removeUnitVisual(uid),
       onSyncCarousel: (offers) => scene.syncCarousel(offers),

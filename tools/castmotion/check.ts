@@ -4,6 +4,7 @@ import { getCastVariant, type CastVariant } from '../../src/game/castTimings';
 import { CHAMPIONS } from '../../src/game/data';
 import { TftGameEngine } from '../../src/game/engine';
 import { getModelViewerId } from '../../src/game/modelviewerMap';
+import { THROWN } from '../../src/game/skillFlight';
 
 const DT = 1 / 60;
 let fails = 0;
@@ -14,13 +15,17 @@ const fail = (msg: string): void => {
 
 let events: Array<{ uid: string; lock?: number; variant?: CastVariant }> = [];
 let interrupted: string[] = [];
+// Thrown skills: the projectile has to leave the hand on the hit frame; its damage lands after the flight.
+let releases = 0;
 const bridge = new Proxy({}, {
   get: (_t, key) =>
     key === 'onCast'
       ? (uid: string, _k: string, lock?: number, variant?: CastVariant) => events.push({ uid, lock, variant })
       : key === 'onCastInterrupted'
         ? (uid: string) => interrupted.push(uid)
-        : () => undefined,
+        : key === 'onVfx'
+          ? (ev: { champId?: string; flight?: number }) => { if (ev.flight && ev.champId && ev.champId in THROWN) releases += 1; }
+          : () => undefined,
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,7 +62,9 @@ for (const [champId, def] of Object.entries(CHAMPIONS)) {
     }
     for (let n = 1; n <= 5; n++) {
       const before = events.length;
+      const releasesBefore = releases;
       let landed = -1;
+      let released = -1;
       let t = -1;
       let castAt = me.spellCastCount;
       for (let f = 0; f < 900 && landed < 0; f++) {
@@ -75,6 +82,7 @@ for (const [champId, def] of Object.entries(CHAMPIONS)) {
         e.tick(DT);
         if (t < 0 && events.slice(before).some((ev) => ev.uid === 'me')) t = 0;
         else if (t >= 0) t += DT;
+        if (t >= 0 && released < 0 && releases > releasesBefore) released = t;
         if (t >= 0 && me.spellCastCount > castAt) landed = t;
       }
       const ev = events.slice(before).find((x) => x.uid === 'me');
@@ -85,7 +93,9 @@ for (const [champId, def] of Object.entries(CHAMPIONS)) {
       }
       casts += 1;
       if (ev.variant !== want) fail(`${champId} ${star}* cast ${n}: wrong variant`);
-      if (Math.abs(landed - want.hit) > 0.05) fail(`${champId} ${star}* cast ${n}: landed ${landed.toFixed(2)} expected ${want.hit}`);
+      if (champId in THROWN && (released < 0 || landed <= released)) fail(`${champId} ${star}* cast ${n}: no flight`);
+      const beat = champId in THROWN ? released : landed;
+      if (Math.abs(beat - want.hit) > 0.05) fail(`${champId} ${star}* cast ${n}: landed ${beat.toFixed(2)} expected ${want.hit}`);
       if (want.hit >= want.lock) fail(`${champId}: hit after lock`);
     }
   }
@@ -132,8 +142,8 @@ function hitTimes(champId: string, disturb?: (me: { alive: boolean; stunTimer: n
 
 // Multi-hit skills land one hit at a time (hits, and seconds until the last one).
 const MULTI: Record<string, [number, number, number]> = {
-  DA_Samira19: [10, 0.5, 1], DA_Jinx19: [5, 0.5, 1], DA_Xayah19: [30, 0.5, 1], DA_Mel19: [30, 0.9, 1.3], DA_Yone19: [11, 0.8, 1.1],
-  DA_MissFortune19: [12, 1.2, 1.6], DA_Viego19: [10, 0.6, 0.9], DA_DrMundo19: [5, 3.5, 5], DA_Malzahar19: [12, 0.6, 1], DA_Seraphine19_Indie: [10, 0.7, 1],
+  DA_Samira19: [10, 0.7, 1.3], DA_Jinx19: [5, 0.8, 1.5], DA_Xayah19: [30, 0.5, 1], DA_Mel19: [30, 1.2, 1.9], DA_Yone19: [11, 0.8, 1.1],
+  DA_MissFortune19: [12, 1.2, 1.6], DA_Viego19: [10, 0.6, 0.9], DA_DrMundo19: [5, 3.5, 5], DA_Malzahar19: [12, 1.3, 1.6], DA_Seraphine19_Indie: [25, 0.9, 1.6],
 };
 for (const [id, [hits, min, max]] of Object.entries(MULTI)) {
   const times = hitTimes(id);

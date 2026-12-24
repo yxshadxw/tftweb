@@ -1646,8 +1646,9 @@ export const PRISMATIC_TOUR_MEMBER_IDS: string[] = Object.values(CHAMPIONS)
   .filter((c) => !c.isPvE && c.cost === 1 && c.traits.some((t) => PRISMATIC_TOUR_TRAITS.has(t)))
   .map((c) => c.id);
 
-export function pickPrismaticTourMembers(rng: () => number = Math.random, count = 3): string[] {
-  const pool = PRISMATIC_TOUR_MEMBER_IDS.length >= count ? [...PRISMATIC_TOUR_MEMBER_IDS] : STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === 1);
+export function pickPrismaticTourMembers(rng: () => number = Math.random, count = 3, locked: ReadonlySet<string> = new Set()): string[] {
+  const members = PRISMATIC_TOUR_MEMBER_IDS.filter((id) => !locked.has(id));
+  const pool = members.length >= count ? members : STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === 1 && !locked.has(id));
   return shuffleWith(pool, rng).slice(0, count);
 }
 
@@ -1871,13 +1872,14 @@ export function rollOpeningEncounter(rng: () => number = Math.random): OpeningEn
 export function getEncounterStartingChampions(
   enc: OpeningEncounterDef | null,
   rng: () => number = Math.random,
+  locked: ReadonlySet<string> = new Set(),
 ): { ids: string[]; star: 1 | 2 | 3 } {
   const spec = enc?.startChampion ?? { cost: 1 as const, count: 1, star: 1 as const };
   const star = spec.star ?? 1;
   if (spec.prismaticTour) {
-    return { ids: pickPrismaticTourMembers(rng, spec.count), star };
+    return { ids: pickPrismaticTourMembers(rng, spec.count, locked), star };
   }
-  const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === spec.cost);
+  const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === spec.cost && !locked.has(id));
   return { ids: shuffleWith(pool, rng).slice(0, Math.max(1, spec.count)), star };
 }
 

@@ -1291,6 +1291,7 @@ export function generatePveLootPlan(
   stage: number,
   pveRoundsInStage: number,
   rng: () => number = Math.random,
+  unlocked: ReadonlySet<string> = new Set(),
 ): PveLootSpec[][] {
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length) % arr.length];
   // Real TFT component bag: draw without replacement from the 8 components before refilling so a stage never floods duplicates.
@@ -1307,7 +1308,7 @@ export function generatePveLootPlan(
   };
   const completed = (): ItemId => pick(COMPLETED_ITEM_IDS);
   const champOfCost = (cost: number): string | undefined => {
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost && (!UNLOCKABLE_IDS.has(id) || unlocked.has(id)));
     return pool.length > 0 ? pick(pool) : undefined;
   };
   const champsOfCost = (cost: number, count: number): string[] => {
@@ -1451,6 +1452,8 @@ export function generateAiBoard(
   const maxCost = stage <= 1 ? 2 : stage === 2 ? 3 : stage === 3 ? 4 : 5;
   const pool = STANDARD_CHAMPION_IDS.filter((id) => {
     const c = CHAMPIONS[id];
+    // Rivals have not finished any unlock quest during the first stage.
+    if (stage <= 1 && UNLOCKABLE_IDS.has(id)) return false;
     return c && c.cost <= maxCost && c.cost >= 1 && c.cost <= 5 && (remaining.get(id) ?? 0) > 0;
   });
   if (pool.length === 0) return [];

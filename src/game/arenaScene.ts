@@ -76,6 +76,8 @@ export interface CombatEventVfx {
   /** Lifetime and size of effects that stay on the board. */
   seconds?: number;
   radius?: number;
+  /** Seconds until a thrown projectile arrives; its damage lands then. */
+  flight?: number;
 }
 
 // ---- TFT-style GLSL shaders ----
@@ -799,6 +801,7 @@ export class TftArenaScene {
 
     this.setupPostProcessing(width, height);
 
+    this.skillFx.prewarm();
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -1602,7 +1605,8 @@ export class TftArenaScene {
     });
   }
 
-  public syncPlanningUnits(playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]): void {
+  /** `benchOnly` updates the bench during a fight and leaves everyone on the board alone. */
+  public syncPlanningUnits(playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[], benchOnly = false): void {
     const aliveIds = new Set<string>();
 
     const upsert = (u: OwnedUnit, team: 'player' | 'enemy') => {
@@ -1707,7 +1711,8 @@ export class TftArenaScene {
     playerUnits.forEach((u) => upsert(u, 'player'));
     enemyUnits.forEach((u) => upsert(u, 'enemy'));
 
-    for (const [uid] of this.unitVisuals) {
+    for (const [uid, entry] of this.unitVisuals) {
+      if (benchOnly && (entry.location !== 'bench' || entry.team !== 'player')) continue;
       if (!aliveIds.has(uid)) {
         this.removeUnitVisual(uid);
       }
@@ -2719,6 +2724,12 @@ export class TftArenaScene {
     this._pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  /** Bench champions can be moved and sold at any time, fielded ones only outside a fight. */
+  private canDrag(uid: string): boolean {
+    const entry = this.unitVisuals.get(uid);
+    return entry?.team === 'player' && ((this.currentPhase !== 'combat' && this.currentPhase !== 'resolution') || entry.location === 'bench');
+  }
+
   private beginDrag(uid: string, x: number, y: number): void {
     this.dragUid = uid;
     this.dragStartX = x;
@@ -2774,7 +2785,7 @@ export class TftArenaScene {
           return;
         }
         this.callbacks.onSelectUnit(uid);
-        if (team === 'player' && this.currentPhase === 'planning') {
+        if (team === 'player' && this.canDrag(uid)) {
           this.beginDrag(uid, e.clientX, e.clientY);
         }
         return;
@@ -2791,7 +2802,7 @@ export class TftArenaScene {
         return;
       }
       this.callbacks.onSelectUnit(pickedUid);
-      if (this.currentPhase === 'planning') {
+      if (this.canDrag(pickedUid)) {
         this.beginDrag(pickedUid, e.clientX, e.clientY);
       }
       return;

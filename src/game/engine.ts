@@ -100,6 +100,7 @@ import {
   HexCoord,
 } from './types';
 import { HYPE_REWARDS, HypeReward, UNLOCKABLE_IDS, UNLOCKS, UnlockContext, UnlockStats, emptyUnlockStats } from './unlocks';
+import { SURF_SECONDS, THROWN, flightTime } from './skillFlight';
 import { BLING_TIERS, TRUE_DAMAGE_SEQUENCES } from './trueDamage';
 import { DELAYED_ITEM_AUGMENTS, THRESHOLD_AUGMENTS } from './augmentHooks';
 
@@ -355,6 +356,8 @@ export interface EngineSceneBridge {
   onCarouselRunTarget: (offerId: string | null) => void;
   onTacticianEmote: (kind: 'victory' | 'defeat') => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
+  /** Bench changes made while a fight is on screen; the fighting champions stay untouched. */
+  onSyncBench?: (playerUnits: OwnedUnit[]) => void;
   onSyncCombat: (units: CombatUnitSnapshot[]) => void;
   onRemoveUnit: (uid: string) => void;
   onSyncCarousel: (offers: CarouselOffer[]) => void;
@@ -426,9 +429,9 @@ export class TftGameEngine {
   private ahriFlow = new Map<string, boolean>();
   private akaliPainted = new Set<string>();
   private lockedTargetUid = new Map<string, string>();
-  private pendingCasts: Array<{ casterUid: string; targetUid: string; remaining: number }> = [];
+  private pendingCasts: Array<{ casterUid: string; targetUid: string; remaining: number; flying?: boolean }> = [];
   /** Hits of multi-hit skills still to land. `channel` ones need the champion to keep casting. */
-  private pendingHits: Array<{ caster: SimCombatActor; remaining: number; channel: boolean; run: () => number }> = [];
+  private pendingHits: Array<{ caster: SimCombatActor; remaining: number; channel: boolean; flying?: boolean; run: () => number }> = [];
   private showSpellNumbers = false;
   private spellNumbers = new Map<string, { target: SimCombatActor; age: number; physical: number; magic: number; pure: number; crit: boolean }>();
   private overtime = false;
@@ -730,8 +733,8 @@ export class TftGameEngine {
       : Math.random;
     return generateRandomCarouselOffers(rng, stage).map((offer) => {
       if (!UNLOCKABLE_IDS.has(offer.champId) || this.unlockedSet19Champs.has(offer.champId)) return offer;
-      const swap = STANDARD_CHAMPION_IDS.filter(
-        (id) => !UNLOCKABLE_IDS.has(id) && CHAMPIONS[id].cost === CHAMPIONS[offer.champId].cost,
+      const swap = this.openChampions().filter(
+        (id) => CHAMPIONS[id].cost === CHAMPIONS[offer.champId].cost,
       );
       return swap.length ? { ...offer, champId: swap[Math.floor(rng() * swap.length)] } : offer;
     });
@@ -1070,7 +1073,7 @@ export class TftGameEngine {
 
   private grantChampionOfCost(cost: number, count = 1, star: 1 | 2 | 3 | 4 = 1): string[] {
     const names: string[] = [];
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+    const pool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === cost);
     for (let i = 0; i < count && pool.length > 0; i++) {
       const id = this.pickRandom(pool, Math.random);
       if (!id) break;
@@ -1091,7 +1094,7 @@ export class TftGameEngine {
   }
 
   private grantChampionPack(minCost = 2): void {
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+    const pool = this.openChampions().filter((id) => {
       const c = CHAMPIONS[id];
       return c && c.cost >= minCost && c.cost <= 5;
     });
@@ -1245,7 +1248,7 @@ export class TftGameEngine {
         }
       }
       if (!chosen) {
-        const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+        const pool = this.openChampions().filter((id) => {
           if (recent.has(id) || ownedCount(id) > 0) return false;
           const cost = CHAMPIONS[id].cost;
           return cost === 1 ? this.seraphineBank >= 1 : this.seraphineBank >= cost * 2;
@@ -1258,10 +1261,10 @@ export class TftGameEngine {
       }
     }
     if (!chosen) {
-      const pool = STANDARD_CHAMPION_IDS.filter(
+      const pool = this.openChampions().filter(
         (id) => CHAMPIONS[id]?.cost === 1 && ownedCount(id) === 0 && !recent.has(id),
       );
-      const fallback = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 1 && !recent.has(id));
+      const fallback = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === 1 && !recent.has(id));
       const pick = this.pickRandom(pool.length > 0 ? pool : fallback, Math.random) ?? null;
       if (pick) {
         chosen = pick;
@@ -1274,7 +1277,7 @@ export class TftGameEngine {
     if (this.seraphineGiftHistory.length > 8) this.seraphineGiftHistory.shift();
     this.addUnitToRoster(chosen);
     this.runAutoMerges();
-    this.showToast(`세라핀의 선물: ${CHAMPIONS[chosen].name} (은행 ${this.seraphineBank.toFixed(1)})`);
+    this.showToast(`세라핀 특성 '인디': 전투 후 ${CHAMPIONS[chosen].name} 획득`);
   }
 
   private resolveTwistedFatePassive(): void {
@@ -1299,7 +1302,7 @@ export class TftGameEngine {
       parts.push(`+${g}G`);
     };
     const grantRandomChamp = (cost: number): void => {
-      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const pool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === cost);
       const id = this.pickRandom(pool, Math.random);
       if (id) {
         this.addUnitToRoster(id);
@@ -1461,7 +1464,7 @@ export class TftGameEngine {
     rng: () => number,
     prefix: string,
   ): OwnedUnit[] {
-    const start = getEncounterStartingChampions(enc, rng);
+    const start = getEncounterStartingChampions(enc, rng, UNLOCKABLE_IDS);
     const spots: Array<[number, number]> = [[3, 3], [2, 2], [4, 2]];
     return start.ids.slice(0, 3).map((champId, i) => ({
       uid: `${prefix}_${i}`,
@@ -1490,6 +1493,11 @@ export class TftGameEngine {
       collabInspirations: this.teamCollabHits.player,
       rerollsBeforeCarousel: this.rerollsBeforeStage2Carousel,
     };
+  }
+
+  /** Champions random rewards may give: everyone but the ones still behind an unlock quest. */
+  private openChampions(): string[] {
+    return STANDARD_CHAMPION_IDS.filter((id) => !UNLOCKABLE_IDS.has(id) || this.unlockedSet19Champs.has(id));
   }
 
   /** Unlocks every champion whose condition is met; a copy arrives in the next shop. */
@@ -1603,11 +1611,11 @@ export class TftGameEngine {
       if (reward.artifact) got.push(...this.grantRandomArtifact());
       got.push(...this.grantNamedItems([...(reward.items ?? []), ...Array.from({ length: reward.emblems ?? 0 }, () => 'emblem')]));
       const picks: Array<[string | undefined, 1 | 2 | 3]> = (reward.champs ?? []).map(([who, star]) => [
-        typeof who === 'string' ? who : this.pickRandom(STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === who && !UNLOCKABLE_IDS.has(id)), Math.random) ?? undefined,
+        typeof who === 'string' ? who : this.pickRandom(this.openChampions().filter((id) => CHAMPIONS[id].cost === who), Math.random) ?? undefined,
         star,
       ]);
       for (const cost of reward.members ?? []) {
-        const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && CHAMPIONS[id].traits.includes('True Damage'));
+        const pool = this.openChampions().filter((id) => CHAMPIONS[id].cost === cost && CHAMPIONS[id].traits.includes('True Damage'));
         picks.push([this.pickRandom(pool, Math.random) ?? undefined, 1]);
       }
       for (const [id, star] of picks) if (id && this.addUnitToRoster(id, star)) got.push(`${CHAMPIONS[id].name}${star > 1 ? ` ${star}성` : ''}`);
@@ -1646,7 +1654,7 @@ export class TftGameEngine {
     }
     if ('champs' in reward) {
       return reward.champs.flatMap(({ cost, star }) => {
-        const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && !UNLOCKABLE_IDS.has(id));
+        const pool = this.openChampions().filter((id) => CHAMPIONS[id].cost === cost);
         const id = pool[Math.floor(Math.random() * pool.length)];
         return id && this.addUnitToRoster(id, star) ? [`${CHAMPIONS[id].name}${star > 1 ? ' 2성' : ''}`] : [];
       });
@@ -1670,7 +1678,7 @@ export class TftGameEngine {
     const rng = this.mpRoomCode
       ? mulberry32(hashSeed(`${this.mpRoomCode}:start:${this.mpSelfId ?? 'self'}`))
       : Math.random;
-    const start = getEncounterStartingChampions(enc, rng);
+    const start = getEncounterStartingChampions(enc, rng, UNLOCKABLE_IDS);
     for (const id of start.ids) this.grantStartingUnit(id, start.star);
     this.startChampionId = start.ids[0] ?? null;
 
@@ -1691,7 +1699,7 @@ export class TftGameEngine {
       if (it) this.grantItemToBench(it);
     }
     if (enc.starAttraction) {
-      const fivePool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 5);
+      const fivePool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === 5);
       const id = this.pickRandom(fivePool, rng);
       if (id) this.grantStartingUnit(id, 1, [this.recommendedItemFor(id)], '4-6');
     }
@@ -2533,13 +2541,15 @@ export class TftGameEngine {
   }
 
   private runAutoMerges(force = false): void {
-    // TFT merges only during planning: purchases/items during combat queue the merge.
-    if (!force && (this.phase === 'combat' || this.phase === 'resolution')) {
-      this.pendingAutoMerge = true;
-      return;
-    }
-    const res = resolveAutoMerges(this.units, this.hasAugment('DA_DuplicatorDeal') ? 2 : 4);
-    this.units = res.units;
+    // During a fight only copies waiting on the bench combine; a merge with a fielded copy waits for planning.
+    const fighting = !force && this.isFighting();
+    if (fighting) this.pendingAutoMerge = true;
+    const fielded = fighting ? this.units.filter((u) => u.location === 'board') : [];
+    const res = resolveAutoMerges(
+      fighting ? this.units.filter((u) => u.location === 'bench') : this.units,
+      this.hasAugment('DA_DuplicatorDeal') ? 2 : 4,
+    );
+    this.units = [...fielded, ...res.units];
     if (res.overflowItems.length > 0) {
       this.itemBench.push(...res.overflowItems.slice(0, Math.max(0, this.maxItemBench - this.itemBench.length)));
     }
@@ -2978,9 +2988,13 @@ export class TftGameEngine {
     uid: string,
     dest: { location: 'board'; col: number; row: number } | { location: 'bench'; benchIndex: number },
   ): void {
-    if (this.phase !== 'planning') return;
     const unit = this.units.find((u) => u.uid === uid);
     if (!unit) return;
+    if (this.isFighting() && (unit.location !== 'bench' || dest.location !== 'bench')) {
+      if (unit.location === 'bench') this.showToast('전투 중에는 전장에 배치할 수 없습니다.');
+      this.pushScenePlanning();
+      return;
+    }
 
     if (dest.location === 'board') {
       if (this.isUnitLocked(unit)) {
@@ -3036,7 +3050,7 @@ export class TftGameEngine {
   }
 
   public toggleSelectedUnitLocation(): void {
-    if (this.phase !== 'planning') return;
+    if (this.isFighting()) return;
     const unit = this.hotkeyUnit();
     if (!unit) return;
     if (unit.location === 'board') {
@@ -3056,10 +3070,15 @@ export class TftGameEngine {
     }
   }
 
+  /** The board is out of reach while its fight is on screen; every other moment it can be changed. */
+  private isFighting(): boolean {
+    return this.phase === 'combat' || this.phase === 'resolution';
+  }
+
   public getUnitSellInfo(uid: string): { name: string; sellValue: number } | null {
     const unit = this.units.find((u) => u.uid === uid);
     if (!unit) return null;
-    if (this.phase !== 'planning' && unit.location !== 'bench') return null;
+    if (this.isFighting() && unit.location !== 'bench') return null;
     const def = CHAMPIONS[unit.champId];
     return {
       name: def?.name ?? unit.champId,
@@ -3071,7 +3090,7 @@ export class TftGameEngine {
     const idx = this.units.findIndex((u) => u.uid === uid);
     if (idx === -1) return;
     const unit = this.units[idx];
-    if (this.phase !== 'planning' && unit.location !== 'bench') {
+    if (this.isFighting() && unit.location !== 'bench') {
       this.showToast('전투 중에는 대기석 챔피언만 판매할 수 있습니다.');
       return;
     }
@@ -3087,8 +3106,7 @@ export class TftGameEngine {
     this.showToast(`${CHAMPIONS[unit.champId].name} 판매 (+${value}G)`);
     this.bridge?.onSelection(this.selectedUnitUid, this.selectedItemIndex !== null);
     this.syncHumanSummary();
-    if (this.phase === 'planning') this.pushScenePlanning();
-    else this.bridge?.onRemoveUnit(unit.uid);
+    this.pushScenePlanning();
     this.emitHud(true);
   }
 
@@ -3259,7 +3277,7 @@ export class TftGameEngine {
       grantParts.push(`챔피언 ${got.join(', ')}`);
     }
     if (aug.id === 'DA_CaretakersAlly') {
-      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === 2);
+      const pool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === 2);
       const id = this.pickRandom(pool, Math.random) ?? null;
       this.caretakersAllyChampId = id;
       if (id) {
@@ -3269,7 +3287,7 @@ export class TftGameEngine {
     }
     if (aug.id === 'DA_WorththeWait' || aug.id === 'DA_WorththeWaitII') {
       const cost = aug.id === 'DA_WorththeWait' ? 1 : 2;
-      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const pool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === cost);
       const id = this.pickRandom(pool, Math.random) ?? null;
       if (id) {
         this.worthTheWaitId = id;
@@ -3296,7 +3314,7 @@ export class TftGameEngine {
     }
     if (aug.id === 'DA_BuildABud') {
       const id = this.pickRandom(
-        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 1),
+        this.openChampions().filter((cid) => CHAMPIONS[cid]?.cost === 1),
         Math.random,
       );
       if (id) {
@@ -3314,7 +3332,7 @@ export class TftGameEngine {
     }
     if (aug.id === 'DA_GoodFOURtune') {
       const id = this.pickRandom(
-        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 4),
+        this.openChampions().filter((cid) => CHAMPIONS[cid]?.cost === 4),
         Math.random,
       );
       if (id) {
@@ -3359,7 +3377,7 @@ export class TftGameEngine {
         grantParts.push(...this.grantRandomCompleted(1));
       } else {
         const id = this.pickRandom(
-          STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === 4),
+          this.openChampions().filter((cid) => CHAMPIONS[cid]?.cost === 4),
           Math.random,
         );
         if (id) {
@@ -3377,7 +3395,7 @@ export class TftGameEngine {
       const minCost = aug.id === 'DA_BoosterPack' ? 1 : aug.id === 'DA_BoosterPackPlus' ? 2 : 3;
       const topCost = aug.id === 'DA_BoosterPack' ? 3 : aug.id === 'DA_BoosterPackPlus' ? 4 : 5;
       const topId = this.pickRandom(
-        STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === topCost),
+        this.openChampions().filter((cid) => CHAMPIONS[cid]?.cost === topCost),
         Math.random,
       );
       if (topId) {
@@ -3401,13 +3419,13 @@ export class TftGameEngine {
     if (aug.id === 'DA_BacklineBlueprint' || aug.id === 'DA_FrontlineFoundation' || aug.id === 'DA_StarOfTheShow') {
       const wantTank = aug.id === 'DA_FrontlineFoundation';
       const cost = aug.id === 'DA_BacklineBlueprint' ? 3 : 1;
-      const pool = STANDARD_CHAMPION_IDS.filter((cid) => {
+      const pool = this.openChampions().filter((cid) => {
         const c = CHAMPIONS[cid];
         if (!c || c.cost !== cost) return false;
         const tanky = c.range <= 1 && ['knight', 'paladin', 'beast', 'golem'].includes(c.archetype);
         return wantTank ? tanky : !tanky;
       });
-      const fallbackPool = STANDARD_CHAMPION_IDS.filter((cid) => CHAMPIONS[cid]?.cost === cost);
+      const fallbackPool = this.openChampions().filter((cid) => CHAMPIONS[cid]?.cost === cost);
       const id = this.pickRandom(pool.length > 0 ? pool : fallbackPool, Math.random) ?? null;
       if (id) {
         const star: 1 | 2 = aug.id === 'DA_BacklineBlueprint' ? 1 : 2;
@@ -3546,9 +3564,7 @@ export class TftGameEngine {
     if (traitPicks) {
       const traitKey = traitPicks[1] as TraitId;
       const want = Math.min(5, Number(traitPicks[2]) || 3);
-      const pool = Object.values(CHAMPIONS)
-        .filter((c) => !c.isPvE && c.traits.includes(traitKey))
-        .map((c) => c.id);
+      const pool = this.openChampions().filter((id) => CHAMPIONS[id].traits.includes(traitKey));
       for (let i = 0; i < want && pool.length > 0; i++) {
         const id = pool[Math.floor(Math.random() * pool.length)];
         if (this.addUnitToRoster(id)) {
@@ -5309,6 +5325,17 @@ export class TftGameEngine {
     this.pendingCasts.push({ casterUid: caster.uid, targetUid: target.uid, remaining: variant?.hit ?? timing.hitDelaySeconds });
   }
 
+  /** Who a thrown skill flies at: some pick the strongest or the farthest enemy instead of the attack target. */
+  private thrownSkillTarget(caster: SimCombatActor, target: SimCombatActor, foes: SimCombatActor[]): SimCombatActor {
+    if (caster.champId === 'DA_Zoe19') {
+      return [...foes].sort((a, b) => worldDistance(caster.x, caster.z, b.x, b.z) - worldDistance(caster.x, caster.z, a.x, a.z))[0] ?? target;
+    }
+    if (caster.champId === 'DA_Elise19' || caster.champId === 'DA_Galio19') {
+      return [...foes].sort((a, b) => b.lastSpellDamage - a.lastSpellDamage || b.ad - a.ad)[0] ?? target;
+    }
+    return target;
+  }
+
   private tickPendingCasts(dt: number): void {
     if (this.pendingCasts.length === 0) return;
     const waiting: typeof this.pendingCasts = [];
@@ -5316,7 +5343,7 @@ export class TftGameEngine {
       p.remaining -= dt;
       const caster = this.combatActors.find((a) => a.uid === p.casterUid);
       if (!caster || !caster.alive) continue;
-      if (caster.stunTimer > 0) {
+      if (caster.stunTimer > 0 && !p.flying) {
         // Crowd control during the wind-up interrupts the cast; the mana is kept so it recasts once the CC ends.
         caster.castLockTimer = 0;
         caster.mana = caster.maxMana;
@@ -5333,6 +5360,20 @@ export class TftGameEngine {
       const target = foes.find((f) => f.uid === p.targetUid && f.untargetableTimer <= 0) ?? this.pickCombatTarget(caster, foes);
       if (!target) continue;
       caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+      const speed = caster.hero ? undefined : THROWN[caster.champId];
+      if (speed !== undefined && !p.flying) {
+        // The projectile leaves the hand now; everything the skill does waits for it to arrive.
+        const aim = this.thrownSkillTarget(caster, target, foes);
+        const flight = flightTime(caster, aim, speed);
+        const big = caster.champId === 'DA_Ezreal19' && (caster.spellCastCount + 1) % 3 === 0;
+        this.bridge?.onVfx({
+          kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: aim.x, toZ: aim.z,
+          color: CHAMPIONS[caster.champId]?.palette.glow ?? '#ffffff', flight, part: big ? 'big' : undefined,
+        });
+        caster.castLockTimer = Math.max(caster.castLockTimer, flight + 0.05);
+        waiting.push({ casterUid: p.casterUid, targetUid: target.uid, remaining: flight, flying: true });
+        continue;
+      }
       this.castSpell(caster, target, foes, true);
       this.refreshActorDerived(caster);
     }
@@ -5346,7 +5387,7 @@ export class TftGameEngine {
     this.pendingHits = [];
     const waiting: typeof queue = [];
     for (const h of queue) {
-      if (!h.caster.alive) continue;
+      if (!h.caster.alive && !h.flying) continue;
       if (h.channel && h.caster.stunTimer > 0) {
         if (h.caster.castLockTimer > 0) {
           h.caster.castLockTimer = 0;
@@ -5663,9 +5704,20 @@ export class TftGameEngine {
       list.reduce((sum, f) => sum + hurt(f, amount, type, crit, dotTick), 0);
     const fx = (to: { x: number; z: number }, color: string, extra: Partial<CombatEventVfx> = {}): void =>
       this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: to.x, toZ: to.z, color, ...extra });
-    const strikeFocus = (i: number, hits: number, amount: number, type: 'physical' | 'magic' | 'true', color: string): number => {
+    /** Sends a projectile at `t`; its damage lands when it arrives, even if the caster has died or been stunned. */
+    const shoot = (
+      t: SimCombatActor, amount: number, type: 'physical' | 'magic' | 'true', color: string, speed: number,
+      extra: Partial<CombatEventVfx> = {}, opts: { flight?: number; quiet?: boolean } = {},
+    ): number => {
+      const flight = opts.flight ?? flightTime(caster, t, speed);
+      fx(t, color, { ...extra, flight });
+      this.pendingHits.push({ caster, remaining: flight, channel: false, flying: true, run: () => (t.alive ? hurt(t, amount, type, false, Boolean(opts.quiet)) : 0) });
+      return 0;
+    };
+    const strikeFocus = (i: number, hits: number, amount: number, type: 'physical' | 'magic' | 'true', color: string, speed = 0): number => {
       const t = focusTarget();
       if (!t) return 0;
+      if (speed > 0) return shoot(t, amount, type, color, speed, { hit: i, hits });
       fx(t, color, { hit: i, hits });
       return hurt(t, amount, type);
     };
@@ -5732,12 +5784,22 @@ export class TftGameEngine {
     const nidaleeSpear = caster.champId === 'DA_Nidalee19' && (hpRatio < 0.5 || (hpRatio < 0.75 && !caster.nidaleeCougar));
     this.showSpellNumbers = true;
     if (seraForm !== null) {
-      const waves = 10;
-      seq(waves, channelTime, (i) => {
-        const list = seraForm === 'superstar' ? enemiesNear(caster, 99) : [focusTarget()].filter((f): f is SimCombatActor => f !== null);
-        for (const f of list) fx(f, def.palette.glow, { hit: i, hits: waves });
-        return hurtAll(list, power / waves, def.damageType, i > 0);
+      // Livestream of Note: 25 notes, ten a second, pour out while she poses.
+      const notes = 25;
+      const speed = 11;
+      fx(target, def.palette.glow, { part: 'stage', seconds: channelTime });
+      seq(notes, channelTime, (i) => {
+        const t = focusTarget();
+        return t ? shoot(t, power / notes, def.damageType, def.palette.glow, speed, { hit: i, hits: notes }, { quiet: i > 0 }) : 0;
       }, { channel: true });
+      if (seraForm === 'superstar') {
+        // Twice per cast a high note goes out to every enemy.
+        const high = Math.max(1, [70, 105, 160][starIdx] * scale);
+        seq(2, channelTime * 0.8, () => {
+          for (const f of enemiesNear(caster, 99)) shoot(f, high, 'magic', '#5fd8ff', speed, { part: 'high' });
+          return 0;
+        }, { start: channelTime * 0.35, channel: true });
+      }
       targets = [];
     }
     for (const t of targets) {
@@ -5765,15 +5827,14 @@ export class TftGameEngine {
         spellKind: def.spellKind,
       });
     }
-    if (seraForm === 'rising') {
+    if (seraForm === 'rising' || seraForm === 'superstar') {
       // Rising Star: 6 bonus notes fly at enemies near the target, each 20/30/45 AP magic damage.
       const noteDmg = Math.max(1, Math.round([20, 30, 45][starIdx] * scale));
       seq(6, channelTime, (i) => {
         const others = enemiesNear(target, 99).filter((f) => f.uid !== target.uid).slice(0, 3);
         const t = others.length > 0 ? others[i % others.length] : focusTarget();
         if (!t) return 0;
-        fx(t, '#ff9ef0', { part: 'note', hit: i, hits: 6 });
-        return hurt(t, noteDmg, 'magic');
+        return shoot(t, noteDmg, 'magic', '#ff9ef0', 11, { part: 'note', hit: i, hits: 6 });
       }, { start: 0.15, channel: true });
     }
     // Mariachi Nidalee: cougar form at 75%+ HP (Pounce Party), human form below 50% HP (Dance of Life).
@@ -5809,22 +5870,19 @@ export class TftGameEngine {
         const fireDmg = Math.max(1, Math.round([27, 40, 400][starIdx] * scale));
         if (inFlow) {
           const heartDmg = Math.max(1, Math.round([235, 350, 2000][starIdx] * scale));
-          fx(target, '#ff66c4', { part: 'heart', isCrit: true });
-          totalDealt += hurt(target, heartDmg, 'magic');
+          shoot(target, heartDmg, 'magic', '#ff66c4', 13, { part: 'heart', isCrit: true });
           seq(prevFire, prevFire * 0.05, (i) => {
             const around = enemiesNear(target, 3.8);
             const ft = around.length > 0 ? around[i % around.length] : focusTarget();
             if (!ft) return 0;
-            fx(ft, '#ff8ad8', { hit: i, hits: prevFire });
-            return hurt(ft, fireDmg, 'magic');
+            return shoot(ft, fireDmg, 'magic', '#ff8ad8', 13, { hit: i, hits: prevFire });
           }, { start: 0.12 });
           this.ahriFlow.set(caster.uid, false);
         } else {
           seq(prevFire, prevFire * 0.05, (i) => {
             const ft = focusTarget();
             if (!ft) return 0;
-            fx(ft, '#ff8ad8', { hit: i, hits: prevFire });
-            return hurt(ft, fireDmg, 'magic');
+            return shoot(ft, fireDmg, 'magic', '#ff8ad8', 13, { hit: i, hits: prevFire });
           });
           this.ahriFlow.set(caster.uid, true);
         }
@@ -5945,8 +6003,7 @@ export class TftGameEngine {
           const pool = enemiesByDistance(caster);
           const mt = pool[i % Math.max(1, pool.length)];
           if (!mt) return 0;
-          fx(mt, '#66e3ff', { hit: i, hits: missileCount });
-          return hurt(mt, missileDmg, 'physical');
+          return shoot(mt, missileDmg, 'physical', '#66e3ff', 12, { hit: i, hits: missileCount }, { flight: flightTime(caster, mt, 12, 0.35) });
         }, { channel: true });
       } else if (caster.champId === 'DA_Jhin19') {
         // The finale is his fourth basic attack: it crits, applies on-hit effects and brings the violins.
@@ -5956,8 +6013,7 @@ export class TftGameEngine {
         const shardDmg = Math.max(1, Math.round([56, 85, 8300][starIdx] * scale));
         const close3 = enemiesByDistance(caster).slice(0, 3);
         for (const f of close3) {
-          fx(f, '#ff5f87', { part: 'main' });
-          totalDealt += hurt(f, mainDmg, 'physical');
+          shoot(f, mainDmg, 'physical', '#ff5f87', 22, { part: 'main' });
         }
         // The three rounds burst into 16 shards that fly on through the enemies behind.
         if (close3.length > 0) {
@@ -5965,7 +6021,7 @@ export class TftGameEngine {
             const sf = close3[i % close3.length];
             fx(sf, '#c9a2ff', { hit: i, hits: 16, part: 'shard', fromX: sf.x, fromZ: sf.z });
             return hurt(sf, shardDmg, 'physical');
-          }, { start: 0.18 });
+          }, { start: flightTime(caster, close3[0], 22) + 0.05 });
         }
         this.tempBuff(caster, 4, 0.75);
       } else if (caster.champId === 'DA_DrMundo19') {
@@ -6002,8 +6058,7 @@ export class TftGameEngine {
           const dragon = Math.max(1, Math.round([155, 250, 9999][starIdx] * scale));
           const pool = enemiesByDistance(caster).slice(0, 3);
           seq(pool.length, pool.length * 0.12, (i) => {
-            fx(pool[i], '#a8e6cf', { hit: i, hits: pool.length });
-            return hurt(pool[i], dragon, 'magic');
+            return shoot(pool[i], dragon, 'magic', '#a8e6cf', 14, { hit: i, hits: pool.length });
           });
         }
       } else if (caster.champId === 'DA_LeeSin19') {
@@ -6040,11 +6095,10 @@ export class TftGameEngine {
           const pool = enemiesNear(ball, 99);
           const next = i === 0 && target.alive ? target : pool.find((f) => f.uid !== ball.uid) ?? pool[0];
           if (!next) return 0;
-          fx(next, '#ff8a5b', { hit: i, hits: 12, fromX: ball.x, fromZ: ball.z });
+          shoot(next, Math.max(1, Math.round(base * mult)), 'physical', '#ff8a5b', 0, { hit: i, hits: 12, fromX: ball.x, fromZ: ball.z }, { flight: 0.15 });
           ball = { x: next.x, z: next.z, uid: next.uid };
-          const d = hurt(next, Math.max(1, Math.round(base * mult)), 'physical');
           mult = Math.max(0.2, mult * 0.7);
-          return d;
+          return 0;
         });
       } else if (caster.champId === 'DA_Mordekaiser19') {
         this.tempDurability(caster, 0.4, 2.5);
@@ -6133,20 +6187,23 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Taliyah19') {
         const surfEvery = starIdx >= 2 ? 1 : 3;
         if (caster.spellCastCount % surfEvery === 0) {
-          // Surfs along the line; every enemy is thrown up as the rock wave reaches it.
+          // Surfs along the line; every enemy is thrown up as the wave reaches it.
           const base = Math.max(1, Math.round([160, 240, 2000][starIdx] * scale));
           const hpPct = [0.03, 0.04, 0.5][starIdx];
           const pool = enemiesByDistance(caster).slice(0, 4);
           fx(pool[pool.length - 1] ?? target, '#d9a066', { part: 'surf' });
-          seq(pool.length, pool.length * 0.12, (i) => {
-            const f = pool[i];
-            this.applyStun(caster, f, 0.9);
-            fx(f, '#d9a066', { part: 'surfhit', hit: i, hits: pool.length });
-            return hurt(f, base + Math.round(f.maxHp * hpPct), 'magic');
+          const reach = Math.max(1, ...pool.map((f) => worldDistance(caster.x, caster.z, f.x, f.z)));
+          pool.forEach((f, i) => {
+            seq(1, 0, () => {
+              if (!f.alive) return 0;
+              this.applyStun(caster, f, 0.9);
+              fx(f, '#d9a066', { part: 'surfhit', hit: i, hits: pool.length });
+              return hurt(f, base + Math.round(f.maxHp * hpPct), 'magic');
+            }, { start: (worldDistance(caster.x, caster.z, f.x, f.z) / reach) * SURF_SECONDS });
           });
         } else {
           const rock = Math.max(1, Math.round([200, 300, 2000][starIdx] * scale));
-          seq(3, channelTime, (i) => strikeFocus(i, 3, rock, 'magic', '#d9a066'), { channel: true });
+          seq(3, channelTime, (i) => strikeFocus(i, 3, rock, 'magic', '#d9a066', 15), { channel: true });
         }
       } else if (caster.champId === 'DA_Teemo19') {
         const shroom = Math.max(1, Math.round([460, 725, 13337][starIdx] * scale));
@@ -6309,8 +6366,7 @@ export class TftGameEngine {
           const pool = enemiesByDistance(caster).slice(0, 3);
           const mf = pool[i % Math.max(1, pool.length)];
           if (!mf) return 0;
-          fx(mf, '#c496ff', { hit: i, hits: bolts });
-          return hurt(mf, bDmg, 'magic');
+          return shoot(mf, bDmg, 'magic', '#c496ff', 0, { hit: i, hits: bolts }, { flight: flightTime(caster, mf, 12, 0.4) });
         });
       } else if (caster.champId === 'DA_Shyvana19') {
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#66e3ff', text: '드래곤의 힘!' });
@@ -6355,12 +6411,14 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Xayah19') {
         const feathers = starIdx >= 2 ? 60 : 30;
         const fDmg = Math.max(1, Math.round([26, 40, 166][starIdx] * scale));
-        seq(feathers, channelTime, (i) => {
+        // The feathers gather above her first, then fly in the same order.
+        const gather = channelTime * 0.45;
+        seq(feathers, gather, (i) => {
           const xt = focusTarget();
           if (!xt) return 0;
           xt.armorShredPct = Math.max(xt.armorShredPct, 0.25);
           xt.armorShredTimer = Math.max(xt.armorShredTimer, 4);
-          return strikeFocus(i, feathers, fDmg, 'physical', '#ffd86b');
+          return shoot(xt, fDmg, 'physical', '#ffd86b', 0, { hit: i, hits: feathers }, { flight: gather + flightTime(caster, xt, 22) });
         }, { channel: true });
       } else if (caster.champId === 'DA_Yone19') {
         const strikes = starIdx >= 2 ? 30 : 10;
@@ -6532,10 +6590,12 @@ export class TftGameEngine {
         // Two-second beam; the energy bursts four times in rhythm around the target.
         const beam = ([275, 415, 660][starIdx] * scale) / 4;
         const pulse = Math.max(1, Math.round([36, 54, 86][starIdx] * scale));
-        seq(4, channelTime, (i) => {
+        const hold = Math.max(2, channelTime);
+        caster.castLockTimer = Math.max(caster.castLockTimer, hold);
+        seq(4, hold, (i) => {
           const mt = focusTarget();
           if (!mt) return 0;
-          fx(mt, '#b87dff', { hit: i, hits: 4, seconds: channelTime / 4 });
+          fx(mt, '#b87dff', { hit: i, hits: 4, seconds: hold / 4 });
           let d = hurt(mt, beam, 'magic', false, i > 0);
           for (const f of enemiesNear(mt, 2.4)) {
             f.mrShredPct = Math.max(f.mrShredPct, 0.3);
@@ -6596,7 +6656,7 @@ export class TftGameEngine {
         // Six attacks of three arrows each.
         const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * 3 * scale));
         seq(6, channelTime, (i) => {
-          const dealt = strikeFocus(i, 6, arrow, 'physical', '#7fe0ff');
+          const dealt = strikeFocus(i, 6, arrow, 'physical', '#7fe0ff', 24);
           const t = focusTarget();
           // Three arrows per replaced attack, 45% on-hit each.
           if (t) for (let k = 0; k < 3; k++) this.applyOnHit(caster, t, 0.45 / 3);
@@ -6725,7 +6785,7 @@ export class TftGameEngine {
         caster.x = Math.max(-6.4, Math.min(6.4, caster.x + (Math.random() - 0.5) * 1.4));
         caster.z = Math.max(-6.2, Math.min(6.2, caster.z + (Math.random() - 0.5) * 1.4));
         const shot = Math.max(1, Math.round([98, 147, 223][starIdx] * scale));
-        seq(2, 0.44, (i) => strikeFocus(i, 2, shot, 'physical', '#ff86a4'), { channel: true });
+        seq(2, 0.44, (i) => strikeFocus(i, 2, shot, 'physical', '#ff86a4', 22), { channel: true });
       } else if (caster.champId === 'DA_Lulu19') {
         const ally = this.combatActors.filter((a) => a.alive && a.team === caster.team).sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp))[0] ?? caster;
         if (caster.spellCastCount % 2 === 1) {
@@ -6761,7 +6821,7 @@ export class TftGameEngine {
         });
       } else if (caster.champId === 'DA_Neeko19') {
         const pollen = Math.max(1, Math.round([74, 110, 165][starIdx] * scale));
-        seq(3, 0.45, (i) => strikeFocus(i, 3, pollen, 'magic', '#ff8bd8'));
+        seq(3, 0.45, (i) => strikeFocus(i, 3, pollen, 'magic', '#ff8bd8', 13));
       } else if (caster.champId === 'DA_Olaf19') {
         showHeal(caster, this.healActor(caster, caster, Math.round([19, 28, 46][starIdx] * 2 * scale), false));
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round(caster.ad * 1.4)), 'physical', { isSkill: true });
@@ -6804,7 +6864,7 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#36f0e1', text: '악어 락!' });
       } else if (caster.champId === 'DA_Samira19') {
         const bullet = Math.max(1, Math.round([35, 53, 79][starIdx] * scale));
-        seq(10, channelTime, (i) => strikeFocus(i, 10, bullet, 'physical', '#ff5f87'), { channel: true });
+        seq(10, channelTime, (i) => strikeFocus(i, 10, bullet, 'physical', '#ff5f87', 26), { channel: true });
       } else if (caster.champId === 'DA_Taric19') {
         const sh = Math.round([275, 350, 500][starIdx] * scale);
         for (const al of this.combatActors.filter((a) => a.alive && a.team === caster.team && worldDistance(caster.x, caster.z, a.x, a.z) <= 3.6)) {
@@ -7461,7 +7521,7 @@ export class TftGameEngine {
         this.collabInspirationRewardCounter += 1;
         if (this.collabInspirationRewardCounter >= 7) {
           this.collabInspirationRewardCounter = 0;
-          const pool = STANDARD_CHAMPION_IDS.filter((id) => {
+          const pool = this.openChampions().filter((id) => {
             const c = CHAMPIONS[id];
             return c && (c.traits.includes('콜라보') || c.cost === 2 || c.cost === 3);
           });
@@ -7868,7 +7928,7 @@ export class TftGameEngine {
     const rng = this.mpRoomCode
       ? mulberry32(hashSeed(`${this.mpRoomCode}:lootplan:${stage}`))
       : Math.random;
-    const plan = generatePveLootPlan(stage, pveRoundsInStage, rng);
+    const plan = generatePveLootPlan(stage, pveRoundsInStage, rng, this.unlockedSet19Champs);
     this.pveLootPlans.set(stage, plan);
     return plan;
   }
@@ -7959,7 +8019,7 @@ export class TftGameEngine {
       }
     };
     const addChamp = (cost: number): void => {
-      const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id]?.cost === cost);
+      const pool = this.openChampions().filter((id) => CHAMPIONS[id]?.cost === cost);
       const id = this.pickRandom(pool, rng);
       if (id) {
         this.addUnitToRoster(id);
@@ -8457,7 +8517,7 @@ export class TftGameEngine {
 
   private grantMeeting(): string[] {
     const got = this.addUnitToRoster('DA_Leona19') ? ['레오나'] : [];
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].traits.includes('신동'));
+    const pool = this.openChampions().filter((id) => CHAMPIONS[id].traits.includes('신동'));
     for (let i = 0; i < 2; i++) {
       const id = this.pickRandom(pool, Math.random);
       if (id && this.addUnitToRoster(id)) got.push(CHAMPIONS[id].name);
@@ -8609,7 +8669,7 @@ export class TftGameEngine {
         this.quest.dummyHp = Math.round(stats * 0.75);
         for (const u of this.units) this.itemBench.push(...u.items.slice(0, Math.max(0, this.maxItemBench - this.itemBench.length)));
         this.units = [];
-        const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === 2 && CHAMPIONS[id].range > 1);
+        const pool = this.openChampions().filter((id) => CHAMPIONS[id].cost === 2 && CHAMPIONS[id].range > 1);
         const id = this.pickRandom(pool, Math.random);
         if (id && this.addUnitToRoster(id, 2)) parts.push(`${CHAMPIONS[id].name} 2성`);
         break;
@@ -8688,7 +8748,7 @@ export class TftGameEngine {
   private grantReunion(gold: number): string[] {
     const traits = Array.from(new Set(this.units.flatMap((u) => CHAMPIONS[u.champId]?.traits ?? [])));
     const trait = traits[Math.floor(Math.random() * traits.length)];
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => !trait || CHAMPIONS[id].traits.includes(trait));
+    const pool = this.openChampions().filter((id) => !trait || CHAMPIONS[id].traits.includes(trait));
     const got: string[] = [];
     let left = gold;
     while (left > 0) {
@@ -8704,7 +8764,7 @@ export class TftGameEngine {
 
   private payHardCommit(stage: number): string[] {
     const cost = Math.min(5, Math.max(1, stage));
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].traits.includes(this.hardCommitTrait ?? ''));
+    const pool = this.openChampions().filter((id) => CHAMPIONS[id].traits.includes(this.hardCommitTrait ?? ''));
     const best = pool.filter((id) => CHAMPIONS[id].cost === cost);
     const id = (best.length ? best : pool)[Math.floor(Math.random() * (best.length || pool.length))];
     this.gold += 3;
@@ -8712,7 +8772,7 @@ export class TftGameEngine {
   }
 
   private randomChampOfCost(cost: number, not: string): string | undefined {
-    const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && id !== not);
+    const pool = this.openChampions().filter((id) => CHAMPIONS[id].cost === cost && id !== not);
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
@@ -9784,8 +9844,11 @@ export class TftGameEngine {
   }
 
   private pushScenePlanning(): void {
-    // Never reset the scene to planning while a fight is being simulated.
-    if (this.phase === 'combat' || this.phase === 'resolution') return;
+    // Never reset the scene to planning while a fight is being simulated: only the bench may change.
+    if (this.isFighting()) {
+      this.bridge?.onSyncBench?.(this.units.filter((u) => u.location === 'bench'));
+      return;
+    }
     this.bridge?.onSyncPlanning(this.units, this.currentEnemyUnits);
   }
 

@@ -5722,12 +5722,12 @@ export class TftGameEngine {
       fx(t, color, { hit: i, hits });
       return hurt(t, amount, type);
     };
-    /** Spreads `count` hits over `seconds`, the first one `start` seconds after the skill lands. */
-    const seq = (count: number, seconds: number, hit: (i: number) => number, opts: { start?: number; channel?: boolean } = {}): void => {
+    /** Spreads `count` hits over `seconds`, the first one `start` seconds after the skill lands. `lasting` hits no longer need the caster: bombs, poison, bounces. */
+    const seq = (count: number, seconds: number, hit: (i: number) => number, opts: { start?: number; channel?: boolean; lasting?: boolean } = {}): void => {
       for (let i = 0; i < count; i++) {
         const delay = (opts.start ?? 0) + (i * seconds) / count;
         if (delay <= 0) totalDealt += hit(i);
-        else this.pendingHits.push({ caster, remaining: delay, channel: Boolean(opts.channel), run: () => hit(i) });
+        else this.pendingHits.push({ caster, remaining: delay, channel: Boolean(opts.channel), flying: opts.lasting, run: () => hit(i) });
       }
     };
 
@@ -5913,7 +5913,7 @@ export class TftGameEngine {
           seq(1, 0, () => {
             fx(bombAt, '#52ffda', { part: 'bomb', radius: bombRadius });
             return hurtAll(bombPool, perTarget, 'magic');
-          }, { start: 0.3 });
+          }, { start: 0.3, lasting: true });
         }
       } else if (caster.champId === 'DA_AkaliKDA19') {
         // Set 19 K/DA Akali: dash paints line enemies (10% vuln); every 3rd cast ignites all painted foes.
@@ -6022,7 +6022,7 @@ export class TftGameEngine {
             const sf = close3[i % close3.length];
             fx(sf, '#c9a2ff', { hit: i, hits: 16, part: 'shard', fromX: sf.x, fromZ: sf.z });
             return hurt(sf, shardDmg, 'physical');
-          }, { start: flightTime(caster, close3[0], 22) + 0.05 });
+          }, { start: flightTime(caster, close3[0], 22) + 0.05, lasting: true });
         }
         this.tempBuff(caster, 4, 0.75);
       } else if (caster.champId === 'DA_DrMundo19') {
@@ -6054,7 +6054,7 @@ export class TftGameEngine {
           seq(90, 45, (i) => {
             if (i % 2 === 0) fx({ x: 0, z: 0 }, '#9ff8ff', { part: 'gale', hit: i, hits: 90 });
             return hurtAll(enemiesNear(caster, 99), gale / 90, 'magic', i > 0);
-          });
+          }, { lasting: true });
         } else {
           const dragon = Math.max(1, Math.round([155, 250, 9999][starIdx] * scale));
           const pool = enemiesByDistance(caster).slice(0, 3);
@@ -6200,7 +6200,7 @@ export class TftGameEngine {
               this.applyStun(caster, f, 0.9);
               fx(f, '#d9a066', { part: 'surfhit', hit: i, hits: pool.length });
               return hurt(f, base + Math.round(f.maxHp * hpPct), 'magic');
-            }, { start: (worldDistance(caster.x, caster.z, f.x, f.z) / reach) * SURF_SECONDS });
+            }, { start: (worldDistance(caster.x, caster.z, f.x, f.z) / reach) * SURF_SECONDS, lasting: true });
           });
         } else {
           const rock = Math.max(1, Math.round([200, 300, 2000][starIdx] * scale));
@@ -6470,7 +6470,7 @@ export class TftGameEngine {
           seq(1, 0, () => {
             fx(target, '#ff8be6', { part: 'collapse', isCrit: true });
             return hurtAll(enemiesNear(target, 99).slice(0, 4), each, 'magic', false, true);
-          }, { start: 0.3 });
+          }, { start: 0.3, lasting: true });
         }
       } else if (caster.champId === 'DA_Zac19') {
         this.tempDurability(caster, starIdx >= 2 ? 0.5 : 0.15, 2.5);
@@ -6541,7 +6541,7 @@ export class TftGameEngine {
           if (i === 0) fx(whirl, '#ffd452', { part: 'whirl', seconds: 3, radius: 2.4 });
           const pool = enemiesNear(whirl, 2.4);
           return pool.length > 0 ? hurtAll(pool, spinTotal / 6 / pool.length, 'physical', i > 0) : 0;
-        });
+        }, { lasting: true });
       } else if (caster.champId === 'DA_Ekko19') {
         const healAmt = Math.round([125, 150, 200][starIdx] * scale + (caster.ekkoRewind ?? 0));
         caster.ekkoRewind = 0;
@@ -6634,7 +6634,7 @@ export class TftGameEngine {
           if (!bounce) return 0;
           fx(bounce, '#b98bff', { part: 'bounce', fromX: target.x, fromZ: target.z });
           return hurt(bounce, bDmg, 'magic');
-        }, { start: 0.28 });
+        }, { start: 0.28, lasting: true });
       } else if (caster.champId === 'DA_Tibbers19') {
         this.addShield(caster, caster, [550, 650, 800][starIdx] * healScale, '보호막', 4);
         // Casting while enraged restarts the fading attack speed.
@@ -6644,7 +6644,7 @@ export class TftGameEngine {
         // Ten swords gather around the target, hang for a moment, then run it through.
         const swordDmg = Math.max(1, Math.round([29, 45, 70][starIdx] * scale));
         fx(target, '#4dffb0', { part: 'summon', seconds: 0.4 });
-        seq(10, 0.4, (i) => strikeFocus(i, 10, swordDmg, 'physical', '#4dffb0'), { start: 0.4 });
+        seq(10, 0.4, (i) => strikeFocus(i, 10, swordDmg, 'physical', '#4dffb0'), { start: 0.4, lasting: true });
       } else if (caster.champId === 'DA_Annie19') {
         const cone = Math.max(1, Math.round([80, 120, 180][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.2)) {
@@ -6853,7 +6853,7 @@ export class TftGameEngine {
             d += hurt(f, (idx === 0 ? dot : dot * 0.5) / 15, 'magic', false, i > 0);
           });
           return d;
-        });
+        }, { lasting: true });
       } else if (caster.champId === 'DA_Renekton19') {
         const hpB = [180, 230, 325][starIdx];
         caster.maxHp += hpB;
@@ -6881,7 +6881,7 @@ export class TftGameEngine {
           const last = i === pool.length - 1;
           fx(pool[i], '#ff8be6', { part: last ? 'big' : 'boom', isCrit: last });
           return hurt(pool[i], last ? big : bomb, 'physical');
-        }, { start: 0.4 });
+        }, { start: 0.4, lasting: true });
       } else if (caster.champId === 'DA_Varus19') {
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([275, 415, 660][starIdx] * scale)), 'physical', { isSkill: true });
         const adj = Math.max(1, Math.round([138, 208, 330][starIdx] * scale));
@@ -6913,7 +6913,7 @@ export class TftGameEngine {
             if (!next) return 0;
             fx(next, '#ffb3f0', { part: 'bounce', fromX: farFoe.x, fromZ: farFoe.z });
             return hurt(next, dmg - before, 'magic');
-          }, { start: 0.25 });
+          }, { start: 0.25, lasting: true });
         }
       }
       caster.lastSpellDamage = totalDealt;

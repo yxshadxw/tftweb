@@ -2029,9 +2029,20 @@ export const LOOKS: Record<string, Look> = {
     for (let i = 0; i < 9; i++) f.missile(c.from, around(c.from, rand(2.2, 3.6), r + rand(-0.6, 0.6)), i % 2 ? '#ff7a2d' : '#ffd05a', { size: rand(0.6, 1), arc: 0.3, time: rand(0.2, 0.36), trail: false, toY: 0.6, land: () => undefined });
   },
   DA_Ashe19: (f, c) => {
+    // Three crackling arrows: two water-blue, the middle one with a streak of gold.
     for (const o of [-1, 0, 1]) {
       const end = around(c.from, dist(c.from, c.to) + (o ? 0.8 : 0), face(c) + o * 0.1);
-      f.streak(toward(c.from, c.to, 0.5), end, '#2fb4ff', { head: 'shard', headColor: '#d4f7ff', size: 0.8, width: 0.3, time: c.flight, tail: 0.6, lift: 0.15, land: () => f.impact(end, '#8fe4ff', o ? 0.4 : 0.9) });
+      const start = toward(c.from, c.to, 0.5);
+      const side = face(c) + Math.PI / 2;
+      f.streak(start, end, o ? '#2f8aff' : '#ffc81f', {
+        head: 'shard', headColor: o ? '#8ff0ff' : '#fff0a0', size: 0.8, width: 0.26, time: c.flight, tail: 0.6, lift: 0.15,
+        land: () => { f.impact(end, o ? '#4fd8ff' : '#ffd23a', o ? 0.6 : 1); if (!o) f.slash(c.to, face(c), '#ffc81f', 0.9, 0.9, 0.2); },
+      });
+      const wavy: Path = (k) => {
+        const s = Math.sin(k * 14 + o * 2 + c.hit) * 0.22;
+        return [lerp(start.x, end.x, k) + Math.sin(side) * s, CHEST + Math.cos(k * 11 + o) * 0.15, lerp(start.z, end.z, k) + Math.cos(side) * s];
+      };
+      f.ribbon(wavy, '#3fc8ff', 0.13, c.flight || 0.2, 0.7);
     }
   },
   DA_Camille19: (f, c) => {
@@ -2042,10 +2053,17 @@ export const LOOKS: Record<string, Look> = {
     for (let i = -2; i <= 2; i++) f.missile(c.from, around(c.from, 2.6, r + i * 0.3), i % 2 ? '#4a8af5' : '#7a3ae8', { body: 'shard', size: 1.1, arc: 0.2, time: 0.22, trail: false, land: () => undefined });
     f.impact(c.to, '#7fd8ff', 1.1);
   },
-  DA_Elise19: (f, c) => f.missile(c.from, c.to, '#f0f4ff', {
-    size: 0.7, arc: 0.1, time: c.flight || 0.14,
-    land: () => { f.spin(c.to, '#ffffff', 0.7, 1.4, 0.6, 0.7); f.spin(c.to, '#e0e8ff', 0.6, -1.4, 0.6, 1.4); f.impact(c.to, '#ffffff', 0.8); },
-  }),
+  DA_Elise19: (f, c) => {
+    // A thin white web line; whoever it catches sits stunned under a ring of glowing stars.
+    f.streak(c.from, c.to, '#e8ecf5', {
+      headColor: '#ffffff', size: 0.45, width: 0.16, time: c.flight || 0.14, tail: 0.95, lift: 0.1,
+      land: () => {
+        f.brush(c.to, '#ffcf2e', 0.95, 0.35, 0.9, 0.9);
+        f.impact(c.to, '#ffb347', 1);
+        for (let i = 0; i < 6; i++) f.hover(around(c.to, 0.62, i * 1.047), i % 2 ? '#ffb04a' : '#ffe0a0', 'star', 0.5, 1.4, 1.5 + (i % 2) * 0.35);
+      },
+    });
+  },
   DA_Ezreal19: (f, c) => {
     // First the marker, then the bomb: a striped warning disc flashes under the target and goes off.
     f.streak(c.from, c.to, '#ffe04a', { size: 0.5, width: 0.2, time: c.flight || 0.1, tail: 0.7, lift: 0.5 });
@@ -2108,12 +2126,20 @@ export const LOOKS: Record<string, Look> = {
     for (const s of [-1, 1]) f.after(s > 0 ? 0.05 : 0, () => f.bloom(around(c.to, 0.95, face(c) + s * 1.1), '#ff6a2e', 1.35, 0.45, '#ffb04a'));
   },
   DA_Kennen19: (f, c) => {
-    f.lightning(c.from, c.to, '#8be9ff', 0.26);
-    f.impact(c.to, '#d8f8ff', 0.7);
+    // Cyan current jumps over and crackles violet around the target.
+    f.lightning(c.from, c.to, '#2fd8ff', 0.3);
+    f.lightning(c.from, c.to, '#5a5cff', 0.2);
+    f.burst(c.to, '#4a4df5', 1.5, 0.3);
+    for (let i = 0; i < 4; i++) f.lightning(c.to, around(c.to, rand(0.8, 1.2), i * 1.57 + rand(-0.4, 0.4)), i % 2 ? '#2fe8f5' : '#6fb8ff', 0.24);
+    if (c.hit % 2) f.glow(c.from, '#f04fb8', 0.7, 0.2);
   },
   DA_Kobuko19: (f, c) => {
-    f.rise(c.from, c.hit % 2 ? '#ffe14f' : '#ff8be6', 'star', 3, 1);
-    f.ring(c.from, '#ff8be6', 1.5, 0.45);
+    // With every heartbeat a thin gold ring opens at his feet around a four-pointed spark.
+    f.ring(c.from, '#f0a03a', 1.7, 0.55);
+    f.brush(c.from, '#f09a2a', 1.6, 0.55, 0.8, 0.12);
+    f.ring(c.from, '#ffd08a', 1.15, 0.45);
+    f.hover(c.from, '#ffb52e', 'star', 1.3, 0.4, 0.45);
+    f.rise(c.from, '#5fe87a', 'glow', 3, 0.7);
   },
   DA_Lillia19: (f, c) => {
     f.slash(c.to, face(c), '#b08af0', 1.7, 1, 0.28);

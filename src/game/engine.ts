@@ -240,6 +240,7 @@ interface SimCombatActor {
   targetCount: number;
   spellCastCount: number;
   lastSpellDamage: number;
+  ludenSpent?: boolean;
   dclawTimer: number;
   beachTimer: number;
   ionicTraitTimer: number;
@@ -355,6 +356,10 @@ export interface EngineSceneBridge {
   onPhaseChange: (phase: RoundPhase, isTitle: boolean) => void;
   onCarouselRunTarget: (offerId: string | null) => void;
   onTacticianEmote: (kind: 'victory' | 'defeat') => void;
+  /** The winner's surviving units hurl their damage at the losing Tactician. */
+  onRoundMissiles?: (from: Array<{ x: number; z: number }>, playerWon: boolean, damage: number) => void;
+  /** The opponent's Tactician stands on the far side during player combats. */
+  onOpponentTactician?: (visible: boolean) => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   /** Bench changes made while a fight is on screen; the fighting champions stay untouched. */
   onSyncBench?: (playerUnits: OwnedUnit[]) => void;
@@ -3850,6 +3855,7 @@ export class TftGameEngine {
     this.bridge?.onSelection(this.selectedUnitUid, false);
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
     audio.roundStart();
+    this.bridge?.onOpponentTactician?.(schedEntry.type === 'pvp');
     this.showBanner(`전투 개시!`, `상대: ${this.currentEnemyName}`, 'teal', 2.2);
     this.emitHud(true);
   }
@@ -4387,8 +4393,8 @@ export class TftGameEngine {
       lifesteal: a.lifesteal,
       dynamicStacks: this.getActorStacks(a),
       hero: !!a.hero,
-      lift: a.hero === 'Annie' && a.untargetableTimer > 100 ? 1.15 : 0,
-      sizeMul: a.hero === 'Annie' && a.untargetableTimer > 100 ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
+      lift: this.isMounted(a) ? 1.15 : 0,
+      sizeMul: this.isMounted(a) ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
       lying: a.hero === 'Renekton' && !!a.heroWaiting,
       launched: !!a.launched,
     }));
@@ -4578,6 +4584,11 @@ export class TftGameEngine {
     }
   }
 
+  /** Hero Annie rides on Tibbers' back: she takes no room on the floor and goes where he goes. */
+  private isMounted(a: SimCombatActor): boolean {
+    return a.hero === 'Annie' && a.untargetableTimer > 100;
+  }
+
   private pickCombatTarget(actor: SimCombatActor, foes: SimCombatActor[]): SimCombatActor | null {
     const reachable = foes.filter((f) => f.alive && f.untargetableTimer <= 0);
     const unveiled = reachable.filter((f) => !((f.veil ?? 0) > 0));
@@ -4644,15 +4655,14 @@ export class TftGameEngine {
         if (a.archangelTimer >= 5) {
           a.archangelTimer -= 5;
           a.archangelStacks += 1;
-          const radiantArch = a.items.includes('DA_ArchangelsStaffRadiant');
           this.bridge?.onVfx({
             kind: 'spell',
+            champId: 'fx_power',
             fromX: a.x,
             fromZ: a.z,
             toX: a.x,
             toZ: a.z,
             color: '#9b7bff',
-            text: radiantArch ? '주문력 +40%' : '주문력 +20%',
           });
         }
       }
@@ -4682,7 +4692,7 @@ export class TftGameEngine {
           a.kda15Timer = 8;
           const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
           for (const f of foes) this.applyDamage(a, f, f.maxHp * 0.08, 'magic', { isSkill: true });
-          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff7bd5', text: 'K/DA 15★' });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_kda', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff7bd5' });
         }
       }
       // Special champion timers (Gwen mist, Rell mount heal, Soul Awakening, Focused Fire, Electro cooldown).
@@ -4702,7 +4712,7 @@ export class TftGameEngine {
             if (a.soulStacks >= 10) {
               a.soulMaxed = true;
               a.trueDmgBonus += 0.10;
-              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#9b7bff', text: '영혼 각성 최대!' });
+              this.bridge?.onVfx({ kind: 'spell', champId: 'fx_soul', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#9b7bff' });
             }
             this.refreshActorDerived(a);
           }
@@ -4736,7 +4746,7 @@ export class TftGameEngine {
             .slice(0, a.star >= 3 ? 5 : 2);
           const shieldAmt = Math.max(1, Math.round([40, 65, 9999][si] * apScale));
           for (const x of lowAllies) this.addShield(a, x, shieldAmt, '소나', a.star >= 3 ? 10 : 3);
-          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7fd7ff', text: 'feat. 소나' });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_feat', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7fd7ff' });
         }
       }
       // Artifact / Radiant timers and passives.
@@ -4752,7 +4762,7 @@ export class TftGameEngine {
           a.mogulTimer -= 11;
           if (a.team === 'player') {
             this.gold += 1;
-            this.bridge?.onVfx({ kind: 'hit', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b', text: '거물의 갑옷 +1G' });
+            this.bridge?.onVfx({ kind: 'spell', champId: 'fx_gold', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b', text: '+1' });
           }
         }
       }
@@ -4765,7 +4775,7 @@ export class TftGameEngine {
           a.hp += bonusHp;
           a.manaRegen += 12;
           a.dmgAmp += 1.2;
-          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b', text: '승천! +100% 체력' });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_ascend', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd36b' });
         }
       }
       if (a.manazaneTimer > 0) {
@@ -4930,10 +4940,10 @@ export class TftGameEngine {
             this.refreshActorDerived(a);
             if (managerCount >= 4 && a.team === 'player') {
               this.gold += 1;
-              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452', text: '매니저 +1G' });
+              this.bridge?.onVfx({ kind: 'spell', champId: 'fx_gold', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452', text: '+1' });
               this.addManagerGold(1);
             } else {
-              this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#f0b841', text: '스포트라이트 +6%' });
+              this.bridge?.onVfx({ kind: 'spell', champId: 'fx_spotlight', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#f0b841' });
             }
           }
         }
@@ -5031,14 +5041,15 @@ export class TftGameEngine {
       let moving = false;
 
       // Authentic TFT behavior: ranged units hold their hex and attack instead of kiting backward into a corner.
-      if (bestDist > actor.rangeWorld) {
+      if (bestDist > actor.rangeWorld && this.isMounted(actor)) moving = true;
+      else if (bestDist > actor.rangeWorld) {
         const moveSpd = def.role === 'fighter' || def.role === 'reaper' ? 3.9 : 3.5;
         const dirX = (target.x - actor.x) / bestDist;
         const dirZ = (target.z - actor.z) / bestDist;
         let sepX = 0;
         let sepZ = 0;
         for (const other of this.combatActors) {
-          if (!other.alive || other.uid === actor.uid) continue;
+          if (!other.alive || other.uid === actor.uid || this.isMounted(other)) continue;
           const ox = actor.x - other.x;
           const oz = actor.z - other.z;
           const od = Math.hypot(ox, oz);
@@ -5088,7 +5099,7 @@ export class TftGameEngine {
     }
 
     // Hard positional relaxation pass so melee champions and monsters never overlap
-    separateCombatActors(this.combatActors, { minX: -6.6, maxX: 6.6, minZ: -6.4, maxZ: 6.4 }, 2);
+    separateCombatActors(this.combatActors.filter((a) => !this.isMounted(a)), { minX: -6.6, maxX: 6.6, minZ: -6.4, maxZ: 6.4 }, 2);
 
     // Live HUD refresh for the selected unit's stack numbers.
     this.combatStatsTimer += dt;
@@ -5154,14 +5165,14 @@ export class TftGameEngine {
       const cardDmg = Math.max(1, Math.round([125, 190, 2000][starIdx] * apScale));
       const sideDmg = Math.max(1, Math.round([30, 45, 1000][starIdx] * apScale));
       dmg = this.applyDamage(attacker, target, cardDmg, 'magic', { isSkill: true });
-      this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `${dmg} (카드)`, spellKind: 'arrow_volley' });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_card', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5f87', text: `${dmg}` });
       const near = this.combatActors
         .filter((f) => f.alive && f.team !== attacker.team && f.uid !== target.uid)
         .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
         .slice(0, 2);
       for (const f of near) {
         const sd = this.applyDamage(attacker, f, sideDmg, 'magic', { isSkill: true });
-        this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#ffb347', text: `${sd}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_card', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#ffb347', text: `${sd}` });
       }
       this.refreshActorDerived(attacker);
     } else if (attacker.champId === 'DA_Jhin19') {
@@ -5190,7 +5201,7 @@ export class TftGameEngine {
           .slice(0, 2);
         this.applyDamage(attacker, target, lineDmg, 'magic', { isSkill: true });
         for (const f of extraFoes) this.applyDamage(attacker, f, lineDmg, 'magic', { isSkill: true });
-        this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff7bd5', text: `${Math.round(lineDmg)} (비트의 대가)`, spellKind: 'arcane_nova' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_beatline', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff7bd5', text: `${Math.round(lineDmg)}` });
       }
     }
 
@@ -5214,14 +5225,14 @@ export class TftGameEngine {
       // Patch 19.2: damage by stage.
       const lichDmg = Math.round([175, 175, 275, 375, 475, 575][Math.min(6, Math.max(1, stageNow)) - 1] + attacker.ap * 0.2);
       const ld = this.applyDamage(attacker, target, lichDmg, 'magic', { isSkill: true });
-      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: `${ld} (리치베인)` });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_lichbane', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: `${ld}` });
     }
     if (attacker.items.includes('DA_Artifact_HellfireHatchet') && target.alive) {
       this.applyDamage(attacker, target, attacker.maxHp * 0.03, 'physical', {});
     }
     if (attacker.items.includes('DA_Artifact_WitsEnd') && target.alive) {
       const wd = this.applyDamage(attacker, target, 45 + stageNow * 25 + attacker.ap * 0.1, 'magic', {});
-      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b48cff', text: `${wd} (마법사의 최후)` });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_witsend', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b48cff', text: `${wd}` });
     }
     if (attacker.items.includes('DA_Artifact_TitanicHydra')) {
       const titanic = attacker.maxHp * 0.02 + attacker.ad * 0.04;
@@ -5241,7 +5252,7 @@ export class TftGameEngine {
           .slice(0, 6);
         for (const f of targetsBolt) {
           this.applyDamage(attacker, f, boltDmg, 'magic', {});
-          this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#7fd7ff', text: '스태틱' });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_statikk', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#7fd7ff', text: `${Math.round(boltDmg)}` });
         }
       }
     }
@@ -5251,7 +5262,7 @@ export class TftGameEngine {
     if (attacker.items.includes('DA_Artifact_GamblersBlade') && Math.random() < 0.06) {
       if (attacker.team === 'player') {
         this.gold += 1;
-        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: attacker.x, toZ: attacker.z, color: '#ffd36b', text: '도박 +1G' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_gold', fromX: attacker.x, fromZ: attacker.z, toX: attacker.x, toZ: attacker.z, color: '#ffd36b', text: '+1' });
       }
     }
     this.refreshActorDerived(attacker);
@@ -5270,7 +5281,7 @@ export class TftGameEngine {
         const b = others[i];
         if (!b.alive) continue;
         const bd = this.applyDamage(attacker, b, rawDmg * pct, 'physical', {});
-        this.bridge?.onVfx({ kind: 'hit', fromX: target.x, fromZ: target.z, toX: b.x, toZ: b.z, color: '#ffd36b', text: `${bd}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_ricochet', fromX: target.x, fromZ: target.z, toX: b.x, toZ: b.z, color: '#ffd36b', text: `${bd}` });
       }
     }
 
@@ -5511,7 +5522,7 @@ export class TftGameEngine {
         const inc = Math.round(caster.maxHp * extra);
         caster.maxHp += inc;
         caster.hp += inc;
-        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ffd36b', text: `최대 체력 +${inc}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_growth', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ffd36b' });
       }
     }
 
@@ -5522,7 +5533,7 @@ export class TftGameEngine {
         for (const a of this.combatActors) {
           if (a.alive && a.team === caster.team) a.discoBuff = true;
         }
-        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff7bd5', text: '디스코 +125% 공속!' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_disco', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff7bd5' });
       }
     }
 
@@ -5680,7 +5691,7 @@ export class TftGameEngine {
       caster.z = Math.max(-6.2, Math.min(6.2, target.z + (ddz / dlen) * 0.95));
       caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
       caster.untargetableTimer = Math.max(caster.untargetableTimer, 0.35);
-      this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color: def.palette.glow, text: '돌진!', spellKind: 'shadow_strike' });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_dash', fromX, fromZ, toX: caster.x, toZ: caster.z, color: def.palette.glow });
     } else if (!isBespokeSpell && !isTwistedFate && rawArch === 'SELF_SHIELD_BUFF') {
       this.tempDurability(caster, 0.15, 2.5);
     }
@@ -6949,7 +6960,7 @@ export class TftGameEngine {
         this.refreshActorDerived(f);
       }
       this.refreshActorDerived(caster);
-      this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#c084fc', text: '내셔 남작의 노래 — 적 능력치 5% 흡수' });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_soul', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#c084fc' });
     }
 
     // Ionic Spark: enemies within 2 hexes that cast take 150% (Radiant 300%) of the mana spent as magic damage.
@@ -6958,7 +6969,7 @@ export class TftGameEngine {
       if (hexDistance({ col: wearer.col, row: wearer.row }, { col: caster.col, row: caster.row }) > 2) continue;
       const shock = Math.round(caster.maxMana * (wearer.items.includes('DA_IonicSparkRadiant') ? 3 : 1.5));
       const sd = this.applyDamage(wearer, caster, shock, 'magic', { isSkill: true });
-      this.bridge?.onVfx({ kind: 'spell', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd} (이온)` });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_ionic', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd}` });
     }
     this.healFromSpellDamage(caster, totalDealt);
     // Prodigy 5 team heal.
@@ -7058,7 +7069,7 @@ export class TftGameEngine {
     a.raged = true;
     a.hp = a.maxHp;
     this.tempBuff(a, 999, 1);
-    this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6036', text: '최후의 저항!' });
+    this.bridge?.onVfx({ kind: 'spell', champId: 'fx_rage', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6036' });
   }
 
   /** Jhin: violins join each attack, and the fourth is a finale. From the fourth round of four the violins stay. */
@@ -7234,13 +7245,13 @@ export class TftGameEngine {
     if (seconds > 0) (target.timedShields ??= []).push({ amt, left: seconds });
     if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += amt;
     this.bridge?.onVfx({
-      kind: 'heal',
+      kind: 'spell',
+      champId: 'fx_shield',
       fromX: source ? source.x : target.x,
       fromZ: source ? source.z : target.z,
       toX: target.x,
       toZ: target.z,
       color: '#7fd7ff',
-      text: label ? `${label} +${amt}` : `+${amt} 보호막`,
     });
     return amt;
   }
@@ -7285,7 +7296,7 @@ export class TftGameEngine {
     a.maxHp += bonus;
     a.hp += bonus;
     a.ccImmune = true;
-    this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffb347', text: `거인의 결의 +${bonus} 체력 · 저지 불가` });
+    this.bridge?.onVfx({ kind: 'spell', champId: 'fx_titan', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffb347' });
   }
 
   private applyStun(source: SimCombatActor | null, target: SimCombatActor, duration: number): boolean {
@@ -7294,7 +7305,7 @@ export class TftGameEngine {
     if (target.ccImmune || target.quicksilverTimer > 0 || target.edgeShieldTimer > 0) return false;
     target.stunTimer = Math.max(target.stunTimer, duration * (this.overtime ? 0.34 : 1));
     if (source && source.items.includes('DA_Artifact_HorizonFocus')) {
-      this.bridge?.onVfx({ kind: 'spell', fromX: source.x, fromZ: source.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '지평선의 초점' });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_horizon', fromX: source.x, fromZ: source.z, toX: target.x, toZ: target.z, color: '#ffd36b' });
       this.applyDamage(source, target, target.maxHp * 0.3, 'magic', { isSkill: true });
     }
     return true;
@@ -7307,7 +7318,7 @@ export class TftGameEngine {
     if (killer?.hero === 'Kennen') this.kennenStacks += 1;
     if (dead.team === 'player' && !this.isBot(dead) && this.statueDeaths < 3 && this.hasAugment('DA_Classical19_CombatAugment')) {
       this.statueDeaths += 1;
-      this.bridge?.onVfx({ kind: 'spell', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#cfd6e6', text: '조각상!' });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_statue', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#cfd6e6' });
       for (const f of this.combatActors) if (f.alive && f.team === 'enemy' && worldDistance(dead.x, dead.z, f.x, f.z) <= 2.4) this.applyStun(null, f, 2.5);
     }
     if (killer?.team === 'player' && dead.team === 'enemy') {
@@ -7373,12 +7384,15 @@ export class TftGameEngine {
       );
       if (targets.length > 0) {
         const each = dead.voidStored / targets.length;
-        this.bridge?.onVfx({ kind: 'spell', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#b58cff', text: `공허 폭발 ${Math.round(dead.voidStored)}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_void', fromX: dead.x, fromZ: dead.z, toX: dead.x, toZ: dead.z, color: '#b58cff' });
         // applyDamage requires a living attacker; briefly revive with lifesteal suppressed so the burst can resolve.
         dead.alive = true;
         const savedLifesteal = dead.lifesteal;
         dead.lifesteal = 0;
+        const numbers = this.showSpellNumbers;
+        this.showSpellNumbers = true;
         for (const f of targets) this.applyDamage(dead, f, each, 'magic', { isSkill: true });
+        this.showSpellNumbers = numbers;
         dead.lifesteal = savedLifesteal;
         dead.alive = false;
       }
@@ -7398,7 +7412,7 @@ export class TftGameEngine {
         w.manaRegen += 10;
         w.apPct += 0.4;
         this.refreshActorDerived(w);
-        this.bridge?.onVfx({ kind: 'spell', fromX: w.x, fromZ: w.z, toX: w.x, toZ: w.z, color: '#9f8cff', text: '서약 각성 +40% 주문력' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_power', fromX: w.x, fromZ: w.z, toX: w.x, toZ: w.z, color: '#9f8cff' });
       }
     }
     // Takedown participation for the killer's living allies (Cappa Juice, Seeker's Armguard, RFC, Akali Freestyle).
@@ -7517,7 +7531,7 @@ export class TftGameEngine {
         actor.adPct += bonus;
         actor.apPct += bonus;
         this.refreshActorDerived(actor);
-        this.bridge?.onVfx({ kind: 'spell', fromX: actor.x, fromZ: actor.z, toX: actor.x, toZ: actor.z, color: '#9ff8ff', text: '영감!' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_inspire', fromX: actor.x, fromZ: actor.z, toX: actor.x, toZ: actor.z, color: '#9ff8ff' });
       }
       if (actor.team === 'player') {
         this.collabInspirationRewardCounter += 1;
@@ -7609,7 +7623,7 @@ export class TftGameEngine {
       target.baseMr += 1;
       if (target.mogulStacks === 35 && target.team === 'player') {
         this.gold += 1;
-        this.bridge?.onVfx({ kind: 'hit', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '거물의 갑옷 완성 +1G' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_gold', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '+1' });
       }
     }
     // Titans Resolve stacks when taking damage too.
@@ -7725,7 +7739,7 @@ export class TftGameEngine {
         attacker.baseAd += steal;
         this.refreshActorDerived(target);
         this.refreshActorDerived(attacker);
-        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: '고스족: 공격력 8% 흡수' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_goth', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff' });
       }
       if (attacker.team === 'player' && damageType === 'physical' && !this.carveExtraGiven && this.augments.some((a) => a.id === 'DA_CarveAPath')) {
         this.carvePhysicalDealt += dealt;
@@ -7748,10 +7762,13 @@ export class TftGameEngine {
         for (const f of this.combatActors) {
           if (!f.alive || f.team === target.team) continue;
           if (hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 2) {
+            const numbers = this.showSpellNumbers;
+            this.showSpellNumbers = true;
             this.applyDamage(target, f, dmgVal, 'magic', { isSkill: true });
+            this.showSpellNumbers = numbers;
           }
         }
-        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#7fd7ff', text: `전기 충전 ${Math.round(dmgVal)}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_electro', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#7fd7ff' });
       }
     }
 
@@ -7838,7 +7855,7 @@ export class TftGameEngine {
         target.invulnTimer = Math.max(target.invulnTimer, 3);
         target.stunTimer = 0;
         target.delayedDmg = 0;
-        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '존야의 역설' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_zhonya', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b' });
       }
       // Plot Armor: below 50% HP, gain 40 Armor/MR for the rest of combat instead of 10.
       if (target.hasPlotArmor && !target.plotArmorTriggered && ratio <= 0.5) {
@@ -7861,7 +7878,7 @@ export class TftGameEngine {
         target.rellMounted = true;
         target.maxMana = Math.max(10, target.maxMana - 45);
         target.rellHealLeft = Math.max(0, target.maxHp - target.hp);
-        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '비트의 대가 — 체력 회복 · 최대 마나 -45' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_mount', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b' });
       }
     }
 
@@ -7870,16 +7887,16 @@ export class TftGameEngine {
       target.hp = 0;
       if (attacker.team === 'player' && Math.random() < 0.25) {
         this.gold += 1;
-        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '처형 +1G' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_gold', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '+1' });
       } else {
-        this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
       }
     }
 
     // Evelynn executes below 12% health once the duo's crit chance has reached 100%.
     if (target.alive && target.hp > 0 && attacker.champId === 'DA_Evelynn19' && attacker.team === 'player' && attacker.critChance >= 1 && target.hp < target.maxHp * 0.12 && this.hasAugment('DA_19_HundredPercentChanceOfSlay')) {
       target.hp = 0;
-      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
     }
 
     // Pentakill execution: enemies at 10% HP or less are executed (2/3/4 times per combat).
@@ -7890,13 +7907,15 @@ export class TftGameEngine {
         if (target.hp > 0 && target.hp / Math.max(1, target.maxHp) <= 0.1 && this.teamExecutions[attacker.team] < limit) {
           target.hp = 0;
           this.teamExecutions[attacker.team] += 1;
-          this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
         }
       }
     }
 
     // Ludens Tempest: on kill, overkill damage + 130 splashes to the 2 nearest enemies.
-    if (target.alive && target.hp <= 0 && attacker.items.includes('DA_Artifact_LudensTempest')) {
+    // Once per victim: two dying neighbours would otherwise splash each other forever.
+    if (target.alive && target.hp <= 0 && !target.ludenSpent && attacker.items.includes('DA_Artifact_LudensTempest')) {
+      target.ludenSpent = true;
       const ludenDmg = overkill + 130;
       const near = this.combatActors
         .filter((a) => a.alive && a.team !== attacker.team && a.uid !== target.uid)
@@ -7904,7 +7923,7 @@ export class TftGameEngine {
         .slice(0, 2);
       for (const f of near) {
         this.applyDamage(attacker, f, ludenDmg, 'magic', {});
-        this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: f.x, toZ: f.z, color: '#7fb6ff', text: `${ludenDmg} (루덴)` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_luden', fromX: target.x, fromZ: target.z, toX: f.x, toZ: f.z, color: '#7fb6ff', text: `${Math.round(ludenDmg)}` });
       }
     }
 
@@ -8375,6 +8394,11 @@ export class TftGameEngine {
     );
     this.updateQuestProgress({ won: playerWon, activeTraits: playerActiveTraits });
     this.bridge?.onTacticianEmote(playerWon ? 'victory' : 'defeat');
+    const strike = playerWon ? damageToOpponent : hpLost;
+    if (strike > 0 && !(isPvE && playerWon)) {
+      const winners = this.combatActors.filter((a) => a.alive && a.team === (playerWon ? 'player' : 'enemy'));
+      this.bridge?.onRoundMissiles?.(winners.map((a) => ({ x: a.x, z: a.z })), playerWon, strike);
+    }
 
     this.phase = 'resolution';
     this.resolutionTimer = 2.0;
@@ -8882,7 +8906,7 @@ export class TftGameEngine {
     bot.traits = [];
     bot.heroWaiting = true;
     this.combatActors.push(bot);
-    this.bridge?.onVfx({ kind: 'spell', fromX: bot.x, fromZ: bot.z, toX: bot.x, toZ: bot.z, color: '#9ec0db', text: '훈련 봇' });
+    this.bridge?.onVfx({ kind: 'spell', champId: 'fx_summon', fromX: bot.x, fromZ: bot.z, toX: bot.x, toZ: bot.z, color: '#9ec0db' });
     return bot;
   }
 
@@ -9103,7 +9127,7 @@ export class TftGameEngine {
       if (!a) continue;
       a.hero = hero;
       if (a.maxMana < 10) a.maxMana = 70;
-      this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452', text: `영웅 ${CHAMPIONS[a.champId].name}` });
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_hero', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452' });
       if (hero === 'Annie') {
         const tibbers = strongest('DA_Tibbers19');
         a.apPct += 0.3;
@@ -9146,7 +9170,7 @@ export class TftGameEngine {
     caster.z = Math.max(-6.2, Math.min(6.2, target.z + (dz / len) * 0.9));
     caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
     this.lockedTargetUid.set(caster.uid, target.uid);
-    this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color, spellKind: 'shadow_strike' });
+    this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color, champId: 'fx_dash' });
   }
 
   /** The hero-form skills. Numbers are approximations of the augment text. */
@@ -9155,8 +9179,8 @@ export class TftGameEngine {
     const ap = caster.ap / 100;
     const living = () => foes.filter((f) => f.alive);
     const weakest = () => living().sort((a, b) => a.hp - b.hp)[0];
-    const hit = (f: SimCombatActor, amount: number, type: 'physical' | 'magic' | 'true', color: string): number => {
-      this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: f.x, toZ: f.z, color });
+    const hit = (f: SimCombatActor, amount: number, type: 'physical' | 'magic' | 'true', color: string, part?: string): number => {
+      this.bridge?.onVfx({ kind: 'spell', champId: `hero_${caster.hero}`, part, fromX: caster.x, fromZ: caster.z, toX: f.x, toZ: f.z, color });
       return this.applyDamage(caster, f, Math.max(1, Math.round(amount)), type, { isSkill: true });
     };
     const near = (p: SimCombatActor, radius: number) => living().filter((f) => worldDistance(p.x, p.z, f.x, f.z) <= radius);
@@ -9178,7 +9202,7 @@ export class TftGameEngine {
         const f = weakest() ?? target;
         this.dashNextTo(caster, f, '#8be9ff');
         for (const foe of near(f, 1.8)) total += hit(foe, [180, 270, 430][i] * ap, 'magic', '#8be9ff');
-        if (f.alive && this.kennenStacks > 0) total += hit(f, this.kennenStacks * 15, 'true', '#ffffff');
+        if (f.alive && this.kennenStacks > 0) total += hit(f, this.kennenStacks * 15, 'true', '#ffffff', 'bolt');
         break;
       }
       case 'Lillia': {
@@ -9203,9 +9227,8 @@ export class TftGameEngine {
         break;
       case 'Sett': {
         total += hit(target, caster.ad * 3, 'physical', '#ff5f87');
-        if (target.alive && target.hp <= target.maxHp * 0.25) total += hit(target, target.hp + target.shield + 9999, 'true', '#ffd36b');
+        if (target.alive && target.hp <= target.maxHp * 0.25) total += hit(target, target.hp + target.shield + 9999, 'true', '#ffd36b', 'execute');
         if (!target.alive) {
-          this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '펀치라인!' });
           const dx = target.x - caster.x;
           const dz = target.z - caster.z;
           const len = Math.hypot(dx, dz) || 1;
@@ -9235,7 +9258,7 @@ export class TftGameEngine {
           a.maxHp += [300, 500, 800][si];
           a.hp += [300, 500, 800][si];
           this.tempBuff(a, 6, 2, 1, true);
-          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6b3d', text: '분노!' });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_rage', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6b3d' });
         }
       }
       if (a.champId === 'DA_DrMundo19' && !a.mundoUp && a.maxHp >= 3000) {
@@ -9243,7 +9266,7 @@ export class TftGameEngine {
         const bonus = Math.round(a.maxHp * (si >= 2 ? 3 : 0.25));
         a.maxHp += bonus;
         a.hp += bonus;
-        this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7bd88f', text: `넘치는 기운 +${bonus}` });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_growth', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7bd88f' });
       }
       if (a.raged && a.champId === 'DA_Olaf19') this.dealRawDamage(a, a.maxHp * 0.22 * dt);
       if (a.champId === 'DA_Kennen19' && !a.hero && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) {
@@ -9261,7 +9284,7 @@ export class TftGameEngine {
         a.hp += bonus;
         a.baseAs *= a.star >= 3 ? 3.5 : 2.5;
         this.refreshActorDerived(a);
-        this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#66e3ff', text: '용 형상' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_dragon', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#66e3ff' });
       }
       if (a.ekkoRewind) {
         // Ekko rewinds 35% of the damage taken over 4 seconds.
@@ -9275,7 +9298,7 @@ export class TftGameEngine {
   private tickHeroForms(dt: number): void {
     for (const a of this.combatActors) {
       if (!a.alive || !a.hero) continue;
-      if (a.hero === 'Annie' && a.untargetableTimer > 100) {
+      if (this.isMounted(a)) {
         const mount = this.combatActors.find((o) => o.alive && o.team === a.team && o.champId === 'DA_Tibbers19' && !this.isBot(o));
         if (mount) {
           a.x = mount.x;
@@ -9283,7 +9306,7 @@ export class TftGameEngine {
         } else a.untargetableTimer = 0;
       } else if (a.hero === 'Lillia' && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) {
         const power = (12 + 3 * Math.floor(this.combatElapsed)) * (a.ap / 100) * (a.star >= 3 ? 2.2 : a.star === 2 ? 1.5 : 1);
-        this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#d96bff' });
+        this.bridge?.onVfx({ kind: 'spell', champId: 'hero_Lillia', part: 'tick', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#d96bff' });
         for (const f of this.combatActors) {
           if (f.alive && f.team !== a.team && worldDistance(a.x, a.z, f.x, f.z) <= 2.4) this.applyDamage(a, f, power, 'magic', { isSkill: true, dotTick: true });
         }

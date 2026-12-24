@@ -1338,6 +1338,21 @@ export class SkillFx {
     });
   }
 
+  /** Damage to the losing player: small flame darts from every survivor, then one big one from the winner. */
+  public roundMissiles(from: P[], winner: P, target: P, damage: number, hit: (total: number, last: boolean) => void): void {
+    const darts = Math.min(from.length, Math.max(0, damage - 1));
+    for (let i = 0; i < darts; i++) {
+      this.after(i * 0.08, () => this.streak(from[i], target, '#ff7a1e', {
+        head: 'shard', headColor: '#fff0c0', size: 0.7, width: 0.24, time: 0.45, tail: 0.4, lift: 0.8,
+        land: () => { this.burst(target, '#ffffff', 1.2, 0.16); hit(i + 1, false); },
+      }));
+    }
+    this.after(0.3 + darts * 0.04, () => this.streak(winner, target, '#ff4a12', {
+      head: 'shard', headColor: '#ffe2a0', size: 1.6, width: 0.75, time: 0.95, tail: 0.35, lift: 0.6,
+      land: () => { this.explosion(target, '#ff5a1a', '#fff0c0', 1.7); hit(damage, true); },
+    }));
+  }
+
   /** Black and yellow warning tape around a flashing disc. */
   public hazard(p: P, radius: number, seconds: number): void {
     this.decal('hazard', p, '#ffffff', radius, seconds);
@@ -1505,9 +1520,9 @@ export const LOOKS: Record<string, Look> = {
       f.explosion(c.to, '#ff5a9a', '#ffe9a8', 1.6);
       f.rise(c.from, '#ffcf5a', 'note', 5, 1.2);
     } else {
-      f.bolt(c.from, c.to, '#ffb347', { width: 0.32, length: 1.6, impact: 1.3 });
-      f.beam(c.from, c.to, '#ff9a3a', 0.12, 0.22);
-      f.rise(c.to, '#ff6fb8', 'note', 2, 0.7);
+      f.streak(c.from, c.to, '#f08a1e', { head: 'shard', headColor: '#ffd04a', size: 0.75, width: 0.4, time: 0.13, tail: 0.9, lift: 0.05,
+        land: () => { f.burst(c.to, '#ffa52e', 1.8, 0.28); f.impact(c.to, '#ffe0a0', 1.3); } });
+      f.rise(c.to, '#ff6fb8', 'note', 3, 0.9);
     }
   },
   DA_Aphelios19: (f, c) => {
@@ -1748,9 +1763,13 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Graves19: (f, c) => {
     const r = face(c);
-    f.cone(c.from, r, '#ff8a2e', 3.4, 0.24);
-    f.burst(toward(c.from, c.to, 0.9), '#4fb0ff', 1.1, 0.14);
-    for (let i = -2; i <= 2; i++) f.bolt(c.from, around(c.from, 3.4, r + i * 0.18), '#ffd98a', { width: 0.18, impact: 0.45 });
+    f.cone(c.from, r, '#ff8a2e', 3.6, 0.36);
+    f.burst(toward(c.from, c.to, 0.9), '#4fb0ff', 1.6, 0.2);
+    f.burst(toward(c.from, c.to, 1.1), '#fff0b0', 1.1, 0.14);
+    for (let i = -2; i <= 2; i++) {
+      const end = around(c.from, 3.4, r + i * 0.18);
+      f.streak(c.from, end, '#ff8a1e', { head: 'shard', headColor: '#ffd04a', size: 0.55, width: 0.24, time: 0.16, tail: 0.7, lift: 0.05, land: () => f.impact(end, '#ff9a3a', 0.7) });
+    }
     f.dust(toward(c.from, c.to, 0.8), '#cfc4b4', 3, 0.6, 0.4);
   },
   DA_Kayle19: (f, c) => {
@@ -1927,8 +1946,9 @@ export const LOOKS: Record<string, Look> = {
     f.dust(c.from, '#4a6ae0', 4, 1.1, 0.5);
     f.brush(c.from, '#2fc8b8', 1.6, 0.4, -1, 0.7);
     // Orange splinters fly out behind the target.
-    f.scatter(c.to, 'shard', '#ff7a2e', 9, 2.2, 0.75, 0.32);
-    f.burst(c.to, '#3f8aff', 1.3);
+    f.scatter(c.to, 'shard', '#ff7a2e', 11, 2.5, 0.75, 0.45);
+    f.burst(c.to, '#3f8aff', 1.9, 0.3);
+    f.impact(c.to, '#d8ecff', 1.2);
     f.rise(c.from, '#4fe88a', 'glow', 4, 0.9);
   },
   DA_Evelynn19: (f, c) => {
@@ -1943,7 +1963,7 @@ export const LOOKS: Record<string, Look> = {
     f.bubble(c.from, '#cdc24a', 1.6, 0.8);
     f.missile(c.from, c.to, '#e8d27a', {
       size: 1.1, arc: 0, time: c.flight || 0.17, fromY: 0.7, toY: 0.7,
-      land: () => { for (let i = 0; i < 3; i++) f.after(i * 0.03, () => f.drop(around(c.to, 0.45, i * 2.1), '#c8c4b8', 'shard', 1.6 - i * 0.3, () => undefined, 0.03)); f.impact(c.to, '#e8c85a', 1.2); f.dust(c.to, '#cdbf8a', 5, 1.1); },
+      land: () => { for (let i = 0; i < 3; i++) f.after(i * 0.03, () => f.drop(around(c.to, 0.45, i * 2.1), '#c8c4b8', 'shard', 1.6 - i * 0.3, () => undefined, 0.03)); f.burst(c.to, '#ffe07a', 1.7, 0.28); f.impact(c.to, '#e8c85a', 1.6); f.dust(c.to, '#cdbf8a', 7, 1.4); },
     });
   },
   DA_Kaisa19: (f, c) => {
@@ -1977,13 +1997,14 @@ export const LOOKS: Record<string, Look> = {
     f.bloom(c.to, '#e0a01a', 2.4, Math.min(0.5, c.seconds + 0.12), '#ffe84a');
   },
   DA_Senna19: (f, c) => {
-    f.beam(c.from, c.to, '#e8eef2', 0.4, 0.22);
+    f.beam(c.from, c.to, '#e8eef2', 0.55, 0.32);
     if (c.part === 'marked') {
       f.brush(c.to, '#ff7a2e', 1.8, 0.4, 0.7, 0.8);
       f.explosion(c.to, '#ff4a2a', '#ffd08a', 1.8);
     } else {
-      f.impact(c.to, '#dfe8ee', 1.2);
-      f.dust(c.to, '#c0c4cc', 4, 0.9);
+      f.burst(c.to, '#eef4f8', 1.7, 0.28);
+      f.impact(c.to, '#dfe8ee', 1.5);
+      f.dust(c.to, '#c0c4cc', 6, 1.1);
       f.brush(c.to, '#e0563a', 0.8, 1.6, 1.5, 0.2);
     }
   },
@@ -2048,9 +2069,9 @@ export const LOOKS: Record<string, Look> = {
   DA_Camille19: (f, c) => {
     // Violet and blue facets open like a fan in front of the kick.
     const r = face(c);
-    f.slash(c.from, r, '#5a3ae8', 2.7, 0.12, 0.34);
-    f.slash(c.from, r, '#2fc0e8', 2.1, 0.12, 0.3);
-    for (let i = -2; i <= 2; i++) f.missile(c.from, around(c.from, 2.6, r + i * 0.3), i % 2 ? '#4a8af5' : '#7a3ae8', { body: 'shard', size: 1.1, arc: 0.2, time: 0.22, trail: false, land: () => undefined });
+    f.slash(c.from, r, '#5a3ae8', 3, 0.12, 0.5);
+    f.slash(c.from, r, '#2fc0e8', 2.4, 0.12, 0.44);
+    for (let i = -2; i <= 2; i++) f.missile(c.from, around(c.from, 2.6, r + i * 0.3), i % 2 ? '#4a8af5' : '#7a3ae8', { body: 'shard', size: 1.4, arc: 0.2, time: 0.34, trail: false, land: () => undefined });
     f.impact(c.to, '#7fd8ff', 1.1);
   },
   DA_Elise19: (f, c) => {
@@ -2085,8 +2106,10 @@ export const LOOKS: Record<string, Look> = {
       f.rise(c.from, c.hit % 2 ? '#5fd8ff' : '#7dff4a', 'star', 4, 1.1);
       return;
     }
-    f.burst(c.to, '#c04df5', 1.7);
-    f.impact(c.to, '#5fd8ff', 1);
+    f.burst(c.to, '#c04df5', 2.2, 0.34);
+    f.decal('splat', c.to, '#b04df0', 1.4, 0.7);
+    f.impact(c.to, '#5fd8ff', 1.5);
+    f.scatter(c.to, 'star', '#7dff4a', 4, 1.4, 0.5, 0.45);
   },
   DA_Illaoi19: (f, c) => {
     // Gold: coins jump out where the tentacle lands.
@@ -2144,8 +2167,9 @@ export const LOOKS: Record<string, Look> = {
   DA_Lillia19: (f, c) => {
     f.slash(c.to, face(c), '#b08af0', 1.7, 1, 0.28);
     f.missile(c.from, c.to, '#d8b0ff', { body: 'rock', size: 0.7, arc: 2, time: 0.12, fromY: 2.4, toY: 0.5, trail: false, land: () => undefined });
-    f.scatter(c.to, 'shard', '#ff9a3a', 8, 1.6, 0.35, 0.4);
-    f.slam(c.to, '#b06af0', 1.8, '#e8d4ff');
+    f.scatter(c.to, 'shard', '#ff9a3a', 10, 1.9, 0.45, 0.5);
+    f.burst(c.to, '#d8a8ff', 1.8, 0.3);
+    f.slam(c.to, '#b06af0', 2.2, '#e8d4ff');
   },
   DA_Lucian19: (f, c) => {
     const end = toward(c.from, c.to, dist(c.from, c.to) + 0.4);
@@ -2158,9 +2182,10 @@ export const LOOKS: Record<string, Look> = {
       f.scatter(c.to, 'shard', '#2fe8f0', 6, 1.6, 0.8, 0.4);
       f.rise(c.to, '#8dff3a', 'star', 4, 1);
     } else {
-      f.missile(c.from, c.to, '#ff8be6', { size: 0.7, arc: 0.8, time: 0.2 });
-      f.burst(c.to, '#d8ff1f', 2, 0.35);
-      f.scatter(c.to, 'star', '#e8ff3a', 5, 1.4, 0.5, 0.45);
+      f.missile(c.from, c.to, '#ff8be6', { size: 1, arc: 0.8, time: 0.2 });
+      f.burst(c.to, '#d8ff1f', 2.5, 0.45);
+      f.ring(c.to, '#b8ff2f', 2.2, 0.4);
+      f.scatter(c.to, 'star', '#e8ff3a', 7, 1.8, 0.6, 0.5);
     }
   },
   DA_Lux19: (f, c) => {
@@ -2187,9 +2212,11 @@ export const LOOKS: Record<string, Look> = {
     f.streak(c.from, c.to, col, { headColor: '#ffe4ff', size: 0.75, width: 0.6, time: c.flight, tail: 0.6, lift: 4.2, out: 1.2, outAngle: (c.hit - 1) * 1.2, land: () => { f.impact(c.to, col, 1.2); f.ring(c.to, col, 1.2, 0.35); f.dust(c.to, '#d89af0', 4, 0.9, 0.6); } });
   },
   DA_Olaf19: (f, c) => {
-    f.slash(c.to, face(c), '#ff5a2a', 1.9, 0.9);
-    f.burst(c.to, '#ff8a3a', 1.6);
-    f.rise(c.from, '#ff6036', 'glow', 5, 1);
+    f.slash(c.to, face(c), '#ff5a2a', 2.5, 0.9, 0.34);
+    f.slash(c.to, face(c), '#ffc04a', 1.9, -0.7, 0.28);
+    f.burst(c.to, '#ff8a3a', 2.1, 0.3);
+    f.impact(c.to, '#ffe0a0', 1.2);
+    f.rise(c.from, '#ff6036', 'glow', 7, 1.1);
   },
   DA_Qiyana19: (f, c) => {
     // The blade colour changes every second: a clear wall of water, ember or leaf rolls through the line.
@@ -2205,7 +2232,7 @@ export const LOOKS: Record<string, Look> = {
       f.dust(c.to, '#5a3a6a', 1, 0.6, 0.8);
       return;
     }
-    f.streak(c.from, c.to, '#d8468a', { headColor: '#ffc0dc', size: 0.6, width: 0.3, time: 0.22, tail: 0.7, lift: 0.8, land: () => { f.dust(c.to, '#4a2f5a', 6, 1.1, 1); f.impact(c.to, '#e0569a', 1); } });
+    f.streak(c.from, c.to, '#d8468a', { headColor: '#ffc0dc', size: 0.95, width: 0.45, time: 0.22, tail: 0.7, lift: 0.8, land: () => { f.burst(c.to, '#e0569a', 1.6, 0.3); f.dust(c.to, '#4a2f5a', 8, 1.3, 1); f.impact(c.to, '#e0569a', 1.4); } });
   },
   DA_Renekton19: (f, c) => {
     // The yellow surfboard goes round him in a gust of blue-white wind.
@@ -2239,7 +2266,7 @@ export const LOOKS: Record<string, Look> = {
     if (big) f.quake(0.2);
   },
   DA_TwistedFate19: (f, c) => ['#e8323a', '#3a7af5', '#ffc21a', '#e8323a', '#3a7af5'].forEach((col, i) => {
-    f.after(i * 0.05, () => f.hover(around(c.from, 1.1, face(c) + (i - 2) * 0.55), col, 'card', 0.8, 0.9, 2.2));
+    f.after(i * 0.05, () => f.hover(around(c.from, 1.1, face(c) + (i - 2) * 0.55), col, 'card', 1.1, 1.1, 2.3));
   }),
   DA_Varus19: (f, c) => {
     // Dark red arrows stay stuck in a brown stain on the floor.
@@ -2313,4 +2340,125 @@ export const LOOKS: Record<string, Look> = {
     f.rise(c.to, '#ffb0c8', 'note', 3, 1.1);
     f.dust(c.to, '#7a5a8a', 4, 1.3, 0.7);
   },
+
+  // ---- Hero augments: the champion's changed skill ----
+  hero_Annie: (f, c) => {
+    // From Tibbers' back: a wall of orange fire closes round the target.
+    f.streak(c.from, c.to, '#ff7a2e', { headColor: '#ffe6a0', size: 0.9, width: 0.45, time: 0.16, tail: 0.6, fromY: 2.2, lift: 0.4,
+      land: () => { f.explosion(c.to, '#ff5a1e', '#ffd98a', 1.5); f.brush(c.to, '#ff8a4a', 2.2, 0.5, 0.9, 0.5); f.rise(c.to, '#ffb04a', 'glow', 5, 1.2); } });
+  },
+  hero_Elise: (f, c) => {
+    // The spider pounces in a pale silver-blue arc; the bite is a white four-pointed flash in violet smoke.
+    f.slash(c.to, face(c), '#bfe0ff', 2.2, 0.9, 0.3, 1.5);
+    f.slash(c.to, face(c), '#ffffff', 1.6, -0.6, 0.22, 1.2);
+    f.hover(c.to, '#ffffff', 'star', 1.5, 0.32, 1.2);
+    f.burst(c.to, '#8a3ad0', 1.9, 0.32);
+    f.dust(c.to, '#5a1f8a', 9, 1.1, 0.6);
+    f.impact(c.to, '#e8c8ff', 1.4);
+    f.rise(c.from, '#7dff5a', 'glow', 3, 0.9);
+  },
+  hero_Kennen: (f, c) => {
+    if (c.part === 'bolt') {
+      f.pillar(c.to, '#d8fbff', 0.35, 7, 0.3);
+      f.burst(c.to, '#ffffff', 1.6, 0.2);
+      return;
+    }
+    // A white-cyan ring of current stands around the target and strikes inwards.
+    f.brush(c.to, '#2fd0f0', 1.7, 0.75, 1.4, 0.25);
+    f.brush(c.to, '#ffffff', 1.4, 0.65, -1.2, 0.4);
+    f.ring(c.to, '#5fe8f5', 1.8, 0.5);
+    for (let i = 0; i < 5; i++) f.after(i * 0.07, () => f.lightning(around(c.to, 1.25, i * 1.26), c.to, i % 2 ? '#ffffff' : '#4fd0ff', 0.2));
+    f.impact(c.to, '#a8f4ff', 1.1);
+  },
+  hero_Lillia: (f, c) => {
+    if (c.part === 'tick') {
+      f.ring(c.from, '#ff2f5a', 2.4, 0.4);
+      f.brush(c.from, '#ff6fb8', 1.5, 0.45, 0.8, 0.3);
+      return;
+    }
+    // A red circle marks the spot, then crimson petals burst open around an orange heart.
+    f.ring(c.to, '#ff1f2e', 2.4, 0.3);
+    f.after(0.14, () => { f.bloom(c.to, '#c4143a', 2.3, 0.5, '#ff9a3a'); f.scatter(c.to, 'shard', '#ff5a9a', 5, 1.6, 0.35, 0.4); });
+  },
+  hero_Olaf: (f, c) => {
+    // The burning axe comes down out of the sky on its target.
+    for (let i = 0; i < 3; i++) f.after(i * 0.04, () => f.spin({ x: c.to.x, z: c.to.z }, i ? '#ff7a1e' : '#ffd05a', 1.1 - i * 0.2, 2, 0.24, 3.4 - i));
+    f.pillar(c.to, '#ff8a2a', 0.55, 7, 0.32);
+    f.drop(c.to, '#ff8a2a', 'shard', 2.6, () => {
+      f.explosion(c.to, '#ff6a1a', '#ffe09a', 1.7);
+      f.brush(c.to, '#ff7a1e', 1.5, 0.45, 0.9, 0.3);
+      f.slash(c.to, face(c), '#ffb02e', 1.9, 0.9, 0.25);
+      f.rise(c.to, '#ff9a3a', 'glow', 6, 0.9);
+    }, 0.24);
+  },
+  hero_Renekton: (f, c) => {
+    // The yellow swim ring swings through everyone around him.
+    f.brush(c.from, '#ffd81a', 2.5, 0.4, 1.3, 1);
+    f.brush(c.from, '#6fd83a', 2.2, 0.35, 1.2, 0.7);
+    f.burst(c.to, '#ffd81a', 1.7, 0.25);
+    f.scatter(c.to, 'star', '#fff0a0', 3, 1, 0.4, 0.35);
+  },
+  hero_Sett: (f, c) => {
+    const r = face(c);
+    if (c.part === 'execute') {
+      // Punch Line: a black and red cross tears open before the target is sent flying.
+      for (let i = 0; i < 4; i++) {
+        const a = r + Math.PI / 4 + (i * Math.PI) / 2;
+        f.ray(c.to, a, '#2a0a0a', 2.9, 0.95, 0.4, 0.9);
+        f.ray(c.to, a, i % 2 ? '#ff5a1a' : '#c41a1a', 2.6, 0.5, 0.35, 1);
+      }
+      f.burst(c.to, '#ffc24a', 1.8, 0.28);
+      f.quake(0.35);
+      return;
+    }
+    // The blow lands and a fan of burning shards flies out behind the target.
+    f.explosion(c.to, '#ff7a1e', '#fff0c0', 1);
+    for (let i = -4; i <= 4; i++) {
+      const end = around(c.to, rand(2.4, 3.6), r + i * 0.2);
+      f.missile(c.to, end, i % 2 ? '#ff8a2a' : '#ffb04a', { body: 'shard', size: rand(0.7, 1.1), arc: rand(0.6, 1.3), time: rand(0.32, 0.5), toY: rand(0.4, 1.8), land: () => undefined });
+    }
+    f.dust(c.to, '#5a4a40', 4, 0.8);
+  },
+
+  // ---- Creatures that cast ----
+  pve_voidspawn: (f, c) => f.streak(c.from, c.to, '#8a3ad8', { headColor: '#e8b8ff', size: 0.7, width: 0.35, time: 0.2, tail: 0.6, lift: 0.5, land: () => { f.burst(c.to, '#a85aff', 1.5); f.dust(c.to, '#3a1a5a', 4, 0.9); } }),
+  summon_infernal_idol: (f, c) => { f.streak(c.from, c.to, '#ff5a1e', { headColor: '#ffe0a0', size: 0.8, width: 0.4, time: 0.2, tail: 0.6, lift: 0.6, land: () => f.explosion(c.to, '#ff5a1e', '#ffd98a', 1.4) }); f.rise(c.from, '#ff8a3a', 'glow', 4, 1); },
+
+  // ---- Items, traits and transformations ----
+  fx_gold: (f, c) => { f.rise(c.to, '#ffffff', 'coin', 3, 0.5, 0.7); f.glow(c.to, '#ffcf4a', 1, 0.25); },
+  fx_power: (f, c) => { f.rise(c.to, '#8f7bff', 'glow', 5, 0.7, 0.8); f.ring(c.to, '#7a6aff', 1, 0.45, true); },
+  fx_shield: (f, c) => { f.ring(c.to, '#bfe8ff', 1, 0.3); },
+  fx_kda: (f, c) => { f.brush(c.to, '#ff2f9a', 1.4, 0.6, 1.2, 0.3); f.rise(c.to, '#ff8ad0', 'star', 5, 0.9); f.pillar(c.to, '#ff5ab8', 0.7, 4, 0.5); },
+  fx_soul: (f, c) => { f.dust(c.to, '#4a2f7a', 5, 1.1, 0.8); f.ring(c.to, '#a86bff', 1.8, 0.5, true); f.rise(c.to, '#c79bff', 'glow', 5, 0.9); },
+  fx_feat: (f, c) => { f.rise(c.to, '#5fd0ff', 'note', 5, 0.9); f.ring(c.to, '#7fd7ff', 1.3, 0.4); },
+  fx_ascend: (f, c) => { f.pillar(c.to, '#ffe08a', 0.9, 7, 0.8); f.brush(c.to, '#ffd04a', 1.6, 0.7, 1.2, 0.2); f.rise(c.to, '#fff0b0', 'star', 7, 1); },
+  fx_spotlight: (f, c) => f.spotlight(c.to, '#ffe08a', 1, 0.9),
+  fx_inspire: (f, c) => { f.rise(c.to, '#7ff0ff', 'star', 4, 0.8); f.ring(c.to, '#7ff0ff', 1.1, 0.4); },
+  fx_card: (f, c) => {
+    const col = ['#e8323a', '#3a7af5', '#ffc21a'][Math.floor(Math.random() * 3)];
+    f.streak(c.from, c.to, col, { head: 'card', headColor: col, size: 0.75, width: 0.22, time: 0.2, tail: 0.6, lift: 0.2, land: () => { f.burst(c.to, col, 1.2); f.impact(c.to, '#fff0c0', 0.6); } });
+  },
+  fx_beatline: (f, c) => { f.band(c.from, face(c), 1.5, 5.5, 0.4); f.impact(c.to, '#ffb347', 1.2); f.rise(c.to, '#ffd98a', 'note', 3, 0.8); },
+  fx_mount: (f, c) => { f.pillar(c.to, '#ffcf6a', 1.1, 5, 0.7); f.brush(c.to, '#ffb347', 1.9, 0.6, 1.2, 0.3); f.dust(c.to, '#cfc4b4', 6, 1.4); },
+  fx_statikk: (f, c) => { f.lightning(c.from, c.to, '#5fc8ff', 0.26); f.impact(c.to, '#dff6ff', 0.6); },
+  fx_ionic: (f, c) => { f.lightning({ x: c.to.x, z: c.to.z - 0.3 }, c.to, '#7a9aff', 0.25); f.beam(c.from, c.to, '#6fb8ff', 0.12, 0.2); f.burst(c.to, '#8fd0ff', 1.1); },
+  fx_electro: (f, c) => { for (let i = 0; i < 7; i++) f.lightning(c.to, around(c.to, 2.6, i * 0.9), i % 2 ? '#7fe0ff' : '#ffffff', 0.28); f.ring(c.to, '#7fd7ff', 2.8, 0.35); },
+  fx_luden: (f, c) => f.streak(c.from, c.to, '#4f8aff', { headColor: '#dfeaff', size: 0.5, width: 0.25, time: 0.22, tail: 0.6, lift: 0.7, land: () => f.burst(c.to, '#6fa0ff', 1.3) }),
+  fx_ricochet: (f, c) => f.bolt(c.from, c.to, '#ffcf5a', { width: 0.16, impact: 0.7 }),
+  fx_lichbane: (f, c) => { f.slash(c.to, face(c), '#8f7bff', 1.4, 0.7, 0.22); f.burst(c.to, '#b58cff', 1.3); },
+  fx_witsend: (f, c) => f.glow(c.to, '#a86bff', 0.8, 0.18),
+  fx_goth: (f, c) => { f.drain(c.from, c.to, '#8a3ad0', 0.5); },
+  fx_execute: (f, c) => { for (const o of [0.8, -0.8]) f.slash(c.to, face(c), '#e0202a', 1.8, o, 0.3); f.dust(c.to, '#3a0a10', 4, 0.8); },
+  fx_horizon: (f, c) => { f.pillar(c.to, '#ffd86a', 0.5, 7, 0.35); f.burst(c.to, '#ffe08a', 1.7); },
+  fx_titan: (f, c) => { f.brush(c.to, '#ff9a2e', 1.5, 0.6, 1.1, 0.3); f.rise(c.to, '#ffc46a', 'glow', 6, 0.8); },
+  fx_zhonya: (f, c) => { f.bubble(c.to, '#ffc93a', 1.4, 3); f.hover(c.to, '#ffc21a', 'shard', 2.6, 3, 1); f.ring(c.to, '#ffd86a', 1.5, 0.5); f.rise(c.to, '#ffe9a0', 'star', 5, 0.8); },
+  fx_statue: (f, c) => { f.slam(c.to, '#cfd6e6', 2.4, '#b8bcc8'); f.scatter(c.to, 'rock', '#c8ccd8', 6, 1.6, 0.35, 0.6); f.quake(0.15); },
+  fx_void: (f, c) => { f.explosion(c.to, '#7a3ad8', '#e8d0ff', 3); f.dust(c.to, '#3a1a5a', 8, 2.4, 0.8); },
+  fx_growth: (f, c) => { f.ring(c.to, '#7be08a', 1.4, 0.45); f.rise(c.to, '#8dff9a', 'glow', 5, 0.8); },
+  fx_disco: (f, c) => { f.decal('tiles', c.to, '#ffffff', 1.7, 0.9); f.rise(c.to, '#ff9ae0', 'star', 4, 0.9); },
+  fx_dash: (f, c) => f.dash(c.from, c.to, c.c),
+  fx_rage: (f, c) => { f.explosion(c.to, '#e8321a', '#ffc08a', 1.6); f.brush(c.to, '#ff4a1a', 1.6, 0.7, 1.3, 0.3); f.rise(c.to, '#ff7a3a', 'glow', 8, 1); f.quake(0.15); },
+  fx_dragon: (f, c) => { f.bloom(c.to, '#ff8a2e', 2.8, 0.7, '#fff0b0'); f.brush(c.to, '#ffb52e', 2.3, 0.7, 1.4, 0.4); f.dust(c.to, '#3a2c30', 8, 2.2, 1); f.rise(c.to, '#ffc46a', 'glow', 8, 1.3); f.quake(0.3); },
+  fx_summon: (f, c) => { f.slam(c.to, '#9ec0db', 1.5); f.pillar(c.to, '#bfe0ff', 0.7, 5, 0.45); },
+  fx_hero: (f, c) => { f.pillar(c.to, '#ffd86a', 0.8, 7, 0.7); f.brush(c.to, '#ffcf4a', 1.6, 0.7, 1.2, 0.2); f.rise(c.to, '#fff0b0', 'star', 6, 0.9); },
 };

@@ -178,6 +178,8 @@ export default function App() {
       onPhaseChange: (phase, isTitle) => scene.setPhaseState(phase, isTitle),
       onCarouselRunTarget: (offerId) => scene.setCarouselRunTarget(offerId),
       onTacticianEmote: (kind) => scene.playTacticianEmote(kind),
+      onRoundMissiles: (from, won, damage) => scene.playRoundMissiles(from, won, damage),
+      onOpponentTactician: (visible) => scene.showOpponentTactician(visible),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
       onSyncBench: (pu) => scene.syncPlanningUnits(pu, [], true),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),

@@ -1313,6 +1313,7 @@ export class TftArenaScene {
   }
 
   public setPhaseState(phase: RoundPhase, isTitle: boolean): void {
+    if (phase !== 'combat' && phase !== 'resolution') this.showOpponentTactician(false);
     const wasCarousel = this.carouselActive;
     this.currentPhase = phase;
     this.isTitleScreen = isTitle;
@@ -1347,15 +1348,44 @@ export class TftArenaScene {
       this.spawnBurst(this.tactician.position.x, 1.2, this.tactician.position.z, '#ffe066', 22);
       this.spawnBurst(this.tactician.position.x, 1.0, this.tactician.position.z, '#6ff3ff', 12);
     } else {
-      if (!this.opponentTactician) {
-        this.opponentTactician = buildTacticianRig(this.textures.contactShadow);
-        this.opponentTactician.scale.setScalar(1.18);
-        this.scene.add(this.opponentTactician);
-      }
-      this.opponentTactician.visible = true;
-      this.opponentTactician.position.set(4.4, 0.08, 4.6);
-      this.opponentTactician.rotation.set(0, Math.PI, 0);
+      const rival = this.rivalTactician();
+      rival.visible = true;
+      rival.position.set(4.4, 0.08, 4.6);
+      rival.rotation.set(0, Math.PI, 0);
     }
+  }
+
+  private rivalTactician(): THREE.Group {
+    if (!this.opponentTactician) {
+      this.opponentTactician = buildTacticianRig(this.textures.contactShadow);
+      this.opponentTactician.scale.setScalar(1.18);
+      this.scene.add(this.opponentTactician);
+    }
+    return this.opponentTactician;
+  }
+
+  /** During player combats the opponent's Tactician watches from the far side. */
+  public showOpponentTactician(visible: boolean): void {
+    if (!visible) {
+      if (this.opponentTactician) this.opponentTactician.visible = false;
+      return;
+    }
+    const rival = this.rivalTactician();
+    rival.visible = true;
+    rival.position.set(7.7, 0.08, -3.2);
+    rival.rotation.set(0, -0.9, 0);
+  }
+
+  /** End of a fight: every surviving unit's dart hits the losing Tactician, then the winner's own big one follows. */
+  public playRoundMissiles(from: Array<{ x: number; z: number }>, playerWon: boolean, damage: number): void {
+    const me = { x: this.tactician.position.x, z: this.tactician.position.z };
+    if (playerWon) this.showOpponentTactician(true);
+    const rival = this.opponentTactician?.visible ? { x: this.opponentTactician.position.x, z: this.opponentTactician.position.z } : { x: 7.7, z: -3.2 };
+    const [target, winner] = playerWon ? [rival, me] : [me, rival];
+    this.skillFx.roundMissiles(from, winner, target, damage, (total, last) => {
+      this.spawnFloatingText(target.x, target.z, `${total}`, last ? '#ffd9a0' : '#ffffff', last);
+      if (last) this.trauma = Math.min(1, this.trauma + 0.25);
+    });
   }
 
   public setTacticianLabel(name: string, hp: number): void {
@@ -1958,6 +1988,9 @@ export class TftArenaScene {
     if (ev.kind === 'spell' && ev.champId && SkillFx.has(ev.champId)) {
       // A champion's own skill: its bespoke look only. Damage is shown by separate 'number' events.
       this.skillFx.play(ev);
+      if (ev.text && ev.champId.startsWith('fx_')) {
+        this.spawnFloatingText(ev.toX, ev.toZ, ev.text, ev.champId === 'fx_gold' ? '#ffd36b' : ev.champId === 'fx_ricochet' ? '#ffa04d' : '#7cc4ff', false);
+      }
       return;
     }
     if (ev.kind === 'attack' && ev.isRanged) {
@@ -2074,7 +2107,8 @@ export class TftArenaScene {
       this.spawnBurst(ev.toX, 0.7, ev.toZ, ev.color, 12);
     }
 
-    if (ev.text && !(ev.kind === 'spell' && ev.champId)) {
+    // Star-ups and quests speak for themselves; only numbers float over the board.
+    if (ev.text && ev.kind !== 'merge' && ev.kind !== 'quest' && !(ev.kind === 'spell' && ev.champId)) {
       this.spawnFloatingText(ev.toX, ev.toZ, ev.text, ev.color, ev.isCrit);
     }
   }

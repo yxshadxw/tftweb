@@ -95,6 +95,7 @@ import {
   TraitId,
   HexCoord,
 } from './types';
+import { HYPE_REWARDS, HypeReward, UNLOCKABLE_IDS, UNLOCKS, UnlockContext, UnlockStats, emptyUnlockStats } from './unlocks';
 
 export interface MultiplayerEngineHooks {
   onPushState: (state: {
@@ -454,9 +455,13 @@ export class TftGameEngine {
   private malzaharDamage = 0;
   private malzaharBaronGiven = false;
   private rerollsBeforeStage2Carousel = 0;
-  private seraphineUnlocked = false;
   private xayahAllyDamage = 0;
   private unlockedSet19Champs = new Set<string>();
+  private unlockStats: UnlockStats = emptyUnlockStats();
+  /** Unlocked champions waiting for the rightmost slot of the next shop. */
+  private pendingUnlocks: string[] = [];
+  private hypeRewardIndex = 0;
+  private hyperpopDamageBank = 0;
   private bitScore = 0;
   private bitTierIndex = 0;
   private delayedChampGrants: Array<{ roundsLeft: number; cost: number; count: number; label: string }> = [];
@@ -621,7 +626,13 @@ export class TftGameEngine {
     const rng = this.mpRoomCode
       ? mulberry32(hashSeed(`${this.mpRoomCode}:carousel:${this.scheduleIndex}:${this.carouselOffers.length}`))
       : Math.random;
-    return generateRandomCarouselOffers(rng, stage);
+    return generateRandomCarouselOffers(rng, stage).map((offer) => {
+      if (!UNLOCKABLE_IDS.has(offer.champId) || this.unlockedSet19Champs.has(offer.champId)) return offer;
+      const swap = STANDARD_CHAMPION_IDS.filter(
+        (id) => !UNLOCKABLE_IDS.has(id) && CHAMPIONS[id].cost === CHAMPIONS[offer.champId].cost,
+      );
+      return swap.length ? { ...offer, champId: swap[Math.floor(rng() * swap.length)] } : offer;
+    });
   }
 
   public setAiFill(enabled: boolean): void {
@@ -1353,36 +1364,97 @@ export class TftGameEngine {
 
   // Real Set 19 Opening Encounter: one encounter is rolled per game (25 entries, real odds).
   // Default start = 1 random 1-cost champion on the bench (no items, no carousel).
-  private unlockChampionInShop(champId: string, title: string, desc: string): void {
-    if (this.unlockedSet19Champs.has(champId) || !CHAMPIONS[champId]) return;
-    this.unlockedSet19Champs.add(champId);
-    if (this.shop.length > 0) {
-      const lastIdx = this.shop.length - 1;
-      this.shop[lastIdx] = { slotIndex: lastIdx, champId, purchased: false };
-    }
-    audio.questComplete();
-    this.showBanner(title, desc, 'gold', 3.4);
-    this.showToast(`${CHAMPIONS[champId].name} 해금 완료! 상점 우측 슬롯 등장`);
+  private unlockContext(): UnlockContext {
+    return {
+      units: this.units,
+      level: this.level,
+      gold: this.gold,
+      streak: this.streak,
+      unlocked: this.unlockedSet19Champs,
+      stats: this.unlockStats,
+      instruments: this.malzaharInstruments,
+      malzaharDamage: this.malzaharDamage,
+      collabInspirations: this.teamCollabHits.player,
+      rerollsBeforeCarousel: this.rerollsBeforeStage2Carousel,
+    };
   }
 
+  /** Unlocks every champion whose condition is met; a copy arrives in the next shop. */
   private checkSet19ChampionUnlocks(): void {
-    const board = this.units.filter((u) => u.location === 'board');
-    const activeTraitCount = computeActiveTraits(board).filter((t) => t.tier > 0).length;
-    if (board.some((u) => u.champId === 'DA_Xayah19')) {
-      this.xayahAllyDamage += this.combatDealt;
-      if (this.level >= 7 && this.xayahAllyDamage >= 25000) {
-        this.unlockChampionInShop('DA_Wukong19', '오공 해금!', '자야 출전 중 아군 피해량 25,000 달성 — 상점 우측 슬롯에 오공 등장!');
-      }
+    const ctx = this.unlockContext();
+    for (const def of UNLOCKS) {
+      const champ = CHAMPIONS[def.champId];
+      if (!champ || this.unlockedSet19Champs.has(def.champId)) continue;
+      const [current, goal] = def.progress(ctx);
+      if (current < goal) continue;
+      this.unlockedSet19Champs.add(def.champId);
+      this.pendingUnlocks.push(def.champId);
+      audio.questComplete();
+      this.showBanner(`${champ.name} 해금!`, `${def.condition} 달성 — 다음 상점 우측 슬롯에 등장`, 'gold', 3.4);
+      this.showToast(`${champ.name} 해금 완료!`);
     }
-    if (this.level >= 8 && (this.streak >= 4 || this.streak <= -3)) {
-      this.unlockChampionInShop('DA_Rakan19', '라칸 해금!', '연승 4회 또는 연패 3회 달성 — 상점 우측 슬롯에 라칸 등장!');
+  }
+
+  /** End of a player combat: Hype, Bling and the Xayah counters that unlocks read. */
+  private settleTraitCounters(playerWon: boolean, damageToOpponent: number): void {
+    const count = (id: string) => this.combatPlayerTraits.find((t) => t.id === id)?.count ?? 0;
+    const fielded = this.units.filter((u) => u.location === 'board');
+    const stats = this.unlockStats;
+    if (fielded.some((u) => u.champId === 'DA_Xayah19')) {
+      stats.xayahAllyDamage += this.combatDealt;
+      stats.xayahInterest += calcInterest(this.gold);
+      stats.xayahPlayerDamage += damageToOpponent;
     }
-    if (this.level >= 9 && activeTraitCount >= 9) {
-      this.unlockChampionInShop('DA_Smeech19', '스미치 해금!', '레벨 9 + 활성 시너지 9개 달성 — 상점 우측 슬롯에 스미치 등장!');
+    const damageCount = count('True Damage');
+    if (damageCount >= 3 && playerWon) stats.bling += damageCount >= 5 ? 20 : 15;
+    const hyperpop = count('하이퍼팝');
+    if (hyperpop < 2) return;
+    const multiplier = hyperpop >= 5 ? 3 : hyperpop >= 4 ? 2.5 : hyperpop >= 3 ? 1.5 : 1;
+    let gained = 0;
+    for (const u of fielded) {
+      if (getUnitTraits(u).includes('하이퍼팝')) gained += [3, 6, 12, 40][u.star - 1];
     }
-    if (this.level >= 10 && this.teamCollabHits.player >= 20) {
-      this.unlockChampionInShop('DA_Sona19', '소나 해금!', '레벨 10 + 콜라보 영감 20회 달성 — 상점 우측 슬롯에 소나 등장!');
+    stats.hype += Math.round(gained * multiplier);
+  }
+
+  private grantHypeRewards(): void {
+    while (this.hypeRewardIndex < HYPE_REWARDS.length && this.unlockStats.hype >= HYPE_REWARDS[this.hypeRewardIndex].at) {
+      const { at, rewards } = HYPE_REWARDS[this.hypeRewardIndex++];
+      const got = rewards.flatMap((r) => this.applyHypeReward(r));
+      this.showToast(`하이퍼팝 열광 ${at}: ${got.join(', ')}`);
     }
+  }
+
+  private applyHypeReward(reward: HypeReward): string[] {
+    const gold = (n: number) => {
+      this.gold += n;
+      return [`${n}G`];
+    };
+    const item = (id: ItemId) => (this.grantItemToBench(id) ? [ITEMS[id]?.name ?? id] : []);
+    if ('gold' in reward) return gold(reward.gold);
+    // Orb contents are not published; these are stand-ins of similar value.
+    if ('orb' in reward) return reward.orb === 'common' ? gold(3) : [...gold(2), ...this.grantRandomComponents(1)];
+    if ('component' in reward) return this.grantRandomComponents(reward.component);
+    if ('artifact' in reward) return this.grantRandomArtifact();
+    if ('radiantItem' in reward) return this.grantRandomRadiant(1);
+    if ('lesserDuplicator' in reward) return item(LESSER_DUPLICATOR_ID);
+    if ('duplicator' in reward) return item(CHAMPION_DUPLICATOR_ID);
+    if ('crown' in reward) return Array.from({ length: reward.crown }, () => item('DA_TacticiansCrown')).flat();
+    if ('emblem' in reward) {
+      const pool = EMBLEM_ITEM_IDS.filter((id) => reward.emblem.includes(ITEMS[id]?.grantedTrait as TraitId));
+      return pool.length ? item(pool[Math.floor(Math.random() * pool.length)]) : [];
+    }
+    if ('champs' in reward) {
+      return reward.champs.flatMap(({ cost, star }) => {
+        const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && !UNLOCKABLE_IDS.has(id));
+        const id = pool[Math.floor(Math.random() * pool.length)];
+        return id && this.addUnitToRoster(id, star) ? [`${CHAMPIONS[id].name}${star > 1 ? ' 2성' : ''}`] : [];
+      });
+    }
+    const toRadiant = (id: ItemId): ItemId => (RADIANT_ITEM_IDS.includes(`${id}Radiant`) ? `${id}Radiant` : id);
+    this.itemBench = this.itemBench.map(toRadiant);
+    for (const u of this.units) u.items = u.items.map(toRadiant);
+    return ['모든 아이템 찬란화'];
   }
 
   private grantStartingRemovers(): void {
@@ -1522,9 +1594,12 @@ export class TftGameEngine {
     this.collabInspirationRewardCounter = 0;
     this.malzaharBaronGiven = false;
     this.rerollsBeforeStage2Carousel = 0;
-    this.seraphineUnlocked = false;
     this.xayahAllyDamage = 0;
     this.unlockedSet19Champs.clear();
+    this.unlockStats = emptyUnlockStats();
+    this.pendingUnlocks = [];
+    this.hypeRewardIndex = 0;
+    this.hyperpopDamageBank = 0;
     this.bitScore = 0;
     this.bitTierIndex = 0;
     this.delayedChampGrants = [];
@@ -1636,9 +1711,12 @@ export class TftGameEngine {
     this.collabInspirationRewardCounter = 0;
     this.malzaharBaronGiven = false;
     this.rerollsBeforeStage2Carousel = 0;
-    this.seraphineUnlocked = false;
     this.xayahAllyDamage = 0;
     this.unlockedSet19Champs.clear();
+    this.unlockStats = emptyUnlockStats();
+    this.pendingUnlocks = [];
+    this.hypeRewardIndex = 0;
+    this.hyperpopDamageBank = 0;
     this.bitScore = 0;
     this.bitTierIndex = 0;
     this.delayedChampGrants = [];
@@ -1914,7 +1992,10 @@ export class TftGameEngine {
   }
 
   private rollShopSlots(): void {
-    const ids = rollShop(this.level, 5, Math.random, this.pooledUnits());
+    const locked = new Set([...UNLOCKABLE_IDS].filter((id) => !this.unlockedSet19Champs.has(id)));
+    const ids = rollShop(this.level, 5, Math.random, this.pooledUnits(), locked, this.unlockedSet19Champs);
+    const fresh = this.pendingUnlocks.shift();
+    if (fresh) ids[ids.length - 1] = fresh;
     this.shop = ids.map((champId, idx) => ({
       slotIndex: idx,
       champId,
@@ -2260,18 +2341,12 @@ export class TftGameEngine {
     this.rollShopSlots();
     this.shopRerolledThisRound = true;
     const curRound = ROUND_SCHEDULE[this.scheduleIndex];
-    if (!this.seraphineUnlocked && curRound && (curRound.stage < 2 || (curRound.stage === 2 && curRound.round < 4))) {
+    if (!this.unlockedSet19Champs.has('DA_Seraphine19_Indie') && curRound && (curRound.stage < 2 || (curRound.stage === 2 && curRound.round < 4))) {
       this.rerollsBeforeStage2Carousel += 1;
-      if (this.rerollsBeforeStage2Carousel >= 4) {
-        this.seraphineUnlocked = true;
-        if (this.shop.length > 0 && CHAMPIONS['DA_Seraphine19_Indie']) {
-          const lastIdx = this.shop.length - 1;
-          this.shop[lastIdx] = { slotIndex: lastIdx, champId: 'DA_Seraphine19_Indie', purchased: false };
-        }
-        audio.questComplete();
-        this.showBanner('세라핀 해금!', '2-4 공동선택 전 새로고침 4회 달성 — 상점 우측 슬롯에 세라핀 등장!', 'gold', 3.4);
-      } else {
+      if (this.rerollsBeforeStage2Carousel < 4) {
         this.showToast(`세라핀 해금 퀘스트: 새로고침 ${this.rerollsBeforeStage2Carousel}/4`);
+      } else {
+        this.checkSet19ChampionUnlocks();
       }
     }
     if (this.augments.some((a) => a.id === 'DA_PrismaticTicket') && Math.random() < 0.45) {
@@ -3414,6 +3489,11 @@ export class TftGameEngine {
     this.captivatedSince = {};
     this.placeInstruments('player', pBoard);
     this.placeInstruments('enemy', this.currentEnemyUnits);
+    const beachCosts = new Set(
+      pBoard.filter((u) => this.instruments.player.some((spot) => hexDistance(spot, u) <= 1)).map((u) => CHAMPIONS[u.champId]?.cost),
+    );
+    if ([1, 2, 3, 4, 5].every((cost) => beachCosts.has(cost))) this.unlockStats.beachEveryCost = true;
+    if (pBoard.filter((u) => u.row <= 5).length === 1) this.unlockStats.loneFrontline = true;
     this.spawnInfernalIdol('player', pBoard, playerLevelCtx);
     this.spawnInfernalIdol('enemy', this.currentEnemyUnits, enemyLevelCtx);
     // Eternal Pact: bond each wearer to the highest-max-HP ally on the same team.
@@ -4538,6 +4618,11 @@ export class TftGameEngine {
     this.tickPendingCasts(dt);
     this.tickPendingHits(dt);
     this.combatElapsed += dt;
+    this.unlockStats.captivatedSeconds += dt * this.combatActors.filter((a) => a.alive && a.team === 'enemy' && this.captivated.has(a.uid)).length;
+    // Ionic Spark fans cheer each member every 4s.
+    if (Math.floor(this.combatElapsed / 4) > Math.floor((this.combatElapsed - dt) / 4) && (this.combatPlayerTraits.find((t) => t.id === 'Ionic Spark')?.count ?? 0) >= 3) {
+      this.unlockStats.ionicCheers += this.combatActors.filter((a) => a.alive && a.team === 'player' && a.traits.includes('Ionic Spark')).length;
+    }
     this.tickInfernalIdols(dt);
     this.tickSpellNumbers(dt);
 
@@ -4961,6 +5046,7 @@ export class TftGameEngine {
     };
 
     // Frontman: first cast grants the upgraded HP bonus (25/40/60%).
+    if (caster.team === 'player' && caster.traits.includes('하이퍼팝') && traitCount('하이퍼팝') >= 2) this.unlockStats.hyperpopCasts += 1;
     if (caster.traits.includes('프론트맨') && !caster.frontmanCast) {
       const c = traitCount('프론트맨');
       if (c >= 2) {
@@ -6523,6 +6609,15 @@ export class TftGameEngine {
   }
 
   private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    if (dead.team === 'enemy' && killer?.team === 'player') {
+      const count = (id: string) => (killer.traits.includes(id) ? this.combatPlayerTraits.find((t) => t.id === id)?.count ?? 0 : 0);
+      if (count('하이퍼팝') >= 2) {
+        this.unlockStats.hyperpopKills += 1;
+        this.unlockStats.hype += 1;
+      }
+      const trueDamage = count('True Damage');
+      if (trueDamage >= 3) this.unlockStats.bling += trueDamage >= 5 ? 4 : 2;
+    }
     if (this.captivated.has(dead.uid)) {
       const team = dead.team === 'player' ? 'enemy' : 'player';
       const count = (team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '클래식')?.count ?? 0;
@@ -6822,6 +6917,15 @@ export class TftGameEngine {
     }
     if (attacker.team === 'player') this.combatStats(attacker.uid)[damageType] += dealt;
     if (target.team === 'player') this.combatStats(target.uid).taken += dealt;
+    const hypeMan = this.combatPlayerTraits.some((t) => t.id === '바람잡이' && t.count >= 1);
+    if (hypeMan) {
+      if (attacker.team === 'player' && attacker.traits.includes('하이퍼팝')) this.hyperpopDamageBank += dealt;
+      if (target.team === 'player' && target.traits.includes('하이퍼팝')) this.hyperpopDamageBank += dealt;
+      while (this.hyperpopDamageBank >= 2500) {
+        this.hyperpopDamageBank -= 2500;
+        this.unlockStats.hype += 1;
+      }
+    }
     if (attacker.team === 'player') {
       this.combatDealt += dealt;
       this.combatDamageByUid.set(attacker.uid, (this.combatDamageByUid.get(attacker.uid) ?? 0) + dealt);
@@ -7245,6 +7349,7 @@ export class TftGameEngine {
 
     const isPvE = entry?.type === 'pve';
     let hpLost = 0;
+    let damageToOpponent = 0;
 
     if (playerWon) {
       this.roundsWon += 1;
@@ -7267,6 +7372,7 @@ export class TftGameEngine {
             opp.hp = 0;
             opp.eliminated = true;
           }
+          damageToOpponent = dmgToOpp;
           this.showBanner('라운드 승리!', `${opp.name}에게 ${dmgToOpp} 피해 · +1G`, 'teal', 2.4);
         }
       }
@@ -7362,10 +7468,8 @@ export class TftGameEngine {
           this.showToast(`8비트 고득점 갱신: ${bitThresholds[this.bitTierIndex - 1].toLocaleString()}점 → +5G`);
         }
       }
-      if (!this.malzaharBaronGiven && this.malzaharInstruments >= 5 && this.malzaharDamage >= 60000) {
-        this.malzaharBaronGiven = true;
-        if (this.addUnitToRoster('DA_BaronNashor19')) this.showToast('말자하 걸작 완성: 내셔 남작 해금!');
-      }
+      if (!isPvE) this.settleTraitCounters(playerWon, playerWon ? Math.max(0, damageToOpponent) : 0);
+      this.grantHypeRewards();
       this.checkSet19ChampionUnlocks();
       if (hasF('DA_PatientStudy')) {
         const prev = this.level;
@@ -8164,50 +8268,24 @@ export class TftGameEngine {
 
     const scoutingTarget = this.scoutingId ? this.players.find((p) => p.id === this.scoutingId) : null;
     const ownActiveTraitCount = computeActiveTraits(boardUnits).filter((t) => t.tier > 0).length;
-    const unlockQuests: GameHudSnapshot['unlockQuests'] = [
-      {
-        champId: 'DA_Seraphine19_Indie',
-        name: '세라핀',
-        condition: '2-4 공동선택 전 새로고침 4회',
-        progress: `${Math.min(4, this.rerollsBeforeStage2Carousel)}/4`,
-        done: this.seraphineUnlocked,
-      },
-      {
-        champId: 'DA_Wukong19',
-        name: '오공',
-        condition: 'Lv.7+ · 자야 출전 피해량 25,000',
-        progress: `Lv.${this.level} · ${Math.min(25000, Math.round(this.xayahAllyDamage)).toLocaleString()}/25,000`,
-        done: this.unlockedSet19Champs.has('DA_Wukong19'),
-      },
-      {
-        champId: 'DA_Rakan19',
-        name: '라칸',
-        condition: 'Lv.8+ · 연승 4회 또는 연패 3회',
-        progress: `Lv.${this.level} · ${this.streak >= 0 ? `${this.streak}연승` : `${Math.abs(this.streak)}연패`}`,
-        done: this.unlockedSet19Champs.has('DA_Rakan19'),
-      },
-      {
-        champId: 'DA_Smeech19',
-        name: '스미치',
-        condition: 'Lv.9+ · 활성 시너지 9개',
-        progress: `Lv.${this.level} · ${ownActiveTraitCount}/9`,
-        done: this.unlockedSet19Champs.has('DA_Smeech19'),
-      },
-      {
-        champId: 'DA_Sona19',
-        name: '소나',
-        condition: 'Lv.10+ · 콜라보 영감 20회',
-        progress: `Lv.${this.level} · ${Math.min(20, this.teamCollabHits.player)}/20`,
-        done: this.unlockedSet19Champs.has('DA_Sona19'),
-      },
-      {
-        champId: 'DA_BaronNashor19',
-        name: '내셔 남작',
-        condition: '말자하 악기 5개 + 피해량 60,000',
-        progress: `${this.malzaharInstruments}/5 · ${Math.min(60000, Math.round(this.malzaharDamage)).toLocaleString()}/60,000`,
-        done: this.malzaharBaronGiven,
-      },
-    ];
+    const ctx = this.unlockContext();
+    const unlockQuests: GameHudSnapshot['unlockQuests'] = UNLOCKS.filter((def) => CHAMPIONS[def.champId])
+      .map((def) => {
+        const [current, goal] = def.progress(ctx);
+        const done = this.unlockedSet19Champs.has(def.champId);
+        return {
+          ratio: done ? 2 : current / goal,
+          quest: {
+            champId: def.champId,
+            name: CHAMPIONS[def.champId].name,
+            condition: def.condition,
+            progress: goal === 1 ? '미달성' : `${Math.min(goal, current).toLocaleString()}/${goal.toLocaleString()}`,
+            done,
+          },
+        };
+      })
+      .sort((a, b) => b.ratio - a.ratio)
+      .map((e) => e.quest);
 
     return {
       screen: this.screen,

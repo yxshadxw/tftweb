@@ -183,8 +183,9 @@ export function rollChampionForLevel(
   remaining: Map<string, number> = getPoolRemaining([]),
 ): string | null {
   // Set 19: 7-cost champions are unlock-only and never appear in the normal shop.
+  // Unlocked 7-costs (added by rollShop) share the 5-cost odds.
   const stock = [1, 2, 3, 4, 5].map((cost) =>
-    STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && (remaining.get(id) ?? 0) > 0),
+    [...remaining.keys()].filter((id) => Math.min(5, CHAMPIONS[id].cost) === cost && (remaining.get(id) ?? 0) > 0),
   );
   const odds = getShopOddsForLevel(level).map((o, i) => (stock[i].length ? o : 0));
   const total = odds.reduce((sum, o) => sum + o, 0);
@@ -206,8 +207,16 @@ export function rollShop(
   size = 5,
   rng: () => number = Math.random,
   held: Array<Pick<OwnedUnit, 'champId' | 'star'>> = [],
+  locked: ReadonlySet<string> = new Set(),
+  unlocked: ReadonlySet<string> = new Set(),
 ): Array<string | null> {
   const remaining = getPoolRemaining(held);
+  for (const id of locked) if (remaining.has(id)) remaining.set(id, 0);
+  for (const id of unlocked) {
+    if (CHAMPIONS[id]?.cost !== 7) continue;
+    const taken = held.filter((u) => u.champId === id).reduce((sum, u) => sum + 3 ** (u.star - 1), 0);
+    remaining.set(id, Math.max(0, POOL_SIZE_BY_COST[5] - taken));
+  }
   const out: Array<string | null> = [];
   for (let i = 0; i < size; i++) {
     const id = rollChampionForLevel(level, rng, remaining);

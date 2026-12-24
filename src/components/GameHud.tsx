@@ -647,7 +647,7 @@ export function GameHud({
               <span className="text-[9px] text-[#b9c2d8]">{unlocksOpen ? '접기' : '보기'}</span>
             </button>
             {unlocksOpen && (
-              <div className="flex flex-col gap-1 pt-0.5 border-t border-white/10">
+              <div className="flex flex-col gap-1 pt-0.5 border-t border-white/10 max-h-44 overflow-y-auto">
                 {hud.unlockQuests.map((q) => (
                   <div key={q.champId} className="flex flex-col gap-0.5 text-[9px] leading-tight">
                     <div className="flex items-center justify-between gap-1 font-bold">

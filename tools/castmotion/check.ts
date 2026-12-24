@@ -104,5 +104,48 @@ for (const [champId, def] of Object.entries(CHAMPIONS)) {
   if (!interrupted.includes('me') || me.spellCastCount !== 0 || me.mana < me.maxMana) fail('stun does not interrupt the wind-up');
 }
 
+/** Casts `champId` once at dummies that cannot die; returns when each hit of the skill landed after the first one. */
+function hitTimes(champId: string, disturb?: (me: { alive: boolean; stunTimer: number }, t: number) => void): number[] {
+  const e = setup(champId, 1);
+  const me = e.combatActors.find((a: { uid: string }) => a.uid === 'me');
+  const times: number[] = [];
+  let t = 0;
+  let casting = false;
+  const apply = e.applyDamage.bind(e);
+  e.applyDamage = (a: unknown, b: unknown, n: number, type: string, opts: { isSkill?: boolean } = {}) => {
+    const dealt = apply(a, b, n, type, opts);
+    if (casting && a === me && opts.isSkill && dealt > 0) times.push(t);
+    return dealt;
+  };
+  for (const a of e.combatActors) if (a !== me) a.maxHp = a.hp = 1e7;
+  const foes = e.combatActors.filter((a: { team: string }) => a.team !== me.team);
+  me.castLockTimer = 1;
+  casting = true;
+  e.castSpell(me, foes[0], foes, true);
+  for (; t < 50; t += DT) {
+    disturb?.(me, t);
+    e.tickPendingHits(DT);
+  }
+  return times;
+}
+
+// Multi-hit skills land one hit at a time (hits, and seconds until the last one).
+const MULTI: Record<string, [number, number, number]> = {
+  DA_Samira19: [10, 0.5, 1], DA_Jinx19: [5, 0.5, 1], DA_Xayah19: [30, 0.5, 1], DA_Mel19: [30, 0.9, 1.3], DA_Yone19: [11, 0.8, 1.1],
+  DA_MissFortune19: [12, 1.2, 1.6], DA_Viego19: [10, 0.6, 0.9], DA_DrMundo19: [5, 3.5, 5], DA_Malzahar19: [12, 0.6, 1], DA_Seraphine19_Indie: [10, 0.7, 1],
+};
+for (const [id, [hits, min, max]] of Object.entries(MULTI)) {
+  const times = hitTimes(id);
+  const last = times[times.length - 1] ?? 0;
+  if (times.length < hits || last < min || last > max) fail(`${id}: ${times.length} hits, last at ${last.toFixed(2)}`);
+  const moments = new Set(times.map((x) => x.toFixed(2))).size;
+  if (moments < Math.min(hits, 4)) fail(`${id}: hits land together (${moments} moments)`);
+}
+// A stun or death ends a channel; a zone or thrown projectile outlives a stun but not its caster.
+const full = hitTimes('DA_Samira19').length;
+if (hitTimes('DA_Samira19', (me, t) => { me.stunTimer = t > 0.4 ? 1 : 0; }).length >= full) fail('stun does not end a channel');
+if (hitTimes('DA_Samira19', (me, t) => { me.alive = t < 0.4; }).length >= full) fail('death does not end a skill');
+if (hitTimes('DA_Nasus19', (me) => { me.stunTimer = 1; }).length !== hitTimes('DA_Nasus19').length) fail('stun ends a ground zone');
+
 console.log(`champions=${checked} casts=${casts} fails=${fails}`);
 process.exit(fails ? 1 : 0);

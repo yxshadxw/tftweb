@@ -24,6 +24,7 @@ import {
   getChampionBaseScale,
 } from './championModels';
 import type { CastVariant } from './castTimings';
+import { SkillFx } from './skillFx';
 import {
   DEFAULT_PENGU_CUSTOMIZATION,
   getPenguStarScale,
@@ -53,7 +54,7 @@ export interface SceneCallbacks {
 }
 
 export interface CombatEventVfx {
-  kind: 'attack' | 'spell' | 'hit' | 'heal' | 'merge' | 'quest' | 'death';
+  kind: 'attack' | 'spell' | 'hit' | 'heal' | 'merge' | 'quest' | 'death' | 'number';
   fromX: number;
   fromZ: number;
   toX: number;
@@ -63,6 +64,16 @@ export interface CombatEventVfx {
   isCrit?: boolean;
   isRanged?: boolean;
   spellKind?: NonNullable<import('./types').ChampionDef['spellKind']>;
+  /** Set for a champion's own skill: selects its bespoke effect (see skillFx.ts). */
+  champId?: string;
+  /** Which stage of the skill this is, when it has several looks. */
+  part?: string;
+  /** Position of this hit inside a multi-hit skill. */
+  hit?: number;
+  hits?: number;
+  /** Lifetime and size of effects that stay on the board. */
+  seconds?: number;
+  radius?: number;
 }
 
 // ---- TFT-style GLSL shaders ----
@@ -341,6 +352,7 @@ export class TftArenaScene {
   private cameraPreset: CameraPreset = 'iso';
 
   // Pooled projectiles, shockwave rings, and instanced particles (zero GC in loop)
+  private skillFx!: SkillFx;
   private projectiles: ProjectileEntry[] = [];
   private ringVfxPool: RingVfx[] = [];
   private pillarVfxPool: Array<{ mesh: THREE.Mesh; t: number; maxRadius: number; height: number; active: boolean }> = [];
@@ -359,7 +371,7 @@ export class TftArenaScene {
   private particleMesh: THREE.InstancedMesh;
   private particles: ParticleState[] = [];
   private particleCursor = 0;
-  private readonly MAX_PARTICLES = 120;
+  private readonly MAX_PARTICLES = 320;
 
   // Reusable scratch objects
   private readonly _raycaster = new THREE.Raycaster();
@@ -594,6 +606,14 @@ export class TftArenaScene {
     this.itemHoverRing.position.y = 0.14;
     this.itemHoverRing.visible = false;
     this.scene.add(this.itemHoverRing);
+
+    this.skillFx = new SkillFx(
+      this.scene,
+      (x, y, z, color, count) => this.spawnBurst(x, y, z, color, count),
+      (amount) => {
+        this.trauma = Math.max(this.trauma, Math.min(0.45, this.trauma + amount));
+      },
+    );
 
     // Initialize pooled projectiles
     const projGeo = new THREE.SphereGeometry(0.18, 8, 8);
@@ -1850,8 +1870,17 @@ export class TftArenaScene {
   }
 
   public emitCombatEvent(ev: CombatEventVfx): void {
+    if (ev.kind === 'spell' && ev.champId && SkillFx.has(ev.champId)) {
+      // A champion's own skill: its bespoke look only. Damage is shown by separate 'number' events.
+      this.skillFx.play(ev);
+      return;
+    }
     if (ev.kind === 'attack' && ev.isRanged) {
       this.spawnProjectile(ev.fromX, ev.fromZ, ev.toX, ev.toZ, ev.color, 1.35);
+    } else if (ev.kind === 'spell' && !ev.champId && !ev.spellKind) {
+      // Item, trait and augment notices: a quiet pulse, so they never read as another skill.
+      this.spawnRing(ev.toX, ev.toZ, ev.color, 2.2);
+      this.spawnBurst(ev.toX, 0.9, ev.toZ, ev.color, 6);
     } else if (ev.kind === 'spell') {
       this.spawnZone(ev.toX, ev.toZ, ev.color, ev.isCrit ? 2.7 : 2.05);
       this.spawnRing(ev.toX, ev.toZ, ev.color, 3.2);
@@ -1960,7 +1989,7 @@ export class TftArenaScene {
       this.spawnBurst(ev.toX, 0.7, ev.toZ, ev.color, 12);
     }
 
-    if (ev.text) {
+    if (ev.text && !(ev.kind === 'spell' && ev.champId)) {
       this.spawnFloatingText(ev.toX, ev.toZ, ev.text, ev.color, ev.isCrit);
     }
   }
@@ -3510,6 +3539,8 @@ export class TftArenaScene {
       }
     }
 
+    this.skillFx.update(dt);
+
     // 6. Animate pooled projectiles
     for (const p of this.projectiles) {
       if (!p.active) continue;
@@ -3717,6 +3748,7 @@ export class TftArenaScene {
       this.scene.remove(a.obj);
     }
     this.suckAnims = [];
+    this.skillFx.dispose();
     this.textures.dispose();
     this.composer?.dispose();
     this.bloomPass?.dispose();

@@ -8423,13 +8423,15 @@ export class TftGameEngine {
   }
 
   /** A training bot fights beside the board: it soaks hits and never moves or attacks. */
-  private spawnTrainingBot(hp: number, level: number): SimCombatActor {
+  private spawnTrainingBot(hp: number, level: number, items: ItemId[] = []): SimCombatActor {
     const row = BOARD_ROWS - 4;
     const taken = new Set(this.units.filter((u) => u.location === 'board' && u.row === row).map((u) => u.col));
     const col = [3, 2, 4, 1, 5, 0, 6].find((x) => !taken.has(x)) ?? 3;
-    const unit: OwnedUnit = { uid: `bot_${this.combatActors.length}`, champId: 'DA_Tibbers19', star: 1, location: 'board', col, row, benchIndex: -1, items: [] };
+    const unit: OwnedUnit = { uid: `bot_${this.combatActors.length}`, champId: 'DA_Tibbers19', star: 1, location: 'board', col, row, benchIndex: -1, items };
     const bot = this.spawnCombatActor(unit, 'player', [], [], [unit], level, this.playerHp);
-    bot.maxHp = bot.baseMaxHp = bot.hp = Math.max(1, Math.round(hp));
+    // Item health comes on top of the dummy's own.
+    const itemHp = items.reduce((n, id) => n + (ITEMS[id]?.hp ?? 0), 0);
+    bot.maxHp = bot.baseMaxHp = bot.hp = Math.max(1, Math.round(hp + itemHp));
     bot.traits = [];
     bot.heroWaiting = true;
     this.combatActors.push(bot);
@@ -8441,12 +8443,15 @@ export class TftGameEngine {
     this.bots = {};
     const stage = this.currentStage();
     const hp = 600 + 350 * stage;
-    if (this.hasAugment('DA_Pinata')) this.bots.pinata = this.spawnTrainingBot(hp + 750, this.level);
+    if (this.hasAugment('DA_Pinata')) {
+      const belt = 'DA_Component_GiantsBelt';
+      this.bots.pinata = this.spawnTrainingBot(hp, this.level, [belt, belt, belt]);
+    }
     if (this.hasAugment('DA_ArmorStand')) {
-      const bot = this.spawnTrainingBot(hp, this.level);
-      bot.armor += 80;
-      bot.mr += 80;
-      bot.durability += 0.1;
+      // Thief's Gloves that always roll tank items.
+      const tank = ['DA_GargoyleStoneplate', 'DA_WarmogsArmor', 'DA_BrambleVest', 'DA_DragonsClaw'].filter((id) => ITEMS[id]);
+      const first = Math.floor(Math.random() * tank.length);
+      this.spawnTrainingBot(hp, this.level, [tank[first], tank[(first + 1) % tank.length]]);
     }
     if (this.hasAugment('DA_Omelas')) {
       this.bots.omelas = this.spawnTrainingBot(hp * 3, this.level);

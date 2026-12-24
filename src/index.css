@@ -145,11 +145,11 @@ body {
 /* Desktop layout (wide and tall enough for the full HUD) */
 @media (min-width: 1024px) and (min-height: 700px) {
   .hud-traits-scroll {
-    max-height: 210px;
+    max-height: max(210px, calc(100dvh - 505px));
   }
   .hud-selected-card {
     left: auto;
-    right: 112px;
+    right: 176px;
     transform: none;
     bottom: calc(164px + env(safe-area-inset-bottom, 0px));
     width: 272px;

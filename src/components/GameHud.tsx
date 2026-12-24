@@ -647,7 +647,7 @@ export function GameHud({
               <span className="text-[9px] text-[#b9c2d8]">{unlocksOpen ? '접기' : '보기'}</span>
             </button>
             {unlocksOpen && (
-              <div className="flex flex-col gap-1 pt-0.5 border-t border-white/10 max-h-44 overflow-y-auto">
+              <div className="flex flex-col gap-1 pt-0.5 border-t border-white/10 max-h-24 overflow-y-auto">
                 {hud.unlockQuests.map((q) => (
                   <div key={q.champId} className="flex flex-col gap-0.5 text-[9px] leading-tight">
                     <div className="flex items-center justify-between gap-1 font-bold">
@@ -1134,7 +1134,7 @@ export function GameHud({
 
       {/* Middle-Right 8-Player HP Leaderboard (authentic TFT translucent HP pill + large circular HP ring) */}
       <div
-        className="absolute top-12 w-[92px] sm:w-[100px] flex flex-col gap-1.5 pointer-events-auto"
+        className="absolute top-12 w-[92px] sm:w-[100px] lg:w-[164px] flex flex-col items-end gap-1.5 pointer-events-auto"
         style={{ right: 'calc(6px + env(safe-area-inset-right, 0px))' }}
       >
         {hud.players.map((p) => {
@@ -1164,6 +1164,12 @@ export function GameHud({
                     : 'none',
               }}
             >
+              <span
+                className="hidden lg:block min-w-0 max-w-[62px] truncate text-[10px] font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                style={{ color: p.isHuman ? '#8ee8ff' : '#d8dee6' }}
+              >
+                {p.name}
+              </span>
               <div className="flex flex-col items-end leading-none gap-0.5">
                 <span
                   className="font-num text-[14px] sm:text-[15px] font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
@@ -1236,7 +1242,7 @@ export function GameHud({
           <div
             data-testid="live-damage-meter"
             className="absolute top-12 w-[168px] hidden sm:flex flex-col gap-1 px-2 py-1.5 rounded-[4px] border border-[#c8aa6e]/50 pointer-events-auto z-10"
-            style={{ right: 'calc(112px + env(safe-area-inset-right, 0px))', background: 'rgba(10,17,23,0.82)' }}
+            style={{ right: 'calc(176px + env(safe-area-inset-right, 0px))', background: 'rgba(10,17,23,0.82)' }}
           >
             <div className="flex items-center gap-2 text-[10px] font-bold">
               {([['damage', '가한 피해'], ['taken', '받은 피해']] as const).map(([tab, label]) => (
@@ -1600,7 +1606,7 @@ export function GameHud({
               </div>
             )}
             {traitInfo.def.bonuses && traitInfo.def.bonuses.length > 0 && (
-              <div className="px-3.5 py-2.5 flex flex-col gap-1.5 border-b border-[#c8aa6e]/15 max-h-44 overflow-y-auto bg-[#0b1318]/55">
+              <div className="px-3.5 py-2.5 flex flex-col gap-1.5 border-b border-[#c8aa6e]/15 max-h-24 overflow-y-auto bg-[#0b1318]/55">
                 {traitInfo.def.bonuses.map((b, i) => {
                   const activeIdx = traitInfo.active?.activeIndex ?? -1;
                   const isCurrent = activeIdx >= 0 && i === activeIdx;

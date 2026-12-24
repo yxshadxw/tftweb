@@ -2420,7 +2420,7 @@ export class TftArenaScene {
     const def = CHAMPIONS[entry.champId];
     const bar = document.createElement('div');
     bar.style.position = 'absolute';
-    bar.style.width = entry.star >= 3 ? '74px' : '64px';
+    bar.style.width = `${60 + entry.star * 6}px`;
     bar.style.transform = 'translate(-50%, -100%)';
     bar.style.pointerEvents = 'none';
 
@@ -2441,8 +2441,7 @@ export class TftArenaScene {
     stars.style.letterSpacing = '-0.05em';
     stars.style.textShadow = '0 1px 2px rgba(0,0,0,0.95)';
     stars.style.color = entry.star >= 4 ? '#1e1606' : '#fff8e0';
-    const roman = entry.star === 4 ? 'IV' : entry.star === 3 ? 'III' : entry.star === 2 ? 'II' : 'I';
-    stars.textContent = def?.isPvE ? '' : roman;
+    stars.textContent = def?.isPvE ? '' : '★'.repeat(entry.star);
 
     const stack = document.createElement('div');
     stack.style.display = 'none';
@@ -2550,8 +2549,7 @@ export class TftArenaScene {
   private updateDomBarStars(entry: UnitVisualEntry): void {
     if (!entry.domStars) return;
     const def = CHAMPIONS[entry.champId];
-    const roman = entry.star === 4 ? 'IV' : entry.star === 3 ? 'III' : entry.star === 2 ? 'II' : 'I';
-    entry.domStars.textContent = def?.isPvE ? '' : roman;
+    entry.domStars.textContent = def?.isPvE ? '' : '★'.repeat(entry.star);
     entry.domStars.style.display = def?.isPvE ? 'none' : 'flex';
     entry.domStars.style.color = entry.star >= 4 ? '#1e1606' : '#fff8e0';
     entry.domStars.style.background =
@@ -2562,7 +2560,7 @@ export class TftArenaScene {
           : entry.star === 2
             ? 'linear-gradient(180deg, #dce8f2, #93a8bc)'
             : 'linear-gradient(180deg, #bd824d, #7a4c26)';
-    if (entry.domBar) entry.domBar.style.width = entry.star >= 3 ? '78px' : '68px';
+    if (entry.domBar) entry.domBar.style.width = `${60 + entry.star * 6}px`;
   }
 
   private updateDomItems(entry: UnitVisualEntry, items: ItemId[]): void {

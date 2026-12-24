@@ -598,8 +598,8 @@ export function computeUnitStats(
     if (itemId === 'DA_AdaptiveHelm' || itemId === 'DA_AdaptiveHelm_Radiant') {
       const radiant = itemId === 'DA_AdaptiveHelm_Radiant';
       if (def.range <= 1) {
-        armor += radiant ? 85 : 30;
-        mr += radiant ? 85 : 30;
+        armor += radiant ? 85 : 35;
+        mr += radiant ? 85 : 35;
       } else {
         adPct += radiant ? 0.35 : 0.10;
         apPct += radiant ? 0.35 : 0.10;
@@ -1007,8 +1007,8 @@ export function computeUnitStats(
         break;
       case 'DA_MakeshiftArmorII':
         if (unit.items.length === 0) {
-          armor += 50;
-          mr += 50;
+          armor += 55;
+          mr += 55;
         }
         break;
       case 'DA_PlotArmor':
@@ -1084,11 +1084,11 @@ export function computeUnitStats(
         const roll = hashLocal(`${unit.uid}:${def.id}`) % 2;
         if (roll === 0) {
           hpPct += 0.12;
-          adPct += 0.20;
-          apPct += 0.20;
+          adPct += 0.16;
+          apPct += 0.16;
         } else {
           durability += 0.11;
-          asPct += 0.20;
+          asPct += 0.16;
         }
         break;
       }

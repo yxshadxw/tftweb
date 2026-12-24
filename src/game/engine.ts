@@ -4822,7 +4822,8 @@ export class TftGameEngine {
     // Artifact on-hit effects.
     if (attacker.items.includes('DA_Artifact_LichBane') && attacker.lichArmed && target.alive) {
       attacker.lichArmed = false;
-      const lichDmg = Math.round(100 + stageNow * 45 + attacker.ap * 0.2);
+      // Patch 19.2: damage by stage.
+      const lichDmg = Math.round([175, 175, 275, 375, 475, 575][Math.min(6, Math.max(1, stageNow)) - 1] + attacker.ap * 0.2);
       const ld = this.applyDamage(attacker, target, lichDmg, 'magic', { isSkill: true });
       this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#b58cff', text: `${ld} (리치베인)` });
     }
@@ -7723,7 +7724,7 @@ export class TftGameEngine {
         this.level = nx.level;
         this.xp = nx.xp;
         this.handleLevelUp(prev, this.level);
-        this.freeRerolls += 2;
+        this.freeRerolls += 3;
       }
       if (has('DA_EpochPlus')) {
         const prev = this.level;
@@ -7731,7 +7732,7 @@ export class TftGameEngine {
         this.level = nx.level;
         this.xp = nx.xp;
         this.handleLevelUp(prev, this.level);
-        this.freeRerolls += 2;
+        this.freeRerolls += 3;
       }
       if (this.boosterBoxPending > 0) {
         this.boosterBoxPending -= 1;
@@ -7763,12 +7764,23 @@ export class TftGameEngine {
     this.runAutoMerges();
   }
 
+  /** Patch 19.2: Star Power is disabled; Double Trouble and Weight the Worth exclude each other. */
+  private offerableAugments(): typeof AUGMENTS {
+    const has = (id: string) => this.augments.some((a) => a.id === id);
+    return AUGMENTS.filter(
+      (a) =>
+        a.id !== 'DA_KDA19_StarPower' &&
+        !(a.id === 'DA_18_WeightTheWorth' && has('DA_DoubleTrouble')) &&
+        !(a.id === 'DA_DoubleTrouble' && has('DA_18_WeightTheWorth')),
+    );
+  }
+
   private rollAugmentChoices(excludeCurrent = false): void {
     const owned = new Set(this.augments.map((a) => a.id));
     if (excludeCurrent) for (const a of this.augmentChoices) owned.add(a.id);
     const tier = this.currentAugmentTier();
-    let pool = AUGMENTS.filter((a) => a.tier === tier && !owned.has(a.id));
-    if (pool.length === 0) pool = AUGMENTS.filter((a) => !owned.has(a.id));
+    let pool = this.offerableAugments().filter((a) => a.tier === tier && !owned.has(a.id));
+    if (pool.length === 0) pool = this.offerableAugments().filter((a) => !owned.has(a.id));
     const shuffled = [...pool];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -7790,14 +7802,14 @@ export class TftGameEngine {
         ...this.augmentChoices.map((a) => a.id),
         ...this.augmentSeenIds,
       ]);
-      let pool = AUGMENTS.filter((a) => a.tier === tier && !blocked.has(a.id));
+      let pool = this.offerableAugments().filter((a) => a.tier === tier && !blocked.has(a.id));
       if (pool.length === 0) {
         const shown = new Set([...this.augments.map((a) => a.id), ...this.augmentChoices.map((a) => a.id)]);
-        pool = AUGMENTS.filter((a) => a.tier === tier && !shown.has(a.id));
+        pool = this.offerableAugments().filter((a) => a.tier === tier && !shown.has(a.id));
       }
       if (pool.length === 0) {
         const shown = new Set([...this.augments.map((a) => a.id), ...this.augmentChoices.map((a) => a.id)]);
-        pool = AUGMENTS.filter((a) => !shown.has(a.id));
+        pool = this.offerableAugments().filter((a) => !shown.has(a.id));
       }
       if (pool.length === 0) return;
       const pick = pool[Math.floor(Math.random() * pool.length)];

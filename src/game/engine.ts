@@ -42,6 +42,7 @@ import {
   rollOpeningEncounter,
 } from './data';
 import {
+  onManagerHex,
   PveLootSpec,
   applyXpGain,
   calcInterest,
@@ -281,6 +282,8 @@ interface SimCombatActor {
   synthShieldTimer?: number;
   kayleTimer?: number;
   ekkoRewind?: number;
+  dragon?: boolean;
+  dragonHits?: number;
   synthUsed: boolean;
   zeriStolen: boolean;
   baronStolen: boolean;
@@ -4213,7 +4216,7 @@ export class TftGameEngine {
       dynamicStacks: this.getActorStacks(a),
       hero: !!a.hero,
       lift: a.hero === 'Annie' && a.untargetableTimer > 100 ? 1.15 : 0,
-      sizeMul: a.hero === 'Annie' && a.untargetableTimer > 100 ? 0.9 : a.hero ? 1.18 : 1,
+      sizeMul: a.hero === 'Annie' && a.untargetableTimer > 100 ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
       lying: a.hero === 'Renekton' && !!a.heroWaiting,
       launched: !!a.launched,
     }));
@@ -4723,7 +4726,10 @@ export class TftGameEngine {
       const beachCount = traits.find((t) => t.id === '비치 팝')?.count ?? 0;
       const managerCount = traits.find((t) => t.id === '매니저')?.count ?? 0;
       let spotlightActor: SimCombatActor | null = null;
-      if (managerCount >= 2 && allies.length > 0) {
+      const hexManager = this.hasManagerHexes() ? allies.find((al) => al.team === 'player' && onManagerHex(al)) : undefined;
+      if (hexManager && managerCount >= 2) {
+        spotlightActor = hexManager;
+      } else if (managerCount >= 2 && allies.length > 0) {
         spotlightActor = allies[0];
         for (const al of allies) {
           const alCost = CHAMPIONS[al.champId]?.cost ?? 0;
@@ -4738,9 +4744,11 @@ export class TftGameEngine {
           a.managerTimer += dt;
           if (a.managerTimer >= 5) {
             a.managerTimer -= 5;
-            a.adPct += 0.06;
-            a.apPct += 0.06;
-            if (managerCount >= 3) a.mana = Math.min(a.maxMana, a.mana + 8);
+            // A spotlight on a manager hex is 50% stronger.
+            const boost = a.uid === hexManager?.uid ? 1.5 : 1;
+            a.adPct += 0.06 * boost;
+            a.apPct += 0.06 * boost;
+            if (managerCount >= 3) a.mana = Math.min(a.maxMana, a.mana + 8 * boost);
             this.refreshActorDerived(a);
             if (managerCount >= 4 && a.team === 'player') {
               this.gold += 1;
@@ -4898,12 +4906,39 @@ export class TftGameEngine {
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
   }
 
+  /** On-hit effects for skill hits that replace basic attacks, at `eff` effectiveness. */
+  private applyOnHit(attacker: SimCombatActor, target: SimCombatActor, eff: number): void {
+    if (!target.alive) return;
+    if (attacker.hasGuinsoo) attacker.guinsooStacks = Math.min(25, attacker.guinsooStacks + 1);
+    if (attacker.hasKraken) attacker.krakenStacks = Math.min(15, attacker.krakenStacks + 1);
+    if (attacker.hasTitans) {
+      attacker.titansStacks = Math.min(25, attacker.titansStacks + 1);
+      this.checkTitansMax(attacker);
+    }
+    const stage = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
+    if (attacker.items.includes('DA_Artifact_HellfireHatchet')) this.applyDamage(attacker, target, attacker.maxHp * 0.03 * eff, 'physical', {});
+    if (attacker.items.includes('DA_Artifact_WitsEnd')) this.applyDamage(attacker, target, (45 + stage * 25 + attacker.ap * 0.1) * eff, 'magic', {});
+    if (attacker.items.includes('DA_Artifact_TitanicHydra')) this.applyDamage(attacker, target, (attacker.maxHp * 0.02 + attacker.ad * 0.04) * 0.5 * eff, 'physical', {});
+    if (attacker.items.includes('DA_Artifact_StatikkShiv') && ++attacker.statikkCount % 3 === 0) {
+      for (const f of this.combatActors.filter((a) => a.alive && a.team !== attacker.team).slice(0, 6)) {
+        this.applyDamage(attacker, f, (15 + attacker.ap * 0.35) * eff, 'magic', {});
+      }
+    }
+    this.refreshActorDerived(attacker);
+  }
+
   private performAttack(attacker: SimCombatActor, target: SimCombatActor): void {
     // Producer Sona cannot attack; her passive pulses at 3-second intervals instead.
     if (attacker.champId === 'DA_Sona19') return;
     const def = CHAMPIONS[attacker.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
     const stageNow = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
     this.refreshActorDerived(attacker);
+    if (attacker.dragon && (attacker.dragonHits = (attacker.dragonHits ?? 0) + 1) % 3 === 0) {
+      const breath = ([100, 150, 3000][Math.max(0, Math.min(2, attacker.star - 1))] * attacker.ap) / 100;
+      for (const f of this.combatActors.filter((o) => o.alive && o.team !== attacker.team && worldDistance(target.x, target.z, o.x, o.z) <= 2.2)) {
+        this.applyDamage(attacker, f, breath, 'magic', {});
+      }
+    }
     if (attacker.champId === 'DA_Ziggs19') {
       const zi = Math.max(0, Math.min(2, attacker.star - 1));
       this.applyDamage(attacker, target, ([33, 50, 75][zi] * attacker.ap) / 100, 'magic', {});
@@ -6010,6 +6045,16 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Aurora19') {
         const hi = Math.max(1, Math.round([320, 480, 2000][starIdx] * scale));
         const lo = Math.max(1, Math.round([95, 145, 1500][starIdx] * scale));
+        const home = { x: caster.x, z: caster.z };
+        const away = Math.hypot(caster.x - target.x, caster.z - target.z) || 1;
+        // Leap range 4 hexes (patch 19.2).
+        caster.x = Math.max(-6.4, Math.min(6.4, caster.x + ((caster.x - target.x) / away) * 4));
+        caster.z = Math.max(-6.2, Math.min(6.2, caster.z + ((caster.z - target.z) / away) * 4));
+        seq(1, 0, () => {
+          caster.x = home.x;
+          caster.z = home.z;
+          return 0;
+        }, { start: 0.6 });
         const byHp = [...foes.filter((x) => x.alive)].sort((a, b) => b.hp - a.hp);
         byHp.forEach((f, idx) => {
           totalDealt += this.applyDamage(caster, f, idx < 2 ? hi : lo, 'magic', { isSkill: true });
@@ -6040,7 +6085,11 @@ export class TftGameEngine {
           if (cone.length === 0) return 0;
           fx(cone[0], '#36d9d9', { hit: blast, hits: 2 });
           let d = 0;
-          for (let i = 0; i < 5; i++) d += hurt(cone[(blast * 5 + i) % cone.length], pellet, 'physical');
+          for (let i = 0; i < 5; i++) {
+            const hit = cone[(blast * 5 + i) % cone.length];
+            d += hurt(hit, pellet, 'physical');
+            this.applyOnHit(caster, hit, 0.4);
+          }
           return d;
         }, { channel: false });
         caster.baseAs *= 1.2;
@@ -6094,12 +6143,6 @@ export class TftGameEngine {
           return hurt(mf, bDmg, 'magic');
         });
       } else if (caster.champId === 'DA_Shyvana19') {
-        if (caster.hp / Math.max(1, caster.maxHp) <= (starIdx >= 2 ? 0.95 : 0.7)) {
-          const breath = Math.max(1, Math.round([100, 150, 3000][starIdx] * scale));
-          for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.6)) {
-            totalDealt += this.applyDamage(caster, f, breath, 'magic', { isSkill: true });
-          }
-        }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#66e3ff', text: '드래곤의 힘!' });
       } else if (caster.champId === 'DA_Thresh19') {
         const healAmt = Math.round([340, 475, 1500][starIdx] * scale);
@@ -6388,7 +6431,13 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Ashe19') {
         caster.baseAs *= 1.15;
         const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * scale));
-        seq(6, channelTime, (i) => strikeFocus(i, 6, arrow, 'physical', '#7fe0ff'), { channel: true });
+        seq(6, channelTime, (i) => {
+          const dealt = strikeFocus(i, 6, arrow, 'physical', '#7fe0ff');
+          const t = focusTarget();
+          // Three arrows per replaced attack, 45% on-hit each.
+          if (t) for (let k = 0; k < 3; k++) this.applyOnHit(caster, t, 0.45 / 3);
+          return dealt;
+        }, { channel: true });
       } else if (caster.champId === 'DA_Camille19') {
         const kick = Math.max(1, Math.round([255, 380, 610][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(target.x, target.z, x.x, x.z) <= 2.4)) {
@@ -8018,6 +8067,10 @@ export class TftGameEngine {
     this.emitHud(true);
   }
 
+  public hasManagerHexes(): boolean {
+    return this.augments.some((a) => a.id.startsWith('DA_Augment19_Manager_StakeholderMeeting'));
+  }
+
   private grantMeeting(): string[] {
     const got = this.addUnitToRoster('DA_Leona19') ? ['레오나'] : [];
     const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].traits.includes('신동'));
@@ -8725,6 +8778,16 @@ export class TftGameEngine {
         a.kayleTimer = 0;
         a.baseAs /= 1.15;
         this.refreshActorDerived(a);
+      }
+      if (a.champId === 'DA_Shyvana19' && !a.dragon && a.hp / Math.max(1, a.maxHp) <= (a.star >= 3 ? 0.95 : 0.7)) {
+        a.dragon = true;
+        const bonus = [250, 450, 2000][Math.max(0, Math.min(2, a.star - 1))];
+        a.maxHp += bonus;
+        a.baseMaxHp += bonus;
+        a.hp += bonus;
+        a.baseAs *= a.star >= 3 ? 3.5 : 2.5;
+        this.refreshActorDerived(a);
+        this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#66e3ff', text: '용 형상' });
       }
       if (a.ekkoRewind) {
         // Ekko rewinds 35% of the damage taken over 4 seconds.
@@ -9568,6 +9631,7 @@ export class TftGameEngine {
       activeTraits,
       itemBench: [...this.itemBench],
       anvilChoice: this.quest.anvils[0] ?? null,
+      managerHexes: this.hasManagerHexes(),
       selectedItemIndex: this.selectedItemIndex,
       selectedUnitUid: this.selectedUnitUid,
       selectedUnit,

@@ -35,6 +35,14 @@ export const HEX_RADIUS = 1.05;
 export const HEX_WIDTH = Math.sqrt(3) * HEX_RADIUS;
 export const HEX_ROW_SPACING = 1.5 * HEX_RADIUS;
 
+/** The two extra manager hexes granted by the Stakeholder augments. */
+export const MANAGER_HEXES = [
+  { col: 1, row: 5 },
+  { col: 5, row: 5 },
+] as const;
+
+export const onManagerHex = (u: { col: number; row: number }): boolean => MANAGER_HEXES.some((h) => h.col === u.col && h.row === u.row);
+
 export function hexToWorld(col: number, row: number): { x: number; z: number } {
   // Odd-r offset layout centered on (0, 0)
   const xOffset = row % 2 === 1 ? HEX_WIDTH * 0.5 : 0;

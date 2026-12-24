@@ -479,6 +479,7 @@ export interface GameHudSnapshot {
   augmentChoices: AugmentDef[];
   /** Component Buffet: the four components on offer, or null. */
   anvilChoice: ItemId[] | null;
+  managerHexes: boolean;
   augmentRerolls: number;
   augmentSlotRerolls: number[];
   unlockQuests: Array<{

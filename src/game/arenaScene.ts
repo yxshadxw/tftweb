@@ -14,6 +14,7 @@ import {
   HEX_RADIUS,
   benchIndexToWorld,
   hexToWorld,
+  MANAGER_HEXES,
   isPlayerHex,
 } from './rules';
 import {
@@ -96,6 +97,28 @@ void main() {
 `;
 
 // TFT-style hex-pattern shield bubble: fresnel rim + flowing hexagonal energy cells.
+/** Training bots are a straw-and-wood practice dummy instead of a champion. */
+function dressAsTrainingDummy(rig: { root: THREE.Group; body: THREE.Group }): void {
+  rig.body.visible = false;
+  const wood = new THREE.MeshStandardMaterial({ color: '#8a5a32', roughness: 0.9 });
+  const straw = new THREE.MeshStandardMaterial({ color: '#d9b45b', roughness: 1 });
+  const paint = new THREE.MeshStandardMaterial({ color: '#c9402f', roughness: 0.8 });
+  const part = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number, z = 0, rz = 0, rx = 0) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(0, y, z);
+    mesh.rotation.set(rx, 0, rz);
+    mesh.castShadow = true;
+    rig.root.add(mesh);
+  };
+  part(new THREE.CylinderGeometry(0.34, 0.42, 0.14, 10), wood, 0.07);
+  part(new THREE.CylinderGeometry(0.09, 0.09, 0.6, 8), wood, 0.44);
+  part(new THREE.CylinderGeometry(0.3, 0.26, 0.62, 12), straw, 0.98);
+  part(new THREE.CylinderGeometry(0.06, 0.06, 1.05, 8), wood, 1.12, 0, Math.PI / 2);
+  part(new THREE.SphereGeometry(0.22, 14, 10), straw, 1.52);
+  part(new THREE.TorusGeometry(0.15, 0.03, 8, 20), paint, 1.0, 0.3);
+  part(new THREE.CircleGeometry(0.06, 16), paint, 1.0, 0.31);
+}
+
 const HEX_SHIELD_FRAGMENT = `
 uniform float uTime;
 uniform vec3 uColor;
@@ -1457,6 +1480,27 @@ export class TftArenaScene {
     this.hasSelectedItem = hasSelectedItem;
   }
 
+  private managerHexGroup: THREE.Group | null = null;
+
+  /** Gold rings on the manager hexes while a Stakeholder augment is owned. */
+  public setManagerHexes(show: boolean): void {
+    if (!this.managerHexGroup) {
+      if (!show) return;
+      this.managerHexGroup = new THREE.Group();
+      for (const h of MANAGER_HEXES) {
+        const geo = new THREE.RingGeometry(HEX_RADIUS * 0.6, HEX_RADIUS * 0.9, 6);
+        geo.rotateX(-Math.PI / 2);
+        geo.rotateY(Math.PI / 6);
+        const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#ffc23d', transparent: true, opacity: 0.6, depthWrite: false }));
+        const pos = hexToWorld(h.col, h.row);
+        ring.position.set(pos.x, 0.085, pos.z);
+        this.managerHexGroup.add(ring);
+      }
+      this.scene.add(this.managerHexGroup);
+    }
+    this.managerHexGroup.visible = show;
+  }
+
   public syncCarousel(offers: CarouselOffer[]): void {
     // Clear previous carousel units
     for (const cu of this.carouselUnits) {
@@ -1677,6 +1721,7 @@ export class TftArenaScene {
       let entry = this.unitVisuals.get(u.uid);
       if (!entry) {
       const rig = buildChampionRig(u.champId, u.star, u.team, this.textures.contactShadow);
+        if (u.uid.startsWith('bot_')) dressAsTrainingDummy(rig);
         rig.root.position.set(u.x, 0.08, u.z);
         rig.root.rotation.y = u.facing;
         rig.root.traverse((ch) => {

@@ -3,6 +3,7 @@
  * economy over time, delayed rewards, and combat stat bonuses.
  */
 import { CHAMPIONS, ITEMS } from './data';
+import { onManagerHex } from './rules';
 import type { AugmentDef, OwnedUnit } from './types';
 
 /** Items handed over after a number of finished player combats. */
@@ -95,7 +96,7 @@ export function augmentStatBonus(
       return unit.items.some((i) => i === 'DA_Component_Spatula' || i === 'DA_Component_FryingPan') ? { asPct: 0.2, manaRegen: 3 } : {};
     case 'DA_Augment19_Manager_StakeholderMeeting':
     case 'DA_Augment19_Manager_StakeholderMeetingLate':
-      return CHAMPIONS[unit.champId]?.traits.includes('매니저') ? { hpPct: 0.1, adPct: 0.03, apPct: 0.03 } : {};
+      return CHAMPIONS[unit.champId]?.traits.includes('매니저') && onManagerHex(unit) ? { hpPct: 0.1 } : {};
     case 'DA_TheGoldenDragon':
       return unit.items.includes('DA_Artifact_MogulsMail') ? { flatHp: 600, durability: 0.15 } : {};
     case 'DA_SoloPlate':

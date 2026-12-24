@@ -516,6 +516,8 @@ export default function App() {
             />
           )}
 
+          <ManagerHexSync show={hud.managerHexes} scene={sceneRef.current} />
+
           {hud.anvilChoice && hud.phase !== 'augment' && (
             <AnvilModal choices={hud.anvilChoice} onChoose={(id) => engine.chooseAnvil(id)} />
           )}
@@ -570,4 +572,11 @@ export default function App() {
       <RotateHint />
     </div>
   );
+}
+
+function ManagerHexSync({ show, scene }: { show: boolean; scene: { setManagerHexes: (v: boolean) => void } | null }) {
+  useEffect(() => {
+    scene?.setManagerHexes(show);
+  }, [show, scene]);
+  return null;
 }

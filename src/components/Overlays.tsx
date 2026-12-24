@@ -1,3 +1,4 @@
+import { ITEMS } from '../game/data';
 import { useEffect, useState } from 'react';
 import { Camera, Crown, Maximize2, Minimize2, RotateCcw, Smartphone, Sparkles, Swords, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { AUGMENT_CARD_BG_URL, describeAugmentEffects } from '../game/data';
@@ -375,6 +376,24 @@ export function RotateHint() {
       >
         세로로 계속하기
       </button>
+    </div>
+  );
+}
+
+export function AnvilModal({ choices, onChoose }: { choices: string[]; onChoose: (id: string) => void }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-24 z-40 flex justify-center">
+      <div className="pointer-events-auto rounded-xl border border-[#c8aa6e] bg-[#0b1420]/95 p-3 shadow-2xl">
+        <p className="mb-2 text-center text-sm font-bold text-[#ffe699]">조합 아이템 모루</p>
+        <div className="flex gap-2">
+          {choices.map((id) => (
+            <button key={id} type="button" onClick={() => onChoose(id)} className="flex w-20 flex-col items-center gap-1 rounded-lg border border-white/15 p-2 text-[11px] text-white hover:border-[#ffd452]">
+              {ITEMS[id]?.iconUrl && <img src={ITEMS[id].iconUrl} alt="" className="h-10 w-10" />}
+              {ITEMS[id]?.name ?? id}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { InGameRoomBar, MultiplayerLobby } from './components/MultiplayerLobby';
 import { AuthScreen } from './components/AuthScreen';
 import {
   AugmentModal,
+  AnvilModal,
   CarouselOverlay,
   GameOverModal,
   PauseModal,
@@ -513,6 +514,10 @@ export default function App() {
               hud={hud}
               onPickCarousel={(id) => engine.pickCarousel(id)}
             />
+          )}
+
+          {hud.anvilChoice && hud.phase !== 'augment' && (
+            <AnvilModal choices={hud.anvilChoice} onChoose={(id) => engine.chooseAnvil(id)} />
           )}
 
           {hud.phase === 'augment' && (

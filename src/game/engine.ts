@@ -277,6 +277,10 @@ interface SimCombatActor {
   rellHealLeft: number;
   rellAttackCount: number;
   synthShieldBank: number;
+  synthShieldLeft?: number;
+  synthShieldTimer?: number;
+  kayleTimer?: number;
+  ekkoRewind?: number;
   synthUsed: boolean;
   zeriStolen: boolean;
   baronStolen: boolean;
@@ -572,6 +576,11 @@ export class TftGameEngine {
 
   private grantItemToBench(itemId: ItemId): boolean {
     if (!ITEMS[itemId]) return false;
+    if (ITEMS[itemId].isComponent && this.augments.some((a) => a.id === 'DA_ComponentBuffet')) {
+      const rest = [...COMPONENT_ITEM_IDS].sort(() => Math.random() - 0.5).filter((id) => id !== itemId);
+      this.quest.anvils.push([itemId, ...rest.slice(0, 3)]);
+      return true;
+    }
     if (this.itemBench.length < this.maxItemBench) {
       this.itemBench.push(itemId);
       return true;
@@ -1266,9 +1275,9 @@ export class TftGameEngine {
     let hand = '';
     if (tfCount >= 5) {
       hand = '조커 한 다발';
-      for (let i = 0; i < 2; i++) this.addUnitToRoster('DA_TwistedFate19');
-      parts.push('트위스티드 페이트 ×2');
-      addGold(20);
+      this.addUnitToRoster('DA_TwistedFate19');
+      parts.push('트위스티드 페이트', ...this.grantRandomComponents(1));
+      addGold(12);
     } else if (maxIdCount >= 5) {
       hand = '퍼펙트 파이브';
       const cid = [...idCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
@@ -1319,8 +1328,10 @@ export class TftGameEngine {
     } else if (maxCostCount === 4) {
       hand = '포 오브 어 카인드';
       const roll = Math.floor(Math.random() * 3);
-      if (roll === 0) grantRandomChamp(4);
-      else if (roll === 1) addGold(8);
+      if (roll === 0) {
+        grantRandomChamp(4);
+        grantRandomChamp(3);
+      } else if (roll === 1) addGold(6);
       else parts.push(...this.grantRandomComponents(1));
     } else if (maxCostCount === 3) {
       hand = '쓰리 오브 어 카인드';
@@ -2174,7 +2185,7 @@ export class TftGameEngine {
 
   /** Seconds until the human player is released to run for a champion (lowest HP goes first). */
   public getCarouselReleaseRemaining(): number {
-    if (this.phase !== 'carousel') return 0;
+    if (this.phase !== 'carousel' || this.hasAugment('DA_YoungAndWildAndFree')) return 0;
     const order = this.getCarouselReleaseOrder();
     const idx = order.findIndex((p) => p.isHuman);
     if (idx < 0) return 0;
@@ -3007,7 +3018,7 @@ export class TftGameEngine {
     if (e.components) {
       for (let i = 0; i < e.components; i++) {
         if (this.itemBench.length < this.maxItemBench && COMPONENT_ITEM_IDS.length > 0) {
-          this.itemBench.push(COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)]);
+          this.grantItemToBench(COMPONENT_ITEM_IDS[Math.floor(Math.random() * COMPONENT_ITEM_IDS.length)]);
         }
       }
     }
@@ -3818,6 +3829,15 @@ export class TftGameEngine {
       .map((u) => ({ col: u.col, row: u.row }));
   }
 
+  private itemSuits(itemId: ItemId, champId: string): boolean {
+    const item = ITEMS[itemId];
+    const champ = CHAMPIONS[champId];
+    if (!item || !champ) return false;
+    if (champ.range <= 1 && champ.armor >= 45) return !!(item.hp || item.hpPct || item.armor || item.mr || item.durability);
+    if (champ.damageType === 'magic') return !!(item.apPct || item.manaRegen || item.startMana);
+    return !!(item.adPct || item.attackSpeed || item.critChance);
+  }
+
   private spawnCombatActor(
     u: OwnedUnit,
     team: 'player' | 'enemy',
@@ -3841,8 +3861,11 @@ export class TftGameEngine {
         ? RADIANT_ITEM_IDS.filter((id) => ITEMS[id]?.isRadiant && id !== 'DA_ThiefsGlovesRadiant')
         : COMPLETED_ITEM_IDS.filter((id) => ITEMS[id] && !ITEMS[id].isEmblem && !ITEMS[id].isConsumable));
       const extra: ItemId[] = [];
-      for (let i = 0; i < 2 && pool.length > 0; i++) {
-        const pick = pool[Math.floor(tgRng() * pool.length) % pool.length];
+      const lucky = team === 'player' && augs.some((a) => a.id.startsWith('DA_LuckyGloves'));
+      const fitting = lucky ? pool.filter((id) => this.itemSuits(id, u.champId)) : pool;
+      const choices = fitting.length >= 2 ? fitting : pool;
+      for (let i = 0; i < 2 && choices.length > 0; i++) {
+        const pick = choices[Math.floor(tgRng() * choices.length) % choices.length];
         if (!combatUnit.items.includes(pick) && !extra.includes(pick)) extra.push(pick);
       }
       combatUnit.items = [radiantGloves ? 'DA_ThiefsGlovesRadiant' : 'DA_ThiefsGloves', ...extra] as ItemId[];
@@ -4518,7 +4541,7 @@ export class TftGameEngine {
         if (a.sonaTimer >= 3 && a.stunTimer <= 0) {
           a.sonaTimer -= 3;
           const si = Math.max(0, Math.min(2, a.star - 1));
-          a.mana = Math.min(a.maxMana, a.mana + [30, 30, 100][si]);
+          a.mana = Math.min(a.maxMana, a.mana + [22, 22, 100][si]);
           const apScale = a.ap / 100;
           const bolt = Math.max(1, Math.round([120, 180, 1000][si] * apScale));
           const nearFoes = this.combatActors
@@ -4881,6 +4904,10 @@ export class TftGameEngine {
     const def = CHAMPIONS[attacker.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
     const stageNow = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
     this.refreshActorDerived(attacker);
+    if (attacker.champId === 'DA_Ziggs19') {
+      const zi = Math.max(0, Math.min(2, attacker.star - 1));
+      this.applyDamage(attacker, target, ([33, 50, 75][zi] * attacker.ap) / 100, 'magic', {});
+    }
     if (attacker.hero === 'Olaf') {
       this.bridge?.onVfx({ kind: 'attack', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff6036' });
     }
@@ -5620,9 +5647,9 @@ export class TftGameEngine {
         }
         for (const dtgt of dashTargets) {
           this.akaliPainted.add(dtgt.uid);
-          dtgt.armorShredPct = Math.max(dtgt.armorShredPct, 0.1);
+          dtgt.armorShredPct = Math.max(dtgt.armorShredPct, 0.08);
           dtgt.armorShredTimer = Math.max(dtgt.armorShredTimer, 6);
-          dtgt.mrShredPct = Math.max(dtgt.mrShredPct, 0.1);
+          dtgt.mrShredPct = Math.max(dtgt.mrShredPct, 0.08);
           dtgt.mrShredTimer = Math.max(dtgt.mrShredTimer, 6);
           const dd = this.applyDamage(caster, dtgt, lineDmg, 'physical', { isSkill: true });
           totalDealt += dd;
@@ -5733,7 +5760,9 @@ export class TftGameEngine {
         caster.baseAs *= 1.25;
       } else if (caster.champId === 'DA_DrMundo19') {
         const seconds = starIdx >= 2 ? 3.5 : 5;
-        const healTick = ([555, 709, 7212][starIdx] * scale) / 5;
+        const healTotal = caster.maxHp * 0.12 + [450, 550, 6791][starIdx] * scale;
+        showHeal(caster, this.healActor(caster, caster, healTotal * 0.4, false));
+        const healTick = (healTotal * 0.6) / 5;
         const rad = starIdx >= 2 ? 9 : 3.8;
         const tickDmg = Math.max(1, Math.round([25, 39, 218][starIdx] * scale));
         seq(5, seconds, (i) => {
@@ -6017,7 +6046,8 @@ export class TftGameEngine {
         caster.baseAs *= 1.2;
       } else if (caster.champId === 'DA_Kayle19') {
         caster.rangeWorld = Math.max(caster.rangeWorld, 12);
-        caster.baseAs *= 1.15;
+        if (!caster.kayleTimer) caster.baseAs *= 1.15;
+        caster.kayleTimer = 4.5;
         const swordAoe = Math.max(1, Math.round([180, 270, 2000][starIdx] * scale));
         const bonus = Math.max(1, Math.round([45, 68, 480][starIdx] * scale));
         fx(target, '#ffd452', { part: 'swords' });
@@ -6124,7 +6154,9 @@ export class TftGameEngine {
         const sDmg = Math.max(1, Math.round([42, 63, 350][starIdx] * scale));
         seq(strikes, 0.95, (i) => {
           const pool = enemiesByDistance(caster).slice(0, 3);
-          const yf = pool[i % Math.max(1, pool.length)];
+          const primary = focusTarget();
+          const others = pool.filter((f) => f !== primary);
+          const yf = i % 5 < 3 || others.length === 0 ? primary : others[i % others.length];
           if (!yf) return 0;
           fx(yf, i % 2 === 0 ? '#ff5f87' : '#6fb8ff', { hit: i, hits: strikes });
           return hurt(yf, sDmg, 'physical');
@@ -6134,6 +6166,10 @@ export class TftGameEngine {
           const ct = focusTarget();
           if (!ct) return 0;
           fx(ct, '#ff5f87', { part: 'cleave', isCrit: true });
+          if (caster.traits.includes('HEARTSTEEL')) {
+            ct.armorShredPct = Math.max(ct.armorShredPct, 0.3);
+            ct.armorShredTimer = Math.max(ct.armorShredTimer, 1);
+          }
           return hurt(ct, cleave, 'physical', true);
         }, { start: 1.0, channel: true });
       } else if (caster.champId === 'DA_Yorick19') {
@@ -6158,7 +6194,7 @@ export class TftGameEngine {
         fx(target, '#7a8bff');
         totalDealt += hurt(target, disc, 'magic');
         if (caster.spellCastCount % 4 === 0) {
-          const each = Math.round((disc * 1.6) / 4);
+          const each = Math.round(disc * 0.45);
           seq(1, 0, () => {
             fx(target, '#ff8be6', { part: 'collapse', isCrit: true });
             return hurtAll(enemiesNear(target, 99).slice(0, 4), each, 'magic', false, true);
@@ -6236,7 +6272,8 @@ export class TftGameEngine {
           return pool.length > 0 ? hurtAll(pool, spinTotal / 6 / pool.length, 'physical', i > 0) : 0;
         });
       } else if (caster.champId === 'DA_Ekko19') {
-        const healAmt = Math.round([125, 150, 200][starIdx] * scale + caster.maxHp * 0.14);
+        const healAmt = Math.round([125, 150, 200][starIdx] * scale + (caster.ekkoRewind ?? 0));
+        caster.ekkoRewind = 0;
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const slam = Math.max(1, Math.round([230, 345, 675][starIdx] * scale));
         totalDealt += this.applyDamage(caster, target, slam, 'magic', { isSkill: true });
@@ -6387,7 +6424,16 @@ export class TftGameEngine {
         fx(target, '#d96bff');
         totalDealt += hurt(target, Math.max(1, Math.round([117, 183, 285][starIdx] * scale)), 'magic');
       } else if (caster.champId === 'DA_Illaoi19') {
-        showHeal(caster, this.healActor(caster, caster, Math.round([300, 350, 550][starIdx] * scale), false));
+        if (caster.team === 'player' && this.quest.fame >= 175) {
+          // Platinum: durability and a gold instead of the heal.
+          caster.durability = Math.max(caster.durability, 0.15);
+          this.gold += 1;
+        } else {
+          showHeal(caster, this.healActor(caster, caster, Math.round([300, 350, 550][starIdx] * scale), false));
+          if (caster.team === 'player' && ROUND_SCHEDULE[this.scheduleIndex]?.type === 'pvp') {
+            this.quest.fame += 3 + Math.floor(Math.min(70, this.gold) / 10);
+          }
+        }
         const slam = Math.max(1, Math.round([120, 180, 270][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
           totalDealt += this.applyDamage(caster, f, slam, 'magic', { isSkill: true });
@@ -6398,6 +6444,13 @@ export class TftGameEngine {
         totalDealt += jDmg;
         showHeal(caster, this.healActor(caster, caster, Math.round(jDmg * 0.2), false));
         caster.baseAs *= 1.1;
+        if (caster.traits.includes('EDM') && traitCount('EDM') >= 2) {
+          const laser = Math.max(1, Math.round([42, 63, 100][starIdx] * scale));
+          for (const f of enemiesByDistance(caster).slice(0, 2)) {
+            fx(f, '#5affc8');
+            totalDealt += hurt(f, laser, 'magic');
+          }
+        }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#4cf0ff', text: '즉시 분쇄!' });
       } else if (caster.champId === 'DA_Karthus19') {
         const dmg = Math.max(1, Math.round([440, 660, 1000][starIdx] * scale));
@@ -7123,6 +7176,7 @@ export class TftGameEngine {
       }
     }
     if (target.team === 'player') this.addThresholdProgress('damageTaken', dealt);
+    if (target.champId === 'DA_Ekko19' && target.alive) target.ekkoRewind = (target.ekkoRewind ?? 0) + dealt * 0.35;
     if (target === this.bots.pinata) {
       const before = target.maxHp - target.hp - dealt;
       this.gold += Math.max(0, Math.floor((before + dealt) / 700) - Math.floor(Math.max(0, before) / 700));
@@ -7308,7 +7362,10 @@ export class TftGameEngine {
       if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브') && !target.synthUsed && ratio <= 0.35) {
         target.synthUsed = true;
         const shieldAmt = target.synthShieldBank * 0.4;
-        if (shieldAmt > 0) this.addShield(target, target, shieldAmt, '신스웨이브');
+        if (shieldAmt > 0) {
+          target.synthShieldLeft = this.addShield(target, target, shieldAmt, '신스웨이브');
+          target.synthShieldTimer = 4;
+        }
       }
       // Rell (Beat Drop): mount at 50% HP, heal to full over 1.5s, -45 max mana, line blasts every 3rd attack.
       if (target.champId === 'DA_Rell19' && target.traits.includes('비트의 대가') && !target.rellMounted && ratio <= 0.5) {
@@ -7906,7 +7963,9 @@ export class TftGameEngine {
   private freshQuest() {
     return {
       laterItems: [] as Array<{ rounds: number; items: ItemId[] }>,
+      fame: 0,
       fourId: null as string | null,
+      anvils: [] as ItemId[][],
       stickTrait: null as string | null,
       statBoosts: 0,
       shopLocked: 0,
@@ -7948,6 +8007,15 @@ export class TftGameEngine {
       this.addUnitToRoster('DA_DrMundo19');
       this.grantItemToBench('DA_WarmogsArmor');
     }
+  }
+
+  public chooseAnvil(itemId: ItemId): void {
+    const offer = this.quest.anvils[0];
+    if (!offer?.includes(itemId)) return;
+    this.quest.anvils.shift();
+    if (this.itemBench.length < this.maxItemBench) this.itemBench.push(itemId);
+    else this.gold += 1;
+    this.emitHud(true);
   }
 
   private grantMeeting(): string[] {
@@ -8645,6 +8713,28 @@ export class TftGameEngine {
     return total;
   }
 
+  /** Passives and timed champion effects. */
+  private tickChampionTimers(dt: number): void {
+    for (const a of this.combatActors) {
+      if (!a.alive) continue;
+      if (a.synthShieldTimer && (a.synthShieldTimer -= dt) <= 0) {
+        a.shield = Math.max(0, a.shield - (a.synthShieldLeft ?? 0));
+        a.synthShieldTimer = 0;
+      }
+      if (a.kayleTimer && (a.kayleTimer -= dt) <= 0) {
+        a.kayleTimer = 0;
+        a.baseAs /= 1.15;
+        this.refreshActorDerived(a);
+      }
+      if (a.ekkoRewind) {
+        // Ekko rewinds 35% of the damage taken over 4 seconds.
+        const heal = Math.min(a.ekkoRewind, Math.max(1, a.ekkoRewind * (dt / 4)));
+        a.ekkoRewind -= heal;
+        a.hp = Math.min(a.maxHp, a.hp + heal);
+      }
+    }
+  }
+
   private tickHeroForms(dt: number): void {
     for (const a of this.combatActors) {
       if (!a.alive || !a.hero) continue;
@@ -8761,6 +8851,7 @@ export class TftGameEngine {
   /** Timed combat effects from augments (player team only). */
   private tickAugmentTimers(dt: number): void {
     this.tickHeroForms(dt);
+    this.tickChampionTimers(dt);
     this.tickQuestTimers(dt);
     const crossed = (at: number) => this.combatElapsed >= at && this.combatElapsed - dt < at;
     const allies = this.combatActors.filter((a) => a.alive && a.team === 'player');
@@ -9476,6 +9567,7 @@ export class TftGameEngine {
       ownedCounts,
       activeTraits,
       itemBench: [...this.itemBench],
+      anvilChoice: this.quest.anvils[0] ?? null,
       selectedItemIndex: this.selectedItemIndex,
       selectedUnitUid: this.selectedUnitUid,
       selectedUnit,

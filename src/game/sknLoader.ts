@@ -4,7 +4,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { getModelViewerId } from './modelviewerMap';
 import { decodeRiotTex } from './texDecoder';
 import { decodeModelViewerClip } from './clipDecoder';
-import { ClipRowLite, getCastTimingForModel, registerCastTiming } from './castTimings';
+import { ClipRowLite, getCastClipNames, getCastTimingForModel, registerCastTiming } from './castTimings';
 
 const MODEL_API_BASE = 'https://tft.yxshadxw.dev';
 
@@ -74,6 +74,11 @@ const mvLookCache = new Map<string, Promise<MvTftLook | null>>();
 const mvTexCache = new Map<string, Promise<THREE.DataTexture | null>>();
 const mvClipsCache = new Map<string, Promise<THREE.AnimationClip[]>>();
 const MV_SKIP_MESH_RE = /(^recall|_recall|recall_|^joke$|^dance|djkeyboard|djgourd|^keyboard$|^guitar$|^mic_stand|smear|trail|shadow|outline|plane|dummy)/i;
+// Emote / title-card props that the combat clips never hide, so they would float next to the champion.
+const MV_EMOTE_PROPS: Readonly<Record<string, readonly string[]>> = {
+  tft19_aphelios_heartsteel2: ['sofa', 'bowl'],
+  tft19_lux_ionicspark: ['angel', 'devil'],
+};
 const MV_VFX_MESH_RE = /(tailvfx|^fire$|^vfx|vfx$|screen|wave|glow|aura)/i;
 
 interface LazyClipEntry {
@@ -129,7 +134,15 @@ function loadMvClipsCached(mvId: string, gltf: GLTF): Promise<THREE.AnimationCli
     const hasIdle = [...existingNames].some((n) => /(idle|stand|breath)/i.test(n));
 
     const chosen = new Map<string, LazyClipEntry>();
+    const castClips = getCastClipNames(mvId);
     for (const sel of MV_CLIP_SELECTORS) {
+      if (sel.role === 'cast' && castClips.length > 0) {
+        for (const name of castClips) {
+          const entry = lazy.find((c) => c.name === name);
+          if (entry?.uri && !chosen.has(entry.uri)) chosen.set(entry.uri, entry);
+        }
+        continue;
+      }
       if (sel.role === 'idle' && hasIdle) continue;
       if (sel.role === 'cast' && castTiming.clip) {
         const exact = lazy.find((c) => c.name === castTiming.clip);
@@ -162,7 +175,7 @@ function loadMvClipsCached(mvId: string, gltf: GLTF): Promise<THREE.AnimationCli
 
     // Fallback: if no cast clip matched after excluding "activation", allow spell/ewarp/ability/activation or Attack2 so casts look distinct
     const hasCast = [...chosen.values()].some((c) => /(spell|ewarp|ult|cast|ability|[qwer]activate|[qwer]dash)/i.test(c.name ?? ''));
-    if (!hasCast) {
+    if (!hasCast && castClips.length === 0) {
       const alt =
         lazy.find(
           (c) => /(spell|ewarp|ult|cast|ability|[qwer]activate|[qwer]dash|activation)/i.test(c.name ?? '') && !/(toidle|intoidle|spell_exit|traitactivation)/i.test(c.name ?? ''),
@@ -813,8 +826,9 @@ async function loadModelViewerInstance(
     const diffuseTex = texBySlot.get(slotName) ?? texBySlot.get(meshName);
 
     const isExtraFormMesh =
-      mvId === 'tft19_kayn_heartsteel2' &&
-      /(slayer|assassin|^horn|^helmet|^glass|flipbook)/i.test(`${meshName} ${slotName}`);
+      (mvId === 'tft19_kayn_heartsteel2' &&
+        /(slayer|assassin|^horn|^helmet|^glass|flipbook)/i.test(`${meshName} ${slotName}`)) ||
+      (MV_EMOTE_PROPS[mvId]?.includes(meshName) ?? false);
 
     if (
       (hasNamedSubmeshes && /^lod\d+$/i.test(mesh.name)) ||

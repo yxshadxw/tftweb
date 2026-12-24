@@ -2,6 +2,50 @@
 // The clip durations are measured from the real Set 19 animation files, so the combat engine can hold a champion
 // in its cast pose for the animation and land the damage at the cast point instead of instantly.
 
+import { CAST_SEQUENCES } from './castSequenceData';
+
+/** One real animation clip inside a skill. `seconds` longer than the clip loops it. */
+export interface CastStep {
+  clip: string;
+  from?: number;
+  seconds: number;
+}
+
+export interface CastVariant {
+  steps: CastStep[];
+  /** Seconds from the start of the cast to the moment the ability lands. */
+  hit: number;
+  /** Seconds the champion is held; anything after this is recovery that moving or attacking may cut short. */
+  lock: number;
+  /** Height of the jump while the ability moves the champion (leaps only). */
+  arc?: number;
+}
+
+export interface CastSequenceSet {
+  variants: CastVariant[];
+  /** Special version of the skill, used on every `altEvery`-th cast (`altEvery3` at 3 stars and up). */
+  alt?: CastVariant;
+  altEvery?: number;
+  altEvery3?: number;
+}
+
+/** The choreography for the Nth cast (1-based) of a combat, or null for models without one (PvE monsters). */
+export function getCastVariant(mvId: string | null | undefined, castNumber: number, star: number): CastVariant | null {
+  const set = mvId ? CAST_SEQUENCES[mvId] : undefined;
+  if (!set) return null;
+  const every = star >= 3 ? set.altEvery3 ?? set.altEvery : set.altEvery;
+  if (set.alt && every && castNumber % every === 0) return set.alt;
+  return set.variants[(castNumber - 1) % set.variants.length];
+}
+
+/** Every clip a model needs so all versions of its skill can play. */
+export function getCastClipNames(mvId: string): string[] {
+  const set = CAST_SEQUENCES[mvId];
+  if (!set) return [];
+  const all = [...set.variants, ...(set.alt ? [set.alt] : [])];
+  return [...new Set(all.flatMap((v) => v.steps.map((s) => s.clip)))];
+}
+
 export interface ClipRowLite {
   key: string;
   duration?: number;

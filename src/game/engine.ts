@@ -66,7 +66,7 @@ import {
   worldDistance,
 } from './rules';
 import { ActiveTrait } from './types';
-import { getCastTimingForModel } from './castTimings';
+import { CastVariant, getCastTimingForModel, getCastVariant } from './castTimings';
 import { getModelViewerId } from './modelviewerMap';
 import {
   AppScreen,
@@ -310,7 +310,8 @@ export interface EngineSceneBridge {
   onSelection: (uid: string | null, hasItem: boolean) => void;
   onVfx: (ev: CombatEventVfx) => void;
   onSwing: (uid: string) => void;
-  onCast: (uid: string, spellKind: NonNullable<import('./types').ChampionDef['spellKind']>, lockSeconds?: number) => void;
+  onCast: (uid: string, spellKind: NonNullable<import('./types').ChampionDef['spellKind']>, lockSeconds?: number, variant?: CastVariant) => void;
+  onCastInterrupted: (uid: string) => void;
   onFlash: (uid: string) => void;
   onScuttleParty?: (active: boolean) => void;
   onCameraPreset: (preset: CameraPreset) => void;
@@ -4723,11 +4724,14 @@ export class TftGameEngine {
   /** Starts a skill cast: the champion is held in its real cast animation and the ability lands at the cast point. */
   private beginSpellCast(caster: SimCombatActor, target: SimCombatActor): void {
     const def = CHAMPIONS[caster.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
-    const timing = getCastTimingForModel(getModelViewerId(def.apiName));
-    caster.castLockTimer = timing.lockSeconds;
+    const mvId = getModelViewerId(def.apiName);
+    const variant = getCastVariant(mvId, caster.spellCastCount + 1, caster.star);
+    const timing = getCastTimingForModel(mvId);
+    const lockSeconds = variant?.lock ?? timing.lockSeconds;
+    caster.castLockTimer = lockSeconds;
     audio.spellCast(def.spellKind);
-    this.bridge?.onCast(caster.uid, def.spellKind, timing.lockSeconds);
-    this.pendingCasts.push({ casterUid: caster.uid, targetUid: target.uid, remaining: timing.hitDelaySeconds });
+    this.bridge?.onCast(caster.uid, def.spellKind, lockSeconds, variant ?? undefined);
+    this.pendingCasts.push({ casterUid: caster.uid, targetUid: target.uid, remaining: variant?.hit ?? timing.hitDelaySeconds });
   }
 
   private tickPendingCasts(dt: number): void {
@@ -4735,22 +4739,24 @@ export class TftGameEngine {
     const waiting: typeof this.pendingCasts = [];
     for (const p of this.pendingCasts) {
       p.remaining -= dt;
-      if (p.remaining > 0) {
-        waiting.push(p);
-        continue;
-      }
       const caster = this.combatActors.find((a) => a.uid === p.casterUid);
       if (!caster || !caster.alive) continue;
       if (caster.stunTimer > 0) {
         // Crowd control during the wind-up interrupts the cast; the mana is kept so it recasts once the CC ends.
         caster.castLockTimer = 0;
         caster.mana = caster.maxMana;
+        this.bridge?.onCastInterrupted(caster.uid);
+        continue;
+      }
+      if (p.remaining > 0) {
+        waiting.push(p);
         continue;
       }
       const foes = this.combatActors.filter((a) => a.alive && a.team !== caster.team);
       if (foes.length === 0) continue;
       const target = foes.find((f) => f.uid === p.targetUid && f.untargetableTimer <= 0) ?? this.pickCombatTarget(caster, foes);
       if (!target) continue;
+      caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
       this.castSpell(caster, target, foes, true);
       this.refreshActorDerived(caster);
     }

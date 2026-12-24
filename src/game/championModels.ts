@@ -8,6 +8,7 @@ import {
   getPenguStarScale,
 } from './penguCustomization';
 import { loadChampionModelGroup } from './sknLoader';
+import type { CastVariant } from './castTimings';
 
 export type ChampionAnimState = 'idle' | 'run' | 'attack' | 'cast' | 'death';
 
@@ -27,6 +28,10 @@ export interface ChampionRig {
   actions?: Partial<Record<ChampionAnimState, THREE.AnimationAction>>;
   activeAction?: ChampionAnimState;
   playAction: (state: ChampionAnimState, fadeSeconds?: number) => void;
+  /** Plays a skill as its real clip chain. Returns false when the clips are not loaded (yet). */
+  startCast: (variant: CastVariant) => boolean;
+  /** Advances the clip chain; returns false once it has finished. */
+  updateCast: (dt: number) => boolean;
   setFlash: (amount: number) => void;
   setTint: (hex: number, intensity: number) => void;
 }
@@ -551,6 +556,29 @@ export function buildChampionRig(
     baseEmissives.set(m, { color: m.emissive.getHex(), intensity: m.emissiveIntensity });
   }
 
+  // Skill clip chain currently playing, and the action the next clip has to blend out of.
+  let castClips: Map<string, THREE.AnimationAction> | undefined;
+  let castRun: { steps: Array<{ action: THREE.AnimationAction; from: number; seconds: number }>; index: number; t: number } | null = null;
+  let currentAction: THREE.AnimationAction | undefined;
+  const enterCastStep = (fadeSeconds: number): void => {
+    if (!castRun) return;
+    const { action, from, seconds } = castRun.steps[castRun.index];
+    const prev = currentAction;
+    const loops = from + seconds > action.getClip().duration + 0.05;
+    action.reset();
+    action.setLoop(loops ? THREE.LoopRepeat : THREE.LoopOnce, loops ? Infinity : 1);
+    action.clampWhenFinished = true;
+    action.time = from;
+    action.setEffectiveTimeScale(1);
+    action.setEffectiveWeight(1);
+    action.play();
+    if (prev && prev !== action) {
+      prev.fadeOut(fadeSeconds);
+      action.fadeIn(fadeSeconds);
+    }
+    currentAction = action;
+  };
+
   const rig: ChampionRig = {
     root,
     body,
@@ -574,19 +602,49 @@ export function buildChampionRig(
             : 'idle';
       const next = rig.actions[targetState];
       if (!next) return;
-      if (rig.activeAction === targetState) {
+      if (rig.activeAction === targetState && currentAction === next) {
         if (targetState === 'idle' || targetState === 'run' || targetState === 'death') return;
         if (next.isRunning()) return;
       }
-      const prev = rig.activeAction ? rig.actions[rig.activeAction] : undefined;
+      const prev = currentAction;
+      const fromCast = castRun !== null;
+      castRun = null;
       next.reset();
       next.setEffectiveTimeScale(1);
       next.setEffectiveWeight(1);
       next.play();
       if (prev && prev !== next) {
-        prev.crossFadeTo(next, fadeSeconds, true);
+        // Never time-warp out of a skill: its clips are far shorter than the idle loop.
+        prev.crossFadeTo(next, fadeSeconds, !fromCast);
       }
+      currentAction = next;
       rig.activeAction = targetState;
+    },
+    startCast: (variant: CastVariant) => {
+      if (!castClips) return false;
+      const steps = variant.steps.flatMap((s) => {
+        const action = castClips?.get(s.clip);
+        return action ? [{ action, from: s.from ?? 0, seconds: s.seconds }] : [];
+      });
+      if (steps.length === 0) return false;
+      castRun = { steps, index: 0, t: 0 };
+      rig.activeAction = 'cast';
+      enterCastStep(0.08);
+      return true;
+    },
+    updateCast: (dt: number) => {
+      if (!castRun) return false;
+      castRun.t += dt;
+      while (castRun.t >= castRun.steps[castRun.index].seconds) {
+        castRun.t -= castRun.steps[castRun.index].seconds;
+        if (castRun.index + 1 >= castRun.steps.length) {
+          castRun = null;
+          return false;
+        }
+        castRun.index += 1;
+        enterCastStep(0.06);
+      }
+      return true;
     },
     setFlash: (amount: number) => {
       const list = rig.hasRealModel ? realHitMats : hitFlashMats;
@@ -664,6 +722,7 @@ export function buildChampionRig(
         rig.mixer = mixer;
         rig.actions = actions;
         rig.hasRealAnimation = true;
+        castClips = new Map(loaded.animations.map((c) => [c.name, mixer.clipAction(c)]));
         rig.playAction('idle', 0);
       }
     }

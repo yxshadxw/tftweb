@@ -23,6 +23,7 @@ import {
   ChampionRig,
   getChampionBaseScale,
 } from './championModels';
+import type { CastVariant } from './castTimings';
 import {
   DEFAULT_PENGU_CUSTOMIZATION,
   getPenguStarScale,
@@ -174,6 +175,11 @@ interface UnitVisualEntry {
   castTimer: number;
   castDuration: number;
   castKind: SpellKind;
+  castArc: number;
+  /** The cast is driven by the real clip chain rather than the generic single-clip fallback. */
+  castFromClips?: boolean;
+  /** Skill dash in progress: a straight, constant-speed move instead of the usual smoothing. */
+  dash?: { fromX: number; fromZ: number; toX: number; toZ: number; t: number; duration: number };
   prevX: number;
   prevZ: number;
   walkPhase: number;
@@ -1593,6 +1599,7 @@ export class TftArenaScene {
         castTimer: 0,
         castDuration: 0.58,
         castKind: def.spellKind,
+        castArc: 0,
         prevX: pos.x,
         prevZ: pos.z,
         walkPhase: Math.random() * Math.PI * 2,
@@ -1649,6 +1656,7 @@ export class TftArenaScene {
           castTimer: 0,
           castDuration: 0.58,
           castKind: CHAMPIONS[u.champId]?.spellKind ?? 'arcane_nova',
+          castArc: 0,
           prevX: u.x,
           prevZ: u.z,
           walkPhase: Math.random() * Math.PI * 2,
@@ -1665,6 +1673,11 @@ export class TftArenaScene {
         this.unitVisuals.set(u.uid, entry);
       }
       entry.location = 'board';
+      if (entry.castTimer > 0 && Math.hypot(u.x - entry.targetX, u.z - entry.targetZ) > 0.6) {
+        const { x, z } = entry.rig.root.position;
+        const duration = Math.max(0.14, Math.min(0.32, Math.hypot(u.x - x, u.z - z) / 16)) + (entry.castArc > 0 ? 0.15 : 0);
+        entry.dash = { fromX: x, fromZ: z, toX: u.x, toZ: u.z, t: 0, duration };
+      }
       entry.targetX = u.x;
       entry.targetZ = u.z;
       entry.targetFacing = u.facing;
@@ -2008,12 +2021,21 @@ export class TftArenaScene {
     if (active) audio.crab();
   }
 
-  public triggerUnitCast(uid: string, spellKind: SpellKind, lockSeconds?: number): void {
+  public cancelUnitCast(uid: string): void {
+    const entry = this.unitVisuals.get(uid);
+    if (!entry) return;
+    entry.castTimer = 0;
+    if (entry.rig.activeAction === 'cast') entry.rig.playAction('idle', 0.12);
+  }
+
+  public triggerUnitCast(uid: string, spellKind: SpellKind, lockSeconds?: number, variant?: CastVariant): void {
     const entry = this.unitVisuals.get(uid);
     if (!entry) return;
     entry.castKind = spellKind;
     entry.castDuration = lockSeconds && lockSeconds > 0 ? lockSeconds : 0.58;
     entry.castTimer = entry.castDuration;
+    entry.castArc = variant?.arc ?? 0;
+    entry.castFromClips = variant ? entry.rig.startCast(variant) : false;
     // Wind-up charge aura at caster's feet so every cast telegraphs cleanly before impact.
     const cx = entry.rig.root.position.x;
     const cz = entry.rig.root.position.z;
@@ -2021,10 +2043,9 @@ export class TftArenaScene {
     const glow = def?.palette.glow ?? '#7cf5f0';
     const isHighCost = (def?.cost ?? 1) >= 4;
     this.spawnRing(cx, cz, glow, isHighCost ? 3.0 : 2.3);
-    this.spawnFlare(cx, 1.25, cz, glow, isHighCost ? 3.1 : 2.2);
-    this.spawnBurst(cx, 1.15, cz, glow, isHighCost ? 14 : 9);
+    // Kept at ground level: a flare or pillar here would hide the champion's own wind-up.
+    this.spawnBurst(cx, 0.4, cz, glow, isHighCost ? 14 : 9);
     if (isHighCost) {
-      this.spawnPillar(cx, cz, glow, 1.15, 3.6);
       this.spawnRing(cx, cz, '#ffe9a8', 1.85);
     }
   }
@@ -3209,7 +3230,16 @@ export class TftArenaScene {
     let idx = 0;
     for (const u of this.unitVisuals.values()) {
       idx += 1;
-      if (this.dragUid !== u.uid) {
+      if (u.dash && u.alive && this.dragUid !== u.uid) {
+        const d = u.dash;
+        d.t = Math.min(1, d.t + dt / d.duration);
+        u.rig.root.position.set(
+          THREE.MathUtils.lerp(d.fromX, d.toX, d.t),
+          0.08 + Math.sin(d.t * Math.PI) * u.castArc,
+          THREE.MathUtils.lerp(d.fromZ, d.toZ, d.t),
+        );
+        if (d.t >= 1) u.dash = undefined;
+      } else if (this.dragUid !== u.uid) {
         u.rig.root.position.x = THREE.MathUtils.lerp(u.rig.root.position.x, u.targetX, damp);
         u.rig.root.position.z = THREE.MathUtils.lerp(u.rig.root.position.z, u.targetZ, damp);
         u.rig.root.position.y = THREE.MathUtils.lerp(u.rig.root.position.y, 0.08, damp);
@@ -3269,7 +3299,18 @@ export class TftArenaScene {
         u.rig.body.position.set(0, 0, 0);
         u.rig.body.rotation.set(0, 0, 0);
         u.rig.body.scale.set(1, 1, 1);
-        if (u.castTimer > 0) {
+        if (u.castFromClips) {
+          u.castTimer = Math.max(0, u.castTimer - dt);
+          const playing = u.rig.updateCast(dt);
+          // Once the strike has landed, the recovery gives way to whatever the champion does next.
+          const interrupted = u.castTimer <= 0 && !u.dash && (u.attackTimer > 0 || isMoving);
+          if (!playing || interrupted) {
+            // A chain a few frames shorter than the lock must not fall through to the single-clip path below.
+            u.castTimer = 0;
+            u.castFromClips = false;
+            u.rig.playAction(u.attackTimer > 0 ? 'attack' : isMoving ? 'run' : 'idle', interrupted ? 0.1 : 0.18);
+          }
+        } else if (u.castTimer > 0) {
           u.castTimer = Math.max(0, u.castTimer - dt);
           u.rig.playAction('cast', 0.1);
           // Fit the real cast clip into the engine's cast lock so the animation and the damage stay in sync.
@@ -3419,7 +3460,7 @@ export class TftArenaScene {
         // Subtle magic-energy glow tint on the caster during spell wind-up.
         const p = Math.sin((u.castTimer / Math.max(0.1, u.castDuration)) * Math.PI);
         const glowHex = new THREE.Color(CHAMPIONS[u.champId]?.palette.glow ?? '#7cf5f0').getHex();
-        u.rig.setTint(glowHex, 0.14 + p * 0.24);
+        u.rig.setTint(glowHex, p * 0.1);
       } else if (u.flashTimer <= 0) {
         u.rig.setTint(0, 0);
       }

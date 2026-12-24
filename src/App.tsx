@@ -478,6 +478,8 @@ export default function App() {
         <>
           <GameHud
             hud={hud}
+            onFlipRecord={() => engine.flipRecord()}
+            onBlingOffer={(cashOut) => engine.answerBlingOffer(cashOut)}
             onToggleMute={() => engine.toggleMute()}
             onPause={() => engine.togglePause()}
             onSelectItem={(idx) => engine.selectItem(idx)}

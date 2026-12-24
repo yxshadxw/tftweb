@@ -45,7 +45,14 @@ export interface ChampionPalette {
   glow: string;
 }
 
+export type ChampionRole = 'tank' | 'fighter' | 'reaper' | 'carry' | 'caster' | 'specialist';
+
 export interface ChampionDef {
+  /** Combat role: decides mana generation and the role passive. */
+  role?: ChampionRole;
+  /** How long the ability's own shield lasts. */
+  abilityShieldSec?: number;
+  roleDamage?: 'ad' | 'ap' | 'hybrid';
   id: string;
   apiName: string;
   name: string;
@@ -166,6 +173,8 @@ export interface AugmentEffects {
   excessHealShield?: number;
   grantItems?: Array<{ itemId: ItemId; count: number }>;
   grantChamps?: string[];
+  /** Star level of granted champions that do not arrive at one star. */
+  grantStars?: Record<string, 2>;
   radiantItems?: number;
   artifacts?: number;
   artifactAnvils?: number;
@@ -434,6 +443,7 @@ export interface GameHudSnapshot {
   selectedUnitUid: string | null;
   selectedUnit: {
     uid: string;
+    champId: string;
     name: string;
     title: string;
     star: 1 | 2 | 3 | 4;
@@ -510,6 +520,8 @@ export interface GameHudSnapshot {
   roundResult: RoundResultSummary | null;
   aiFill: boolean;
   quests: AugmentQuestHud[];
+  /** True Damage record: chosen side, unspent Bling and whether it can be cashed out now. */
+  record: { side: 'A' | 'B'; bling: number; offer: boolean; nextTier: number | null; combatsLeft: number } | null;
   carouselReleaseIn: number;
   carouselOrderText: string | null;
   encounter: { id: string; presenter: string; name: string; desc: string } | null;

@@ -147,6 +147,9 @@ body {
   .hud-traits-scroll {
     max-height: max(210px, calc(100dvh - 505px));
   }
+  .hud-traits-scroll.with-record {
+    max-height: max(152px, calc(100dvh - 563px));
+  }
   .hud-selected-card {
     left: auto;
     right: 176px;

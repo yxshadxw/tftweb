@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Search, Sparkles, Shield, Swords, Zap, Heart } from 'lucide-react';
-import { CHAMPIONS, TIER_COLORS, TRAITS } from '../game/data';
+import { CHAMPIONS, ROLE_LABEL, ROLE_RULE, TIER_COLORS, TRAITS } from '../game/data';
 import { ChampionDef } from '../game/types';
 
 const COST_FILTERS = [0, 1, 2, 3, 4, 5, 7] as const;
@@ -173,6 +173,11 @@ export function ChampionCodex() {
           </div>
 
           <div className="p-3 flex flex-col gap-2.5 flex-1">
+            {selected.role && (
+              <div className="text-[10px] text-[#8fa3b7]">
+                <b className="text-[#c8aa6e]">{ROLE_LABEL[selected.role]}</b> · {ROLE_RULE[selected.role]}
+              </div>
+            )}
             <div className="grid grid-cols-4 gap-1 text-center">
               {[
                 { icon: Heart, label: '체력', val: selected.hp, col: '#69db7c' },

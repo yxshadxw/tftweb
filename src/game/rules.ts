@@ -604,10 +604,11 @@ export function computeUnitStats(
     if (it.teamSize) teamSize += it.teamSize;
     if (it.dmgAmp) dmgAmp += it.dmgAmp;
     if (it.manaRegen) manaRegen += it.manaRegen;
+    if (it.lifesteal) lifesteal += it.lifesteal;
     if (it.precision) precision = true;
     if (itemId === 'DA_AdaptiveHelm' || itemId === 'DA_AdaptiveHelm_Radiant') {
       const radiant = itemId === 'DA_AdaptiveHelm_Radiant';
-      if (def.range <= 1) {
+      if (def.role === 'tank' || def.role === 'fighter') {
         armor += radiant ? 85 : 35;
         mr += radiant ? 85 : 35;
       } else {
@@ -640,14 +641,13 @@ export function computeUnitStats(
       case 'DA_BrambleVestRadiant':
         hpPct += 0.12;
         break;
-      case 'DA_DeathbladeRadiant':
-        adPct += 0.30;
-        break;
-      case 'DA_RabadonsDeathcap_Radiant':
-        apPct += 0.30;
-        break;
       case 'DA_SteadfastHeartRadiant':
         // Dynamic 30% (above 50% HP) / 10% (below) durability is applied in engine applyDamage.
+        break;
+      case 'DA_Choreographer19_Emblem':
+        // Front two rows: 25% stronger healing and shields. Back two rows: 20% attack speed.
+        if (isFrontRow(unit.row)) healShieldPower += 0.25;
+        else asPct += 0.2;
         break;
       case 'DA_BlueBuffRadiant':
         startMana += 20;
@@ -777,7 +777,7 @@ export function computeUnitStats(
     if (members.has('아펠리오스')) hsAs += 0.06;
     if (members.has('소나')) hsHeal += 0.05;
     hsDur += 0.03 * emblemCount;
-    const hsMult = traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.4 : 1;
+    const hsMult = (traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.4 : 1) * (unit.items.includes('DA_Heartsteel19_Emblem') ? 1.25 : 1);
     flatHp += hsHp * hsMult;
     adPct += hsAd * hsMult;
     apPct += hsAp * hsMult;
@@ -823,7 +823,7 @@ export function computeUnitStats(
     adPct += b;
     apPct += b;
   }
-  // Prodigy: allies +1 mana per attack; Prodigies 2/3/5/6 mana per attack.
+  // Prodigy: allies +1 mana regen per second; Prodigies 2/3/5/6.
   if (traitCount('신동') >= 2) {
     const c = traitCount('신동');
     if (hasTrait('신동')) {
@@ -872,7 +872,7 @@ export function computeUnitStats(
         bestUid = bu.uid;
       }
     }
-    if (bestUid === unit.uid) adPct += traitCount('스타 제조기') >= 4 ? 0.40 : 0.20;
+    if (bestUid === unit.uid || unit.items.includes('DA_Hitmaker19_Emblem')) adPct += traitCount('스타 제조기') >= 4 ? 0.45 : 0.20;
   }
   // Emo: Amumu gains 25/40/55 Armor/MR when starting with no adjacent ally.
   if (traitCount('이모코어') >= 1 && def.name === '아무무') {
@@ -1150,14 +1150,23 @@ export function computeUnitStats(
     const instruments = Math.min(5, Math.max(0, ctx.malzaharInstruments ?? 0));
     if (instruments > 0) apPct += 0.03 * instruments * (def.name === '말자하' ? 2 : 1);
   }
+  // Casters regenerate 2 mana per second.
+  if (def.role === 'caster') manaRegen += 2;
+  if (def.id === 'DA_Nunu19') manaRegen += unit.star >= 3 ? 40 : 10;
   const maxHp = Math.round((baseHp + flatHp) * (1 + hpPct));
+  if (unit.items.includes('DA_Juggernaut19_Emblem')) dmgAmp += (maxHp / 1000) * 0.05;
+  if (unit.items.includes('DA_Bodyguard19_Emblem')) {
+    adPct += armor * 0.002;
+    apPct += mr * 0.002;
+  }
   // Country Alistar: 15% durability when his bonus HP is 450+.
   if (traitCount('컨트리') >= 1 && def.name === '알리스타' && maxHp - baseHp >= 450) durability += 0.15;
   startShield += Math.round(maxHp * shieldPct);
-  const ad = Math.round(baseAd * (1 + adPct));
-  const ap = Math.round(100 * (1 + apPct));
+  const has = (id: string): boolean => unit.items.includes(id);
+  const ad = Math.round(baseAd * (1 + adPct * (has('DA_DeathbladeRadiant') ? 1.3 : has('DA_Deathblade') ? 1.15 : 1)));
+  const ap = Math.round(100 * (1 + apPct * (has('DA_RabadonsDeathcap_Radiant') ? 1.3 : has('DA_RabadonsDeathcap') ? 1.15 : 1)));
   const attackSpeed = Math.min(5, Number((baseAs * (1 + asPct)).toFixed(3)));
-  const finalMaxMana = Math.max(10, maxMana);
+  const finalMaxMana = def.maxMana < 10 ? def.maxMana : Math.max(10, maxMana);
   return {
     maxHp,
     ad,

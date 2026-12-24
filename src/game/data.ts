@@ -14,6 +14,7 @@ import {
   CarouselOffer,
   ChampionDef,
   ChampionPalette,
+  ChampionRole,
   ItemDef,
   ItemId,
   OpeningEncounterDef,
@@ -284,7 +285,7 @@ for (const raw of SET19_RAW.traits) {
     const rawVal = vars[String(bp)];
     if (rawVal) return `(${bp}) ${formatTraitText(String(rawVal))}`;
     if (raw.name === 'True Damage') {
-      if (bp === 3) return '(3) A면: 추가 고정 피해 18% · 처치 시 블링 +2, 승리 +15 / B면: 패배 시 블링 20+연패당 +4';
+      if (bp === 3) return '(3) A면: 추가 고정 피해 18% · 처치 시 블링 +2, 승리 +15 / B면: 패배 시 블링 22+연패당 +4, 승리 시 -10%';
       if (bp === 5) return '(5) A면: 추가 고정 피해 30% · 처치 시 블링 +4, 승리 +20 / B면: 라운드마다 체력 +2, XP +2';
     }
     return `${bp}명 활성화`;
@@ -502,6 +503,7 @@ for (const c of SET19_RAW.champions) {
     baseShieldOrHeal: parsed.shield ?? parsed.heal,
     secondaryDamage: parsed.secondaryDmg,
     abilityHeal: parsed.heal,
+    abilityShieldSec: Number(c.ability.desc.match(/(\d+(?:\.\d+)?)초 동안[^.]{0,24}보호막/)?.[1]) || undefined,
     abilityShield: parsed.shield,
     abilityAllyShield: parsed.allyShield,
     abilityHealTarget: parsed.healTarget,
@@ -688,15 +690,17 @@ interface RawItem {
 /** Trait emblems that augments hand out but the scraped item list does not include. */
 const EXTRA_EMBLEMS: RawItem[] = (
   [
-    ['DA_Choreographer19_Emblem', '안무가'],
-    ['DA_Jazz19_Emblem', '재즈'],
-    ['DA_Manager19_Emblem', '매니저'],
-    ['DA_TrueDamage19_Emblem', 'True Damage'],
+    ['DA_Choreographer19_Emblem', '안무가', ' 전방 2열: 체력 회복 및 보호막 효과 25% 증가. 후방 2열: 공격 속도 20% 및 추가 이동 속도'],
+    ['DA_GlitterBomb19_Emblem', '하이퍼팝', ''],
+    ['DA_Jazz19_Emblem', '재즈', ''],
+    ['DA_Juggernaut19_Emblem', '전쟁기계', ' 및 저지 불가 상태가 됨. 최대 체력 1,000당 피해 증폭 5% 획득'],
+    ['DA_Manager19_Emblem', '매니저', '. 스킬 사용 시 사용한 마나의 20%를 스포트라이트 칸에 있는 아군에게 부여'],
+    ['DA_TrueDamage19_Emblem', 'True Damage', ''],
   ] as const
-).map(([apiName, trait]) => ({
+).map(([apiName, trait, extra]) => ({
   apiName,
   name: `${trait} 상징`,
-  desc: `장착 시 ${trait} 특성 획득`,
+  desc: `장착 시 ${trait} 특성 획득${extra}`,
   isComponent: false,
   isEmblem: true,
   composition: [],
@@ -830,29 +834,102 @@ const ITEM_COLORS: Record<string, string> = {
   DA_Component_FryingPan: '#f09e52',
 };
 
-/** Items whose stats are not the sum of their components (patch 19.1 reworks and 19.2 changes). */
-const BASE_ITEM_STATS: Record<string, Partial<ItemDef>> = {
-  DA_Deathblade: { adPct: 0.6 },
-  DA_RabadonsDeathcap: { apPct: 0.6 },
-  DA_Crownguard: { hp: 150, apPct: 0.1 },
-  DA_Bloodthirster: { adPct: 0.15, apPct: 0.15 },
-  DA_SpearOfShojin: { adPct: 0.18, apPct: 0.18 },
-  DA_IonicSpark: { hp: 350 },
-  DA_BlueBuff: { startMana: 10, manaRegen: 6 },
-  DA_NashorsTooth: { attackSpeed: 0.15 },
-  DA_SteadfastHeart: { hp: 300 },
+/** Stat line of every component, completed item and emblem (live Set 19 item table, patch 19.2b, lolchess.gg). */
+const LIVE_ITEM_STATS: Record<string, string> = {
+  DA_AdaptiveHelm: '%i:scaleMR% +20 %i:TFTManaRegen% +3',
+  DA_JeweledGauntlet: '%i:scaleAP% +35% %i:scaleCrit% +35%',
+  DA_Component_BFSword: '%i:scaleAD% +10%',
+  DA_Bloodthirster: '%i:scaleAD% +15% %i:scaleAP% +15% %i:scaleMR% +20 %i:scaleSV% +20%',
+  DA_BlueBuff: '%i:scaleAD% +15% %i:scaleAP% +15% %i:TFTManaRegen% +6',
+  DA_BrambleVest: '%i:scaleArmor% +50',
+  DA_Component_ChainVest: '%i:scaleArmor% +20',
+  DA_Crownguard: '%i:scaleHealth% +150 %i:scaleAP% +10% %i:scaleArmor% +20',
+  DA_DragonsClaw: '%i:scaleMR% +60',
+  DA_Evenshroud: '%i:scaleMR% +20 %i:scaleHealth% +250',
+  DA_ProtectorsVow: '%i:scaleArmor% +25 %i:scaleMR% +25 %i:TFTManaRegen% +1',
+  DA_Component_GiantsBelt: '%i:scaleHealth% +150',
+  DA_GiantSlayer: '%i:scaleAD% +15% %i:scaleAP% +15% %i:scaleAS% +15% %i:scaleDA% +15%',
+  DA_StrikersFlail: '%i:scaleHealth% +150 %i:scaleAS% +10% %i:scaleCrit% +20% %i:scaleDA% +10%',
+  DA_EdgeOfNight: '%i:scaleAD% +10% %i:scaleAP% +10% %i:scaleArmor% +20 %i:scaleAS% +15%',
+  DA_GuinsoosRageblade: '%i:scaleAP% +10% %i:scaleAS% +10%',
+  DA_HandOfJustice: '%i:scaleCrit% +20% %i:TFTManaRegen% +1',
+  DA_HextechGunblade: '%i:scaleAD% +20% %i:scaleAP% +20% %i:scaleSV% +15% %i:TFTManaRegen% +1',
+  DA_InfinityEdge: '%i:scaleAD% +35% %i:scaleCrit% +35%',
+  DA_IonicSpark: '%i:scaleHealth% +350 %i:scaleAP% +15% %i:scaleMR% +35',
+  DA_GargoyleStoneplate: '%i:scaleHealth% +100 %i:scaleArmor% +25 %i:scaleMR% +25',
+  DA_LastWhisper: '%i:scaleAD% +15% %i:scaleAS% +20% %i:scaleCrit% +20%',
+  DA_Deathblade: '%i:scaleAD% +60%',
+  DA_ArchangelsStaff: '%i:scaleAP% +30% %i:TFTManaRegen% +1',
+  DA_Morellonomicon: '%i:scaleHealth% +150 %i:scaleAP% +20% %i:TFTManaRegen% +1',
+  DA_NashorsTooth: '%i:scaleHealth% +150 %i:scaleAP% +15% %i:scaleAS% +15% %i:scaleCrit% +20%',
+  DA_Component_NeedlesslyLargeRod: '%i:scaleAP% +10%',
+  DA_Component_NegatronCloak: '%i:scaleMR% +20',
+  DA_Quicksilver: '%i:scaleMR% +20 %i:scaleAS% +15% %i:scaleCrit% +20%',
+  DA_RabadonsDeathcap: '%i:scaleAP% +60%',
+  DA_Component_RecurveBow: '%i:scaleAS% +10%',
+  DA_RedBuff: '%i:scaleAS% +45% %i:scaleDA% +3%',
+  DA_SpiritVisage: '%i:scaleHealth% +300 %i:scaleDR% +10% %i:TFTManaRegen% +2',
+  DA_KrakensFury: '%i:scaleAD% +10% %i:scaleMR% +20 %i:scaleAS% +10%',
+  DA_Component_SparringGloves: '%i:scaleCrit% +20%',
+  DA_SpearOfShojin: '%i:scaleAD% +18% %i:scaleAP% +18% %i:TFTManaRegen% +1',
+  DA_SteadfastHeart: '%i:scaleArmor% +20 %i:scaleCrit% +20%',
+  DA_SteraksGage: '%i:scaleHealth% +300 %i:scaleAD% +45%',
+  DA_SunfireCape: '%i:scaleHealth% +150 %i:scaleArmor% +20',
+  DA_Component_TearOfTheGoddess: '%i:TFTManaRegen% +1',
+  DA_ThiefsGloves: '%i:scaleHealth% +150 %i:scaleCrit% +20%',
+  DA_TitansResolve: '%i:scaleArmor% +20 %i:scaleAS% +10%',
+  DA_VoidStaff: '%i:scaleAP% +35% %i:scaleAS% +15% %i:TFTManaRegen% +1',
+  DA_WarmogsArmor: '%i:scaleHealth% +550',
+  DA_Arcanist19_Emblem: '%i:scaleAP% +25%',
+  DA_Oceansong19_Emblem: '%i:scaleHealth% +250 %i:TFTManaRegen% +2',
+  DA_Bodyguard19_Emblem: '%i:scaleArmor% +30 %i:scaleMR% +30',
+  DA_Virtuosos19_Emblem: '%i:scaleArmor% +20 %i:scaleMR% +20 %i:scaleAS% +20%',
+  DA_Frontman19_Emblem: '%i:scaleHealth% +200',
+  DA_Heartsteel19_Emblem: '%i:scaleArmor% +20 %i:scaleMR% +20 %i:scaleAD% +15% %i:scaleAP% +15%',
+  DA_Hitmaker19_Emblem: '%i:scaleAD% +25%',
+  DA_IllBeats19_Emblem: '%i:scaleHealth% +300 %i:scaleAS% +20%',
+  DA_IonicSpark19_Emblem: '%i:scaleArmor% +20 %i:scaleMR% +20 %i:scaleAS% +20%',
+  DA_KDA19_Emblem: '%i:scaleHealth% +100 %i:scaleAD% +10% %i:scaleAP% +10%',
+  DA_Pentakill19_Emblem: '%i:scaleHealth% +250 %i:scaleAD% +15% %i:scaleAP% +15%',
+  TFT_Emblem_CHANGEME: '%i:scaleHealth% +150 %i:TFTManaRegen% +1',
+  DA_Renegade19_Emblem: '%i:scaleCrit% +20%',
+  DA_DemonVision19_Emblem: '%i:scaleHealth% +250 %i:scaleAS% +15% %i:scaleCrit% +20%',
+  DA_Mosher19_Emblem: '%i:scaleArmor% +20 %i:scaleMR% +20 %i:scaleAS% +15%',
+  DA_Swiftstriker19_Emblem: '%i:scaleAS% +20%',
+  DA_Choreographer19_Emblem: '%i:scaleHealth% +200 %i:TFTManaRegen% +1',
+  DA_Jazz19_Emblem: '%i:scaleHealth% +100 %i:scaleAS% +10%',
+  DA_Manager19_Emblem: '%i:scaleHealth% +250 %i:TFTManaRegen% +2',
+  DA_TrueDamage19_Emblem: '%i:scaleHealth% +150 %i:scaleAD% +10% %i:scaleAP% +10%',
+  DA_GlitterBomb19_Emblem: '%i:scaleHealth% +250 %i:scaleAS% +20%',
+  DA_Juggernaut19_Emblem: '%i:scaleHealth% +250',
+};
+/** Stats that sit in an item's text instead of its stat line. */
+const ITEM_TEXT_STATS: Record<string, Partial<ItemDef>> = {
+  DA_BlueBuff: { startMana: 10 },
+  DA_ProtectorsVow: { startMana: 20 },
 };
 
 // Build ALL 65 real TFT Set 19 items
 export const ITEMS: Record<ItemId, ItemDef> = {};
 for (const raw of RAW_ITEMS) {
-  const parsed = { ...parseItemStats(raw), ...BASE_ITEM_STATS[raw.apiName] };
+  const text = parseItemStats(raw);
+  const live = LIVE_ITEM_STATS[raw.apiName];
+  const parsed: Partial<ItemDef> = live
+    ? {
+        ...parseFromDesc(live),
+        ...(text.hpPct ? { hpPct: text.hpPct } : {}),
+        ...(text.healShieldPower ? { healShieldPower: text.healShieldPower } : {}),
+        ...(text.precision ? { precision: true } : {}),
+        ...ITEM_TEXT_STATS[raw.apiName],
+      }
+    : text;
+  const statLine = live ? describeItemStatLine(parsed) : '';
   const comp = raw.composition.length === 2 ? ([raw.composition[0], raw.composition[1]] as [ItemId, ItemId]) : undefined;
   const fullDesc = raw.desc.replace(/\n+/g, ' / ').replace(/\s+/g, ' ').trim();
   ITEMS[raw.apiName] = {
     id: raw.apiName,
     name: raw.name,
-    shortStat: fullDesc,
+    shortStat: statLine && !raw.isComponent ? `${statLine} / ${fullDesc}` : fullDesc,
     desc: fullDesc,
     iconUrl: proxiedImgUrl(DDRAGON_TFT_ITEM_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     color: ITEM_COLORS[raw.apiName] ?? (raw.isEmblem ? '#d98cff' : raw.isComponent ? '#9ec0db' : '#f0c456'),
@@ -1084,7 +1161,8 @@ function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentE
   const id = raw.apiName;
   const eff: AugmentEffects = {};
   const grantItems = new Map<string, number>();
-  const grantChamps = new Set<string>();
+  const grantChamps: string[] = [];
+  const grantStars: Record<string, 2> = {};
   const isRecurringBefore = (idx: number): boolean => {
     const before = desc.slice(Math.max(0, idx - 42), idx);
     if (/즉시 및|즉시\s/.test(before)) {
@@ -1118,15 +1196,18 @@ function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentE
       grantItems.set(item.id, (grantItems.get(item.id) ?? 0) + Math.min(10, count));
       work = work.replace(re, ' ');
     }
+    const named = (text: string): string | undefined =>
+      Object.values(CHAMPIONS).find((c) => !c.isPvE && (c.name === text || (text === '레나타' && c.id === 'DA_RenataGlasc19')))?.id;
     for (const token of work.split(/[,·]/)) {
-      const clean = token
-        .replace(/\s*(?:을|를|과|와)\s*$/, '')
-        .replace(/^\s*(?:1단계\s*)?(?:2성\s*)?/, '')
-        .replace(/\s*(?:을|를)\s*$/, '')
-        .trim();
-      if (!clean) continue;
-      const champ = Object.values(CHAMPIONS).find((c) => !c.isPvE && c.name === clean);
-      if (champ) grantChamps.add(champ.id);
+      const clean = token.replace(/\s*(?:을|를|과|와)\s*$/, '').trim();
+      // "키아나 2명", "2성 루시안", "세트와 이즈리얼".
+      for (const part of named(clean) ? [clean] : clean.split(/[와과]\s+/)) {
+        const m = part.trim().match(/^(2성\s*)?(.+?)(?:\s*(\d)\s*명)?$/);
+        const champId = m && named(m[2]);
+        if (!champId || grantChamps.includes(champId)) continue;
+        for (let i = 0; i < Number(m[3] ?? 1); i++) grantChamps.push(champId);
+        if (m[1]) grantStars[champId] = 2;
+      }
     }
   }
 
@@ -1318,7 +1399,11 @@ function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentE
     eff.grantItems = eff.grantItems.filter((g) => g.itemId !== 'DA_RadiantLuckyItemChest' && g.itemId !== 'DA_LuckyItemChest');
     if (eff.grantItems.length === 0) eff.grantItems = undefined;
   }
-  if (grantChamps.size > 0) eff.grantChamps = Array.from(grantChamps);
+  // The manager meeting is granted by the engine.
+  if (grantChamps.length > 0 && !id.startsWith('DA_Augment19_Manager_StakeholderMeeting')) {
+    eff.grantChamps = grantChamps;
+    if (Object.keys(grantStars).length > 0) eff.grantStars = grantStars;
+  }
   return eff;
 }
 
@@ -1349,7 +1434,7 @@ export function describeAugmentEffects(eff: AugmentEffects): string[] {
   if (eff.grantChamps) {
     for (const cid of eff.grantChamps) {
       const c = CHAMPIONS[cid];
-      if (c) lines.push(`${c.name} 획득`);
+      if (c) lines.push(`${eff.grantStars?.[cid] ? '2성 ' : ''}${c.name} 획득`);
     }
   }
   if (eff.hp) lines.push(`아군 체력 +${eff.hp}`);
@@ -1954,20 +2039,6 @@ export function generateRandomCarouselOffers(rng: () => number = Math.random, st
   }));
 }
 
-/** Patch 19.1b/19.2 ability values for skills that read these tuples (3★ is the third entry). */
-const PATCHED_ABILITY: Record<string, { baseDamage?: [number, number, number]; secondaryDamage?: [number, number, number]; abilityShield?: [number, number, number]; maxMana?: number }> = {
-  DA_Seraphine19_Indie: { baseDamage: [520, 780, 1150] },
-  DA_Nidalee19: { baseDamage: [150, 225, 8000], secondaryDamage: [360, 540, 4000] },
-  DA_Ziggs19: { baseDamage: [33, 50, 75] },
-  DA_Annie19: { abilityShield: [300, 350, 475] },
-  DA_Smeech19: { abilityShield: [250, 325, 40000] },
-  DA_Leona19: { abilityShield: [625, 775, 1500] },
-  DA_KSante19: { abilityShield: [600, 700, 850] },
-};
-for (const [id, patch] of Object.entries(PATCHED_ABILITY)) {
-  if (CHAMPIONS[id]) Object.assign(CHAMPIONS[id], patch);
-}
-
 /** Mana (start/max) of each champion, from the live Set 19 stat table (patch 19.2b, lolchess.gg). */
 const LIVE_MANA: Record<string, [number, number]> = {
   DA_Aphelios19: [50, 180],
@@ -2064,3 +2135,56 @@ for (const [id, [startMana, maxMana]] of Object.entries(LIVE_MANA)) {
 }
 // Patch 19.2: Aphelios attack damage 60 → 65.
 if (CHAMPIONS.DA_Aphelios19) Object.assign(CHAMPIONS.DA_Aphelios19, { ad: 65, adByStar: [65, 98, 146] });
+
+/** Combat role of each champion (live Set 19 champion table). */
+const LIVE_ROLES: Record<string, string> = {
+  APTank: 'Alistar Amumu Annie Braum DrMundo Ekko Elise Galio Gragas Illaoi Kennen Kobuko Leona Lillia Nasus Rell Shyvana Swain Taric Thresh Yorick Zac',
+  ADTank: 'Garen KSante Olaf Renekton Sett Tibbers Wukong',
+  APFighter: 'Akali_TrueDamage Evelynn Gwen Jax Katarina Mordekaiser Nidalee Vladimir',
+  ADFighter: 'BaronNashor Camille Graves Kayn LeeSin Pyke Qiyana Vi Viego Yasuo Yone',
+  ADReaper: 'AkaliKDA Briar',
+  APReaper: 'Locke Rakan',
+  APCarry: 'Bard Kayle TwistedFate Ziggs',
+  ADCarry: 'Aphelios Ashe Jinx Kaisa Vayne Yunara',
+  APCaster: '_Ahri Alune Aurora Janna Karthus Lulu Lux Malzahar Mel Neeko RenataGlasc Syndra Taliyah Teemo Yuumi Zoe Seraphine',
+  ADCaster: 'Draven Ezreal Lucian MissFortune Samira Senna Tristana Varus Xayah Zeri',
+  HSpecialist: 'Gnar',
+  ADSpecialist: 'Jhin Smeech',
+  APSpecialist: 'Nunu Sona',
+};
+for (const [key, names] of Object.entries(LIVE_ROLES)) {
+  const kind = key.replace(/^(AP|AD|H)/, '').toLowerCase() as ChampionRole;
+  const damage = key.startsWith('AP') ? 'ap' : key.startsWith('AD') ? 'ad' : 'hybrid';
+  for (const n of names.split(' ')) {
+    const ids =
+      n === '_Ahri' ? ['DA_19_Ahri'] : n === 'Seraphine' ? ['DA_Seraphine19_Indie', 'SeraphineRisingStar', 'SeraphineSuperstar'] : [`DA_${n.includes('_') ? n.replace('_TrueDamage', '_TrueDamage19') : `${n}19`}`];
+    for (const id of ids) if (CHAMPIONS[id]) Object.assign(CHAMPIONS[id], { role: kind, roleDamage: damage });
+  }
+}
+// Passive-only champions have no mana bar; Gnar and Smeech count to a small number instead of using mana.
+for (const [id, maxMana] of [['DA_Olaf19', 0], ['DA_Kennen19', 0], ['DA_Gnar19', 3], ['DA_Jhin19', 4], ['DA_Smeech19', 4]] as const) {
+  if (CHAMPIONS[id]) Object.assign(CHAMPIONS[id], { maxMana, startMana: 0 });
+}
+// Producer Sona never attacks and covers the whole board.
+if (CHAMPIONS.DA_Sona19) Object.assign(CHAMPIONS.DA_Sona19, { range: 10 });
+
+/** Role rules: mana per attack and mana per second (tftips / tftraits, Set 19). */
+export const ROLE_LABEL: Record<ChampionRole, string> = {
+  tank: '탱커',
+  fighter: '전사',
+  reaper: '사신',
+  carry: '원거리 딜러',
+  caster: '마법사',
+  specialist: '전문가',
+};
+export const ROLE_RULE: Record<ChampionRole, string> = {
+  tank: '기본 공격 시 마나 5 · 피해를 받으면 마나 획득 · 대상으로 지정될 확률 증가',
+  fighter: '기본 공격 시 마나 10 · 스테이지에 따라 공격 속도 5~30%',
+  reaper: '기본 공격 시 마나 10 · 현재 대상이 아닌 적에게 받는 피해 15% 감소',
+  carry: '기본 공격 시 마나 10',
+  caster: '기본 공격 시 마나 7 · 마나 재생 +2',
+  specialist: '고유한 방식으로 자원 획득',
+};
+/** Champions whose physical skill numbers scale with Attack Damage alone; other AD skills add 10% from Ability Power. */
+export const PURE_AD_SKILLS = new Set(['DA_BaronNashor19', 'DA_Briar19', 'DA_Garen19', 'DA_Gnar19', 'DA_KSante19', 'DA_Pyke19', 'DA_Smeech19', 'DA_Vayne19', 'DA_Vi19', 'DA_Wukong19', 'DA_Yone19', 'DA_Ashe19', 'DA_Yasuo19']);
+export const ROLE_ATTACK_MANA: Record<ChampionRole, number> = { tank: 5, fighter: 10, reaper: 10, carry: 10, caster: 7, specialist: 0 };

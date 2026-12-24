@@ -8,6 +8,8 @@ import {
   CHAMPION_DUPLICATOR_ID,
   ARTIFACT_ITEM_IDS,
   CHAMPIONS,
+  PURE_AD_SKILLS,
+  ROLE_ATTACK_MANA,
   INFERNAL_IDOL_ID,
   COMPLETED_ITEM_IDS,
   COMPONENT_ITEM_IDS,
@@ -98,6 +100,7 @@ import {
   HexCoord,
 } from './types';
 import { HYPE_REWARDS, HypeReward, UNLOCKABLE_IDS, UNLOCKS, UnlockContext, UnlockStats, emptyUnlockStats } from './unlocks';
+import { BLING_TIERS, TRUE_DAMAGE_SEQUENCES } from './trueDamage';
 import { DELAYED_ITEM_AUGMENTS, THRESHOLD_AUGMENTS } from './augmentHooks';
 
 export interface MultiplayerEngineHooks {
@@ -282,6 +285,29 @@ interface SimCombatActor {
   synthShieldTimer?: number;
   kayleTimer?: number;
   ekkoRewind?: number;
+  /** Seconds left in which no mana can be gained (after a cast). */
+  manaLock?: number;
+  /** Shields that run out, soonest first. */
+  timedShields?: Array<{ amt: number; left: number }>;
+  /** Attack speed / attack damage buffs that run out; `decay` ones fade over their duration. */
+  tempBuffs?: Array<{ as: number; ad: number; left: number; dur: number; decay: boolean }>;
+  tempDur?: { pct: number; left: number };
+  timedResist?: { amt: number; left: number };
+  strikersLeft?: number;
+  /** Basic attacks made this combat, for champions and items that count them. */
+  attackCount?: number;
+  emblemTimer?: number;
+  /** Extra magic damage on basic attacks for a while. */
+  onHitBuff?: { dmg: number; left: number };
+  infRange?: number;
+  veil?: number;
+  morde?: boolean;
+  raged?: boolean;
+  mundoUp?: boolean;
+  throwables?: number;
+  orbs?: number;
+  lockeMarks?: number;
+  beats?: number;
   dragon?: boolean;
   dragonHits?: number;
   synthUsed: boolean;
@@ -320,6 +346,8 @@ interface AugmentQuest {
   goal: number;
   unit: string;
   done: boolean;
+  /** True Damage: the win/loss order to follow (W/L). */
+  sequence?: string;
 }
 
 export interface EngineSceneBridge {
@@ -351,6 +379,14 @@ export interface EngineSceneBridge {
   onOrbSuck?: (orbId: string) => void;
   onEquipSuck?: (uid: string, color: string) => void;
 }
+
+/** Champions whose own skill block already heals or shields; the generic pass from the skill text skips them. */
+const OWN_HEAL = new Set(
+  'Alistar Amumu Briar DrMundo Ekko Elise Garen Gragas Illaoi Kobuko Lillia Nasus Olaf Renekton Sett Swain Thresh Wukong Yorick Zac'
+    .split(' ')
+    .map((n) => `DA_${n}19`),
+);
+const OWN_SHIELD = new Set('Braum Galio Rell Taric Tibbers'.split(' ').map((n) => `DA_${n}19`));
 
 export class TftGameEngine {
   private onHudUpdate: (snap: GameHudSnapshot) => void;
@@ -541,7 +577,19 @@ export class TftGameEngine {
   private combatDamageByUid = new Map<string, number>();
   private combatElapsed = 0;
   /** Classical: captivated enemy uids, and when each team first captivated one. */
+  /** True Damage: record side, unspent Bling, combats since the last cash-out offer and losses in a row on side B. */
+  private record: { side: 'A' | 'B'; bling: number; combats: number; offer: boolean; losses: number; prismatic: boolean } = {
+    side: 'A',
+    bling: 0,
+    combats: 0,
+    offer: false,
+    losses: 0,
+    prismatic: false,
+  };
   private captivated = new Set<string>();
+  /** Smeech: beats released so far and emblems handed out this game. */
+  private smeechBeats = 0;
+  private smeechEmblems = 0;
   private captivatedSince: Partial<Record<'player' | 'enemy', number>> = {};
   private instruments: Record<'player' | 'enemy', HexCoord[]> = { player: [], enemy: [] };
   private combatStatsByUid = new Map<string, { physical: number; magic: number; true: number; taken: number }>();
@@ -1471,7 +1519,7 @@ export class TftGameEngine {
       stats.xayahPlayerDamage += damageToOpponent;
     }
     const damageCount = count('True Damage');
-    if (damageCount >= 3 && playerWon) stats.bling += damageCount >= 5 ? 20 : 15;
+    if (damageCount >= 3) this.settleRecord(playerWon, damageCount);
     const hyperpop = count('하이퍼팝');
     if (hyperpop < 2) return;
     const multiplier = hyperpop >= 5 ? 3 : hyperpop >= 4 ? 2.5 : hyperpop >= 3 ? 1.5 : 1;
@@ -1480,6 +1528,93 @@ export class TftGameEngine {
       if (getUnitTraits(u).includes('하이퍼팝')) gained += [3, 6, 12, 40][u.star - 1];
     }
     stats.hype += Math.round(gained * multiplier);
+  }
+
+  private addXp(amount: number): void {
+    const before = this.level;
+    const next = applyXpGain(this.level, this.xp, amount, this.xpDiscount());
+    this.level = next.level;
+    this.xp = next.xp;
+    if (this.level > before) this.handleLevelUp(before, this.level);
+  }
+
+  private addBling(amount: number): void {
+    const gain = amount * (this.record.prismatic && this.record.side === 'A' ? 2 : 1);
+    this.record.bling += gain;
+    this.unlockStats.bling += gain;
+  }
+
+  /** True Damage after a player combat: Bling for the chosen side, quest order, and an offer every fourth combat. */
+  private settleRecord(won: boolean, count: number): void {
+    const r = this.record;
+    if (r.side === 'A') {
+      if (won) this.addBling(count >= 5 ? 20 : 15);
+    } else {
+      if (won) {
+        r.bling = Math.floor(r.bling * 0.9);
+        r.losses = 0;
+      } else {
+        this.addBling(22 + 4 * r.losses);
+        r.losses += 1;
+      }
+      if (count >= 5) {
+        this.playerHp = Math.min(100, this.playerHp + 2);
+        this.addXp(2);
+      }
+    }
+    if (++r.combats >= 4) {
+      r.combats = 0;
+      r.offer = true;
+      this.showToast(`블링 ${r.bling}: 보상으로 바꾸거나 계속 모으세요`);
+    }
+    const q = this.quests.find((x) => !x.done && x.sequence);
+    if (q?.sequence && count >= 5 && q.sequence[q.progress] === (won ? 'W' : 'L')) {
+      q.progress += 1;
+      if (q.progress >= q.goal) this.completeQuest(q);
+    }
+  }
+
+  /** Turns the record over; only while planning. */
+  public flipRecord(): void {
+    if (this.phase !== 'planning') return;
+    this.record.side = this.record.side === 'A' ? 'B' : 'A';
+    this.record.losses = 0;
+    this.showToast(this.record.side === 'A' ? 'True Damage A면: 승리' : 'True Damage B면: 패배');
+    this.emitHud(true);
+  }
+
+  /** Answers the cash-out offer: take the reward for the Bling saved so far, or keep saving. */
+  public answerBlingOffer(cashOut: boolean): void {
+    const r = this.record;
+    if (!r.offer) return;
+    r.offer = false;
+    if (cashOut) {
+      const tier = [...BLING_TIERS].reverse().find((t) => r.bling >= t.at) ?? BLING_TIERS[0];
+      const reward = tier.results[Math.floor(Math.random() * tier.results.length)];
+      r.bling = 0;
+      const got: string[] = [];
+      if (reward.gold) {
+        this.gold += reward.gold;
+        got.push(`${reward.gold}G`);
+      }
+      if (reward.components) got.push(...this.grantRandomComponents(reward.components));
+      if (reward.completed) got.push(...this.grantRandomCompleted(reward.completed));
+      if (reward.radiant) got.push(...this.grantRandomRadiant(reward.radiant));
+      if (reward.artifact) got.push(...this.grantRandomArtifact());
+      got.push(...this.grantNamedItems([...(reward.items ?? []), ...Array.from({ length: reward.emblems ?? 0 }, () => 'emblem')]));
+      const picks: Array<[string | undefined, 1 | 2 | 3]> = (reward.champs ?? []).map(([who, star]) => [
+        typeof who === 'string' ? who : this.pickRandom(STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === who && !UNLOCKABLE_IDS.has(id)), Math.random) ?? undefined,
+        star,
+      ]);
+      for (const cost of reward.members ?? []) {
+        const pool = STANDARD_CHAMPION_IDS.filter((id) => CHAMPIONS[id].cost === cost && CHAMPIONS[id].traits.includes('True Damage'));
+        picks.push([this.pickRandom(pool, Math.random) ?? undefined, 1]);
+      }
+      for (const [id, star] of picks) if (id && this.addUnitToRoster(id, star)) got.push(`${CHAMPIONS[id].name}${star > 1 ? ` ${star}성` : ''}`);
+      this.showBanner('블링 전환', got.join(' · '), 'gold', 3.2);
+    }
+    this.pushSceneAll();
+    this.emitHud(true);
   }
 
   private grantHypeRewards(): void {
@@ -1662,6 +1797,9 @@ export class TftGameEngine {
     this.xayahAllyDamage = 0;
     this.unlockedSet19Champs.clear();
     this.unlockStats = emptyUnlockStats();
+    this.record = { side: 'A', bling: 0, combats: 0, offer: false, losses: 0, prismatic: false };
+    this.smeechBeats = 0;
+    this.smeechEmblems = 0;
     this.pendingUnlocks = [];
     this.hypeRewardIndex = 0;
     this.hyperpopDamageBank = 0;
@@ -1802,6 +1940,9 @@ export class TftGameEngine {
     this.xayahAllyDamage = 0;
     this.unlockedSet19Champs.clear();
     this.unlockStats = emptyUnlockStats();
+    this.record = { side: 'A', bling: 0, combats: 0, offer: false, losses: 0, prismatic: false };
+    this.smeechBeats = 0;
+    this.smeechEmblems = 0;
     this.pendingUnlocks = [];
     this.hypeRewardIndex = 0;
     this.hyperpopDamageBank = 0;
@@ -2362,6 +2503,7 @@ export class TftGameEngine {
     if (def.cost === 5 && UNLOCKABLE_IDS.has(def.id) && this.hasAugment('DA_19_AimHigh') && this.quest.fivesBought < 2) {
       this.quest.fivesBought += 1;
       this.grantNamedItems([COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)]]);
+      this.gold += 7;
     }
     this.purchasedThisRound = true;
     audio.buy();
@@ -3096,7 +3238,7 @@ export class TftGameEngine {
     }
     if (e.grantChamps) {
       for (const champId of e.grantChamps) {
-        if (CHAMPIONS[champId]) this.addUnitToRoster(champId);
+        if (CHAMPIONS[champId]) this.addUnitToRoster(champId, e.grantStars?.[champId] ?? 1);
       }
     }
 
@@ -3390,6 +3532,11 @@ export class TftGameEngine {
       unit: def.unit,
       done: false,
     };
+    if (def.trait === 'True Damage') {
+      quest.sequence = TRUE_DAMAGE_SEQUENCES[Math.floor(Math.random() * TRUE_DAMAGE_SEQUENCES.length)];
+      quest.goal = quest.sequence.length;
+      quest.desc = `(5) True Damage 활성화 후 순서대로: ${[...quest.sequence].map((x) => (x === 'W' ? '승' : '패')).join(' → ')}`;
+    }
     this.quests.push(quest);
 
     // Immediate gold / items / rolls are already granted by chooseAugment via parsed real augment effects.
@@ -3423,6 +3570,13 @@ export class TftGameEngine {
     if (q.done) return;
     q.done = true;
     q.progress = q.goal;
+    if (q.trait === 'True Damage') {
+      this.record.prismatic = true;
+      audio.questComplete();
+      this.showBanner('프리즘 퀘스트 완료!', 'True Damage 프리즘: 추가 고정 피해 99% · A면 블링 2배 · B면 처치 시 골드', 'gold', 3.4);
+      this.hudDirty = true;
+      return;
+    }
     this.gold += 8;
     this.freeRerolls += 2;
     if (this.itemBench.length < this.maxItemBench && COMPLETED_ITEM_IDS.length > 0) {
@@ -3467,12 +3621,7 @@ export class TftGameEngine {
           if (isActive) this.pentaMaxLevel = Math.max(this.pentaMaxLevel, this.level);
           q.progress = Math.min(q.goal, this.pentaMaxLevel);
         } else if (q.trait === 'True Damage') {
-          if (isActive) {
-            // Quest order: 승리 → 패배 → 승리 → 패배 → 승리
-            const expectWin = q.progress % 2 === 0;
-            if (roundResult.won === expectWin) q.progress += 1;
-            else q.progress = roundResult.won ? 1 : 0;
-          }
+          // Followed in settleRecord, which only sees player combats.
         } else if (q.trait === 'HEARTSTEEL') {
           if (isActive) {
             q.progress += Math.round(this.heartsteelDamageDealt + this.hsMitigated + this.hsHealed);
@@ -3659,23 +3808,6 @@ export class TftGameEngine {
       }
       a.bondUid = best?.uid ?? null;
     }
-    // Evenshroud (base 2 hex / Radiant 3 hex): sunder 30% and temporary resist bonus.
-    for (const a of this.combatActors) {
-      const base = a.items.includes('DA_Evenshroud');
-      const radiant = a.items.includes('DA_EvenshroudRadiant');
-      if (!base && !radiant) continue;
-      const radius = radiant ? 3 : 2;
-      const duration = radiant ? 20 : 15;
-      for (const f of this.combatActors) {
-        if (f.team === a.team || !f.alive) continue;
-        if (hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= radius) {
-          f.armorShredPct = Math.max(f.armorShredPct, 0.3);
-          f.armorShredTimer = Math.max(f.armorShredTimer, duration);
-          f.mrShredPct = Math.max(f.mrShredPct, 0.3);
-          f.mrShredTimer = Math.max(f.mrShredTimer, duration);
-        }
-      }
-    }
     this.bridge?.onScuttleParty?.(Boolean(this.encounter?.scuttleParty && schedEntry.type === 'pve'));
     this.refreshAllActors();
     this.seraphineFielded = pBoard.some((u) => SERAPHINE_ALL_IDS.includes(u.champId));
@@ -3725,6 +3857,16 @@ export class TftGameEngine {
       if (partner) partner.tangoActive = true;
     }
     this.resolveTwistedFatePassive();
+    for (const eve of this.combatActors) {
+      if (eve.champId !== 'DA_Evelynn19') continue;
+      const aim = this.pickCombatTarget(eve, this.combatActors.filter((f) => f.alive && f.team !== eve.team));
+      if (aim) {
+        const away = eve.team === 'player' ? -1 : 1;
+        eve.x = aim.x;
+        eve.z = Math.max(-6.2, Math.min(6.2, aim.z + away * 1.6));
+      }
+      eve.veil = 15;
+    }
     for (const team of ['player', 'enemy'] as const) {
       const gwen = this.combatActors.find(
         (a) => a.team === team && a.champId === 'DA_Gwen19' && a.traits.includes('선율의 심장'),
@@ -3764,9 +3906,11 @@ export class TftGameEngine {
     const col = [0, 6, 1, 5, 2, 4, 3].find((c) => !board.some((u) => u.col === c && u.row === row)) ?? 0;
     const unit: OwnedUnit = { uid: `idol_${team}`, champId: INFERNAL_IDOL_ID, star: 1, location: 'board', col, row, benchIndex: -1, items: [] };
     const idol = this.spawnCombatActor(unit, team, [], [], board, level, this.playerHp);
-    // Estimated stats: the real values are not published.
-    idol.maxHp = idol.baseMaxHp = idol.hp = 500 + 150 * stars;
-    idol.baseAd = 20 + 10 * stars;
+    // Base line from the live table (350 health, 40 attack damage, 0.7 attack speed, 60 resists); growth per star is estimated.
+    idol.maxHp = idol.baseMaxHp = idol.hp = 350 + 150 * stars;
+    idol.baseAd = 40 + 5 * stars;
+    idol.baseAs = 0.7;
+    idol.baseArmor = idol.baseMr = 60;
     this.refreshActorDerived(idol);
     this.combatActors.push(idol);
     this.idols.set(idol.uid, { stars, blast: 6, bolt: 3, echo: 0 });
@@ -3928,9 +4072,12 @@ export class TftGameEngine {
       }
       if (starSum >= 15) kda15Timer = 8;
     }
-    const itemsWithLifesteal = stats.lifesteal + (has('DA_HextechGunblade') ? 0.15 : 0);
+    const itemsWithLifesteal = stats.lifesteal;
     const baseLifesteal = itemsWithLifesteal - slayerOmniBase;
     const evenshroudBonus = has('DA_EvenshroudRadiant') ? 50 : has('DA_Evenshroud') ? 15 : 0;
+    const crownShield = has('DA_CrownguardRadiant') ? Math.round(stats.maxHp * 0.3) : has('DA_Crownguard') ? Math.round(stats.maxHp * 0.2) : 0;
+    // Fighters gain attack speed with the stage.
+    const fighterAs = def.role === 'fighter' ? 0.05 * Math.min(6, Math.max(1, ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1)) : 0;
     const extraRange = (has('DA_Artifact_Fishbones') ? 2 : 0) + (has('DA_Artifact_RapidFireCannon') ? 1 : 0);
     const actor: SimCombatActor = {
       uid: u.uid,
@@ -3947,26 +4094,23 @@ export class TftGameEngine {
       baseMaxHp: stats.maxHp,
       hpPct: 0,
       shield:
-        stats.startShield +
-        (has('DA_CrownguardRadiant')
-          ? Math.round(stats.maxHp * 0.30)
-          : has('DA_Crownguard')
-            ? Math.round(stats.maxHp * 0.2)
-            : 0),
-      mana: stats.startMana,
+        stats.startShield + crownShield,
+      timedShields: crownShield > 0 ? [{ amt: crownShield, left: 8 }] : undefined,
+      timedResist: evenshroudBonus > 0 ? { amt: evenshroudBonus, left: has('DA_EvenshroudRadiant') ? 20 : 15 } : undefined,
+      mana: u.champId === 'DA_Jhin19' ? 1 : def.maxMana < 10 ? 0 : stats.startMana,
       maxMana: stats.maxMana,
       baseAd: def.adByStar?.[Math.max(0, Math.min(2, u.star - 1))] ?? def.ad,
       baseAp: 100,
       baseAs: def.attackSpeed,
       adPct: stats.adPct + (team === 'player' && has('DA_Deathblade') ? this.takedownBonus.ad : 0),
       apPct: stats.apPct + (team === 'player' && has('DA_RabadonsDeathcap') ? this.takedownBonus.ap : 0),
-      asPct: asPctBase,
+      asPct: asPctBase + fighterAs,
       ad: stats.ad,
       ap: stats.ap,
-      armor: stats.armor + evenshroudBonus,
-      mr: stats.mr + evenshroudBonus,
-      baseArmor: stats.armor + evenshroudBonus,
-      baseMr: stats.mr + evenshroudBonus,
+      armor: stats.armor,
+      mr: stats.mr,
+      baseArmor: stats.armor,
+      baseMr: stats.mr,
       attackSpeed: stats.attackSpeed,
       rangeWorld: Math.max(1.85, (stats.range + extraRange) * 2.05),
       critChance: stats.critChance,
@@ -3976,8 +4120,8 @@ export class TftGameEngine {
       manaRegen: stats.manaRegen,
       durability: stats.durability,
       dmgAmp: stats.dmgAmp,
-      healShieldPower: stats.healShieldPower + (has('DA_SpiritVisage') ? 0.25 : 0),
-      trueDmgBonus: stats.trueDmgBonus,
+      healShieldPower: stats.healShieldPower,
+      trueDmgBonus: this.recordTrueDamage(team, stats.trueDmgBonus),
       precision: stats.precision,
       skillDurability: stats.skillDurability,
       regenPct: 0,
@@ -4079,7 +4223,7 @@ export class TftGameEngine {
       dawncoreCasts: 0,
       titansMaxed: false,
       ccImmune:
-        has('DA_Artifact_TheIndomitable') || has('DA_Artifact_SilvermereDawn') || u.champId === 'DA_BaronNashor19' || u.champId === 'DA_Sona19',
+        has('DA_Artifact_TheIndomitable') || has('DA_Artifact_SilvermereDawn') || has('DA_Juggernaut19_Emblem') || u.champId === 'DA_BaronNashor19' || u.champId === 'DA_Sona19',
       brambleCd: 0,
       sunfireTimer: 0,
       spiritTimer: 0,
@@ -4134,9 +4278,15 @@ export class TftGameEngine {
     adPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.soulStacks * 0.015;
     apPct += navStacks * 0.02 + a.cappaHats * 0.01 + a.seekerStacks * 0.20 + a.soulStacks * 0.015;
     if (a.hasFocusedFire) adPct += a.focusedFireStacks * 0.04;
-    // Deathblade / Deathcap amplify AD / AP from every source by 15%.
-    if (a.items.includes('DA_Deathblade')) adPct *= 1.15;
-    if (a.items.includes('DA_RabadonsDeathcap')) apPct *= 1.15;
+    for (const t of a.tempBuffs ?? []) adPct += t.ad * (t.decay ? t.left / t.dur : 1);
+    if (a.champId === 'DA_Aphelios19' && (a.throwables ?? 0) >= 15) adPct += a.star >= 3 ? 5 : 0.3;
+    // Jhin attacks at a fixed rate: bonus attack speed becomes attack damage.
+    if (a.champId === 'DA_Jhin19') adPct += Math.max(0, a.asPct + a.guinsooStacks * 0.07 + a.quicksilverAs) * 0.8;
+    // Deathblade / Deathcap amplify AD / AP from every source by 15% (Radiant 30%).
+    if (item('DA_DeathbladeRadiant')) adPct *= 1.3;
+    else if (item('DA_Deathblade')) adPct *= 1.15;
+    if (item('DA_RabadonsDeathcap_Radiant')) apPct *= 1.3;
+    else if (item('DA_RabadonsDeathcap')) apPct *= 1.15;
     if (a.hasHoJ && hpRatio <= 0.5) {
       const hojDelta = item('DA_HandOfJusticeRadiant') ? 0.35 : 0.18;
       adPct -= hojDelta;
@@ -4158,12 +4308,15 @@ export class TftGameEngine {
     if (a.discoBuff) asPct += 1.25;
     if (a.tangoActive) asPct += 0.15;
     if (a.tfCardsLeft > 0) asPct += 1.0;
+    for (const t of a.tempBuffs ?? []) asPct += t.as * (t.decay ? t.left / t.dur : 1);
+    if (a.champId === 'DA_Jhin19') asPct = 0;
     a.attackSpeed = Math.min(5, Number((a.baseAs * (1 + asPct)).toFixed(3)));
     if (item('DA_Artifact_SilvermereDawn')) a.attackSpeed = 0.5;
     if (this.overtime) a.attackSpeed = Math.min(10, Number((a.attackSpeed * 4).toFixed(3)));
     const gargoylePer = item('DA_GargoyleStoneplate_Radiant') ? 20 : 10;
-    let armor = a.baseArmor + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
-    let mr = a.baseMr + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
+    const extraRes = a.timedResist && a.timedResist.left > 0 ? a.timedResist.amt : 0;
+    let armor = a.baseArmor + extraRes + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
+    let mr = a.baseMr + extraRes + (a.hasGargoyle ? gargoylePer * a.targetCount : 0) + a.seekerStacks * 20;
     if (a.armorShredTimer > 0 && a.armorShredPct > 0) armor *= 1 - a.armorShredPct;
     if (a.mrShredTimer > 0 && a.mrShredPct > 0) mr *= 1 - a.mrShredPct;
     a.armor = Math.max(0, Math.round(armor));
@@ -4172,13 +4325,16 @@ export class TftGameEngine {
     let ls = a.baseLifesteal + (a.hasHoJ && hpRatio <= 0.5 ? hojLifesteal : 0);
     if (a.btShieldUsed) ls += item('DA_BloodthirsterRadiant') ? 0.3 : item('DA_Bloodthirster') ? 0.15 : 0;
     if (a.slayerOmniBase > 0) ls += a.slayerOmniBase * missing;
+    if (a.morde) ls += 0.2;
+    if (a.champId === 'DA_Vladimir19') ls += a.star >= 3 ? 1 : 0.3;
     a.lifesteal = ls;
     // Rapid Firecannon / Fishbones range bonuses (RF range grows per takedown).
     const defRange = CHAMPIONS[a.champId]?.range ?? 1;
     let extraRange = 0;
     if (item('DA_Artifact_Fishbones')) extraRange += 2;
     if (item('DA_Artifact_RapidFireCannon')) extraRange += 1 + a.rfcStacks;
-    a.rangeWorld = Math.max(1.85, ((a.hero === 'Olaf' ? 4 : defRange) + extraRange) * 2.05);
+    a.rangeWorld = Math.max(1.85, ((a.hero === 'Olaf' ? 4 : defRange) + extraRange + (a.morde ? 1 : 0)) * 2.05);
+    if ((a.infRange ?? 0) > 0 || (a.champId === 'DA_Aphelios19' && (a.throwables ?? 0) >= 15)) a.rangeWorld = 99;
   }
 
   private refreshAllActors(): void {
@@ -4201,7 +4357,7 @@ export class TftGameEngine {
       hp: a.hp,
       maxHp: a.maxHp,
       shield: a.shield,
-      mana: a.mana,
+      mana: Math.round(a.mana),
       maxMana: a.maxMana,
       alive: a.alive,
       items: a.items,
@@ -4224,15 +4380,17 @@ export class TftGameEngine {
 
   private getActorStacks(a: SimCombatActor): Array<{ label: string; value: string }> {
     const out: Array<{ label: string; value: string }> = [];
-    if (a.hasGuinsoo) out.push({ label: '격노검 공격속도', value: `+${Math.round(a.guinsooStacks * 7)}% (${a.guinsooStacks}/25)` });
+    if (a.hasGuinsoo) out.push({ label: '격노검 공격속도', value: `+${Math.round(a.guinsooStacks * (a.items.includes('DA_GuinsoosRagebladeRadiant') ? 16 : 7))}% (${a.guinsooStacks}초)` });
     if (a.hasArchangel) out.push({ label: '대천사 주문력', value: `+${Math.round(a.archangelStacks * 20)}% (${a.archangelStacks}중첩)` });
     if (a.hasKraken) out.push({ label: '크라켄 공격력', value: `+${Math.round(a.krakenStacks * 3.5 * 10) / 10}% (${a.krakenStacks}/15)` });
     if (a.hasTitans) out.push({ label: '거인 결의', value: `+${Math.round(a.titansStacks * 2)}% AD/AP (${a.titansStacks}/25)` });
     if (a.hasStrikers) out.push({ label: '선봉대 채찍', value: `+${Math.round(a.strikersStacks * 5)}% 피해증폭 (${a.strikersStacks}/4)` });
     if (a.swiftAsPer > 0) out.push({ label: '신속타격대', value: `+${Math.round(a.swiftStacks * a.swiftAsPer * 100)}% 공속 (${a.swiftStacks}/5)` });
     if (a.hasQuicksilver) out.push({ label: '수은 장식띠', value: a.quicksilverTimer > 0 ? `${a.quicksilverAs.toFixed(2)} 공속 · ${Math.ceil(a.quicksilverTimer)}초` : '종료' });
-    if (a.hasHoJ) out.push({ label: '정의의 손길', value: a.hp / Math.max(1, a.maxHp) <= 0.5 ? '흡혈 12%' : 'AD/AP +36%' });
+    if (a.hasHoJ) out.push({ label: '정의의 손길', value: a.hp / Math.max(1, a.maxHp) <= 0.5 ? '흡혈 24%' : 'AD/AP +36%' });
     if (a.kdaAsTimer > 0) out.push({ label: 'K/DA 공속', value: `+${Math.round(a.kdaAsBonus * 100)}% (${Math.ceil(a.kdaAsTimer)}초)` });
+    if (a.throwables) out.push({ label: '투척 무기', value: `${a.throwables}/15` });
+    if (a.beats) out.push({ label: '비트', value: `${a.beats}` });
     if (a.discoBuff) out.push({ label: '디스코', value: '공속 +125%' });
     if (a.slayerAsBase > 0) out.push({ label: '학살자', value: `잃은 체력 비례 최대 2배` });
     if (a.spellCastCount > 0) out.push({ label: '시전 횟수', value: `${a.spellCastCount}회` });
@@ -4405,7 +4563,9 @@ export class TftGameEngine {
   }
 
   private pickCombatTarget(actor: SimCombatActor, foes: SimCombatActor[]): SimCombatActor | null {
-    const targetable = foes.filter((f) => f.alive && f.untargetableTimer <= 0);
+    const reachable = foes.filter((f) => f.alive && f.untargetableTimer <= 0);
+    const unveiled = reachable.filter((f) => !((f.veil ?? 0) > 0));
+    const targetable = unveiled.length > 0 ? unveiled : reachable;
     const pool = targetable.length > 0 ? targetable : foes.filter((f) => f.alive);
     if (pool.length === 0) return null;
 
@@ -4420,7 +4580,8 @@ export class TftGameEngine {
     let best: SimCombatActor | null = null;
     let bestDist = Infinity;
     for (const f of pool) {
-      const d = worldDistance(actor.x, actor.z, f.x, f.z);
+      // Tanks draw attacks: they win over an enemy that is only slightly closer.
+      const d = worldDistance(actor.x, actor.z, f.x, f.z) - (CHAMPIONS[f.champId]?.role === 'tank' ? 0.8 : 0);
       if (d < bestDist) {
         bestDist = d;
         best = f;
@@ -4457,6 +4618,7 @@ export class TftGameEngine {
         if (a.burnTimer <= 0) a.burnDmgPerSec = 0;
       }
       if (a.woundTimer > 0) a.woundTimer = Math.max(0, a.woundTimer - dt);
+      this.tickTimedEffects(a, dt);
       if (a.armorShredTimer > 0) a.armorShredTimer = Math.max(0, a.armorShredTimer - dt);
       if (a.mrShredTimer > 0) a.mrShredTimer = Math.max(0, a.mrShredTimer - dt);
       if (a.edgeShieldTimer > 0) a.edgeShieldTimer = Math.max(0, a.edgeShieldTimer - dt);
@@ -4544,7 +4706,7 @@ export class TftGameEngine {
         if (a.sonaTimer >= 3 && a.stunTimer <= 0) {
           a.sonaTimer -= 3;
           const si = Math.max(0, Math.min(2, a.star - 1));
-          a.mana = Math.min(a.maxMana, a.mana + [22, 22, 100][si]);
+          this.gainMana(a, [30, 30, 100][si]);
           const apScale = a.ap / 100;
           const bolt = Math.max(1, Math.round([120, 180, 1000][si] * apScale));
           const nearFoes = this.combatActors
@@ -4557,7 +4719,7 @@ export class TftGameEngine {
             .sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))
             .slice(0, a.star >= 3 ? 5 : 2);
           const shieldAmt = Math.max(1, Math.round([40, 65, 9999][si] * apScale));
-          for (const x of lowAllies) this.addShield(a, x, shieldAmt, '소나');
+          for (const x of lowAllies) this.addShield(a, x, shieldAmt, '소나', a.star >= 3 ? 10 : 3);
           this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7fd7ff', text: 'feat. 소나' });
         }
       }
@@ -4593,7 +4755,7 @@ export class TftGameEngine {
       if (a.manazaneTimer > 0) {
         const manaGain = Math.min(a.manazaneTimer, dt) * 22;
         a.manazaneTimer = Math.max(0, a.manazaneTimer - dt);
-        a.mana = Math.min(a.maxMana, a.mana + manaGain);
+        this.gainMana(a, manaGain);
       }
       if (a.items.includes('DA_Artifact_DeathsDefiance') && a.delayedDmg > 0.5) {
         const drain = Math.min(Math.max(0, a.hp - 1), a.delayedDmg * 0.25 * dt);
@@ -4659,15 +4821,15 @@ export class TftGameEngine {
           if (bond) this.addShield(a, bond, a.ap * 2, '서약');
         }
       }
-      if (a.items.includes('DA_SpiritVisage_Radiant')) {
+      if (a.hasSpiritVisage) {
         a.spiritTimer += dt;
         if (a.spiritTimer >= 1) {
           a.spiritTimer -= 1;
           const missingHp = a.maxHp - a.hp;
-          if (missingHp > 0) this.healActor(a, a, missingHp * 0.04, false);
+          if (missingHp > 0) this.healActor(a, a, missingHp * (a.items.includes('DA_SpiritVisage_Radiant') ? 0.04 : 0.02), false);
         }
       }
-      if (a.items.includes('DA_SunfireCape_Radiant')) {
+      if (a.hasSunfire) {
         a.sunfireTimer += dt;
         if (a.sunfireTimer >= 2) {
           a.sunfireTimer -= 2;
@@ -4675,8 +4837,8 @@ export class TftGameEngine {
             .filter(
               (f) => f.alive && f.team !== a.team && hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) <= 2,
             )
-            .sort((x, y) => worldDistance(a.x, a.z, x.x, x.z) - worldDistance(a.x, a.z, y.x, y.z))[0];
-          if (near) this.applyBurn(near, 0.02, true, 10);
+            .sort((x, y) => x.burnTimer - y.burnTimer || worldDistance(a.x, a.z, x.x, x.z) - worldDistance(a.x, a.z, y.x, y.z))[0];
+          if (near) this.applyBurn(near, a.items.includes('DA_SunfireCape_Radiant') ? 0.02 : 0.01, true, 10);
         }
       }
     }
@@ -4748,7 +4910,7 @@ export class TftGameEngine {
             const boost = a.uid === hexManager?.uid ? 1.5 : 1;
             a.adPct += 0.06 * boost;
             a.apPct += 0.06 * boost;
-            if (managerCount >= 3) a.mana = Math.min(a.maxMana, a.mana + 8 * boost);
+            if (managerCount >= 3) this.gainMana(a, 8 * boost);
             this.refreshActorDerived(a);
             if (managerCount >= 4 && a.team === 'player') {
               this.gold += 1;
@@ -4771,14 +4933,23 @@ export class TftGameEngine {
               this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7ff0c8', text: `+${healed}` });
             }
             if (a.traits.includes('비치 팝')) {
-              a.mana = Math.min(a.maxMana, a.mana + (beachCount >= 5 ? 9 : 5));
+              this.gainMana(a, beachCount >= 5 ? 9 : 5);
             }
           }
         }
         // Beach Pop 7: an ocean breeze every 10s.
         if (beachCount >= 7 && a.traits.includes('비치 팝') && Math.floor(this.combatElapsed / 10) > Math.floor((this.combatElapsed - dt) / 10)) {
           this.healActor(a, a, a.maxHp * 0.2, true);
-          a.mana = Math.min(a.maxMana, a.mana + 30);
+          this.gainMana(a, 30);
+        }
+        const shroud = a.items.includes('DA_EvenshroudRadiant') ? 3 : a.items.includes('DA_Evenshroud') ? 2 : 0;
+        if (shroud > 0) {
+          // Evenshroud sunders every enemy within reach for as long as it stays there.
+          for (const f of this.combatActors) {
+            if (!f.alive || f.team === a.team || hexDistance({ col: a.col, row: a.row }, { col: f.col, row: f.row }) > shroud) continue;
+            f.armorShredPct = Math.max(f.armorShredPct, 0.3);
+            f.armorShredTimer = Math.max(f.armorShredTimer, 0.25);
+          }
         }
         if (a.hasIonicItem || a.items.includes('DA_IonicSparkRadiant')) {
           const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
@@ -4845,7 +5016,7 @@ export class TftGameEngine {
 
       // Authentic TFT behavior: ranged units hold their hex and attack instead of kiting backward into a corner.
       if (bestDist > actor.rangeWorld) {
-        const moveSpd = 3.5;
+        const moveSpd = def.role === 'fighter' || def.role === 'reaper' ? 3.9 : 3.5;
         const dirX = (target.x - actor.x) / bestDist;
         const dirZ = (target.z - actor.z) / bestDist;
         let sepX = 0;
@@ -4873,20 +5044,26 @@ export class TftGameEngine {
       if (!moving || inRangeNow) {
         actor.cooldown -= dt;
         if (actor.cooldown <= 0) {
-          if (actor.mana >= actor.maxMana) {
+          const role = def.role;
+          if (actor.champId === 'DA_Gnar19') {
+            // Every third basic attack is a boulder.
+            actor.mana += 1;
+            if (actor.mana >= actor.maxMana) {
+              this.beginSpellCast(actor, target);
+              actor.mana = 0;
+            } else this.performAttack(actor, target);
+            actor.cooldown = 1 / actor.attackSpeed;
+          } else if (actor.maxMana > 0 && actor.mana >= actor.maxMana) {
+            const spent = actor.maxMana;
             this.beginSpellCast(actor, target);
             actor.mana = 0;
-            actor.cooldown = Math.max(0.45, 0.75 / actor.attackSpeed);
+            this.emblemCast(actor, spent);
+            actor.cooldown = actor.champId === 'DA_Jhin19' ? 1 / actor.attackSpeed : Math.max(0.45, 0.75 / actor.attackSpeed);
           } else {
             this.performAttack(actor, target);
             const shojinGain = actor.items.includes('DA_SpearOfShojinRadiant') ? 10 : actor.hasShojin ? 5 : 0;
             const nashorGain = actor.items.includes('DA_NashorsToothRadiant') ? 4 : actor.hasNashor ? 2 : 0;
-            const rawManaGain =
-              10 + Math.max(0, Math.round(actor.manaRegen)) + shojinGain + nashorGain;
-            const manaGain = actor.hasAdaptiveHelm
-              ? Math.round(rawManaGain * (actor.items.includes('DA_AdaptiveHelm_Radiant') ? 1.3 : 1.15))
-              : rawManaGain;
-            actor.mana = Math.min(actor.maxMana, actor.mana + manaGain);
+            this.gainMana(actor, (role ? ROLE_ATTACK_MANA[role] : 10) + (role === 'specialist' ? 0 : shojinGain + nashorGain));
             actor.cooldown = 1 / actor.attackSpeed;
           }
           this.refreshActorDerived(actor);
@@ -4909,7 +5086,6 @@ export class TftGameEngine {
   /** On-hit effects for skill hits that replace basic attacks, at `eff` effectiveness. */
   private applyOnHit(attacker: SimCombatActor, target: SimCombatActor, eff: number): void {
     if (!target.alive) return;
-    if (attacker.hasGuinsoo) attacker.guinsooStacks = Math.min(25, attacker.guinsooStacks + 1);
     if (attacker.hasKraken) attacker.krakenStacks = Math.min(15, attacker.krakenStacks + 1);
     if (attacker.hasTitans) {
       attacker.titansStacks = Math.min(25, attacker.titansStacks + 1);
@@ -4939,10 +5115,7 @@ export class TftGameEngine {
         this.applyDamage(attacker, f, breath, 'magic', {});
       }
     }
-    if (attacker.champId === 'DA_Ziggs19') {
-      const zi = Math.max(0, Math.min(2, attacker.star - 1));
-      this.applyDamage(attacker, target, ([33, 50, 75][zi] * attacker.ap) / 100, 'magic', {});
-    }
+    attacker.attackCount = (attacker.attackCount ?? 0) + 1;
     if (attacker.hero === 'Olaf') {
       this.bridge?.onVfx({ kind: 'attack', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff6036' });
     }
@@ -4953,7 +5126,8 @@ export class TftGameEngine {
     }
     const starIdx = Math.max(0, Math.min(2, attacker.star - 1));
     const isCrit = Math.random() < attacker.critChance;
-    const critMult = isCrit ? attacker.critMultiplier : 1;
+    // Renegade emblem: half of the critical hits deal 40% more.
+    const critMult = isCrit ? attacker.critMultiplier + (attacker.items.includes('DA_Renegade19_Emblem') && Math.random() < 0.5 ? 0.4 : 0) : 1;
     const rawDmg = attacker.ad * critMult;
     let dmg: number;
     const tfCardAttack = attacker.champId === 'DA_TwistedFate19' && attacker.tfCardsLeft > 0;
@@ -4974,9 +5148,20 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'spell', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#ffb347', text: `${sd}` });
       }
       this.refreshActorDerived(attacker);
+    } else if (attacker.champId === 'DA_Jhin19') {
+      dmg = this.jhinAttack(attacker, target, starIdx, isCrit, critMult);
+    } else if (attacker.morde) {
+      const ap = attacker.ap / 100;
+      dmg = this.applyDamage(attacker, target, [315, 500, 3000][starIdx] * ap * critMult, 'magic', { isBasic: true, crit: isCrit });
+      for (const f of this.combatActors) {
+        if (f.alive && f.team !== attacker.team && f !== target && worldDistance(target.x, target.z, f.x, f.z) <= 3.6) {
+          this.applyDamage(attacker, f, [70, 105, 1500][starIdx] * ap, 'magic', { isSkill: true });
+        }
+      }
     } else {
       dmg = this.applyDamage(attacker, target, rawDmg, 'physical', { isBasic: true, crit: isCrit });
     }
+    this.attackPassives(attacker, target, starIdx);
     // Rell (Beat Drop): every 3rd basic attack blasts a line for a % of armor + MR.
     if (attacker.champId === 'DA_Rell19' && attacker.traits.includes('비트의 대가') && !tfCardAttack) {
       attacker.rellAttackCount += 1;
@@ -4994,13 +5179,15 @@ export class TftGameEngine {
     }
 
     // On-attack stacking items (numbers update live in the inspector).
-    if (attacker.hasGuinsoo) attacker.guinsooStacks = Math.min(25, attacker.guinsooStacks + 1);
     if (attacker.hasKraken) attacker.krakenStacks = Math.min(15, attacker.krakenStacks + 1);
     if (attacker.hasTitans) {
       attacker.titansStacks = Math.min(25, attacker.titansStacks + 1);
       this.checkTitansMax(attacker);
     }
-    if (attacker.hasStrikers && isCrit) attacker.strikersStacks = Math.min(4, attacker.strikersStacks + 1);
+    if (attacker.hasStrikers && isCrit) {
+      attacker.strikersStacks = Math.min(4, attacker.strikersStacks + 1);
+      attacker.strikersLeft = 5;
+    }
     if (attacker.items.includes('DA_Artifact_NavoriFlickerblade')) {
       attacker.navoriCount += 1;
       attacker.navoriStacks = Math.min(15, attacker.navoriStacks + 1);
@@ -5115,6 +5302,8 @@ export class TftGameEngine {
     const timing = getCastTimingForModel(mvId);
     const lockSeconds = variant?.lock ?? timing.lockSeconds;
     caster.castLockTimer = lockSeconds;
+    // No mana can be gained for a second after a cast starts, or for the whole cast if that is longer.
+    caster.manaLock = Math.max(1, lockSeconds);
     audio.spellCast(def.spellKind);
     this.bridge?.onCast(caster.uid, def.spellKind, lockSeconds, variant ?? undefined);
     this.pendingCasts.push({ casterUid: caster.uid, targetUid: target.uid, remaining: variant?.hit ?? timing.hitDelaySeconds });
@@ -5131,6 +5320,7 @@ export class TftGameEngine {
         // Crowd control during the wind-up interrupts the cast; the mana is kept so it recasts once the CC ends.
         caster.castLockTimer = 0;
         caster.mana = caster.maxMana;
+        caster.manaLock = 0;
         this.bridge?.onCastInterrupted(caster.uid);
         continue;
       }
@@ -5204,8 +5394,8 @@ export class TftGameEngine {
       caster.manazaneTimer = 5;
     }
     if (caster.items.includes('DA_Artifact_LichBane')) caster.lichArmed = true;
-    // TFT ability damage scales with Ability Power (AP); AD only scales basic attacks.
-    const scale = caster.ap / 100;
+    // Physical skill damage follows bonus Attack Damage; magic damage, healing and shields follow Ability Power.
+    const scale = this.skillScale(caster);
     const healScale = caster.ap / 100;
     if (!windupDone) {
       audio.spellCast(def.spellKind);
@@ -5295,25 +5485,27 @@ export class TftGameEngine {
     }
 
     // Shields from parsed ability text.
-    if (def.abilityShield?.[starIdx]) {
+    const ownHeal = OWN_HEAL.has(caster.champId);
+    const ownShield = OWN_SHIELD.has(caster.champId);
+    if (def.abilityShield?.[starIdx] && !ownShield) {
       const amt = Math.round(def.abilityShield[starIdx] * healScale);
       if (def.abilityShieldTarget === 'allAllies') {
-        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막');
+        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막', def.abilityShieldSec);
       } else {
-        this.addShield(caster, caster, amt, '보호막');
+        this.addShield(caster, caster, amt, '보호막', def.abilityShieldSec);
       }
     }
-    if (def.abilityAllyShield?.[starIdx]) {
+    if (def.abilityAllyShield?.[starIdx] && !ownShield && caster.champId !== 'DA_Vi19') {
       const amt = Math.round(def.abilityAllyShield[starIdx] * healScale);
       if (def.abilityShieldTarget === 'allAllies') {
-        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막');
+        for (const a of allies(true)) this.addShield(caster, a, amt, '보호막', def.abilityShieldSec);
       } else {
         const t = lowestAlly();
-        this.addShield(caster, t, amt, '보호막');
+        this.addShield(caster, t, amt, '보호막', def.abilityShieldSec);
       }
     }
     // Heals from parsed ability text.
-    if (def.abilityHeal?.[starIdx]) {
+    if (def.abilityHeal?.[starIdx] && !ownHeal) {
       let amt = def.abilityHeal[starIdx] * healScale;
       if (def.abilityHealMissingBonus) {
         const t = def.abilityHealTarget === 'self' ? caster : lowestAlly();
@@ -5448,7 +5640,7 @@ export class TftGameEngine {
       caster.untargetableTimer = Math.max(caster.untargetableTimer, 0.35);
       this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color: def.palette.glow, text: '돌진!', spellKind: 'shadow_strike' });
     } else if (!isBespokeSpell && !isTwistedFate && rawArch === 'SELF_SHIELD_BUFF') {
-      caster.durability = Math.max(caster.durability, 0.15);
+      this.tempDurability(caster, 0.15, 2.5);
     }
 
     let totalDealt = 0;
@@ -5644,7 +5836,7 @@ export class TftGameEngine {
         const slashBase = [550, 835, 9999][starIdx] * scale * (isTank ? 1.5 : 1);
         const sd = this.applyDamage(caster, target, Math.max(1, Math.round(slashBase)), 'magic', { isSkill: true });
         totalDealt += sd;
-        caster.durability = Math.max(caster.durability, 0.3);
+        this.tempDurability(caster, 0.3, 2.5);
         caster.untargetableTimer = Math.max(caster.untargetableTimer, 0.6);
         const bx = target.x - caster.x;
         const bz = target.z - caster.z;
@@ -5741,13 +5933,13 @@ export class TftGameEngine {
         }
       } else if (caster.champId === 'DA_Sett19') {
         // Set 19 Sett: heal 228/260/311, strike target twice for 49/88/159 physical each.
-        const healAmt = Math.round([228, 260, 311][starIdx] * scale);
+        const healAmt = Math.round([228, 260, 311][starIdx] * healScale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const hitDmg = Math.max(1, Math.round([49, 88, 159][starIdx] * scale));
         seq(2, 0.4, (i) => strikeFocus(i, 2, hitDmg, 'physical', '#ff5f87'), { channel: true });
       } else if (caster.champId === 'DA_Jinx19') {
-        // Set 19 Jinx: rapidly fires missiles at nearby enemies for 49/74/380 physical damage each.
-        const missileDmg = Math.max(1, Math.round([45, 68, 380][starIdx] * scale));
+        // Set 19 Jinx: rapidly fires missiles at nearby enemies for 51/77/380 physical damage each.
+        const missileDmg = Math.max(1, Math.round([51, 77, 380][starIdx] * scale));
         const missileCount = [5, 6, 10][starIdx];
         seq(missileCount, channelTime, (i) => {
           const pool = enemiesByDistance(caster);
@@ -5757,28 +5949,11 @@ export class TftGameEngine {
           return hurt(mt, missileDmg, 'physical');
         }, { channel: true });
       } else if (caster.champId === 'DA_Jhin19') {
-        // Set 19 Jhin: violin hits charm/damage; every 4th cast empowers into a piercing crescendo shot.
-        const isFourth = caster.spellCastCount % 4 === 0;
-        const shotDmg = Math.max(1, Math.round((isFourth ? [94, 141, 848] : [25, 38, 124])[starIdx] * scale));
-        if (isFourth) {
-          let mult = 1;
-          const linePool = foes
-            .filter((f) => f.alive)
-            .sort((a, b) => worldDistance(caster.x, caster.z, a.x, a.z) - worldDistance(caster.x, caster.z, b.x, b.z))
-            .slice(0, 4);
-          for (const lf of linePool) {
-            totalDealt += this.applyDamage(caster, lf, Math.max(1, Math.round(shotDmg * mult)), 'physical', { isSkill: true, crit: true });
-            mult *= 0.4;
-          }
-          this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#e6c57a', part: 'fourth', isCrit: true });
-        } else {
-          const jd = this.applyDamage(caster, target, shotDmg, 'physical', { isSkill: true });
-          totalDealt += jd;
-          this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd978', text: `${jd} (바이올린)` });
-        }
+        // The finale is his fourth basic attack: it crits, applies on-hit effects and brings the violins.
+        this.performAttack(caster, target);
       } else if (caster.champId === 'DA_Aphelios19') {
-        const mainDmg = Math.max(1, Math.round([375, 565, 8000][starIdx] * scale));
-        const shardDmg = Math.max(1, Math.round([56, 85, 3300][starIdx] * scale));
+        const mainDmg = Math.max(1, Math.round([375, 565, 8300][starIdx] * scale));
+        const shardDmg = Math.max(1, Math.round([56, 85, 8300][starIdx] * scale));
         const close3 = enemiesByDistance(caster).slice(0, 3);
         for (const f of close3) {
           fx(f, '#ff5f87', { part: 'main' });
@@ -5792,12 +5967,11 @@ export class TftGameEngine {
             return hurt(sf, shardDmg, 'physical');
           }, { start: 0.18 });
         }
-        caster.baseAs *= 1.25;
+        this.tempBuff(caster, 4, 0.75);
       } else if (caster.champId === 'DA_DrMundo19') {
         const seconds = starIdx >= 2 ? 3.5 : 5;
-        const healTotal = caster.maxHp * 0.12 + [450, 550, 6791][starIdx] * scale;
-        showHeal(caster, this.healActor(caster, caster, healTotal * 0.4, false));
-        const healTick = (healTotal * 0.6) / 5;
+        // The heal is spread over the skill; damage lands once a second.
+        const healTick = ([606, 831, 7212][starIdx] * scale) / 5;
         const rad = starIdx >= 2 ? 9 : 3.8;
         const tickDmg = Math.max(1, Math.round([25, 39, 218][starIdx] * scale));
         seq(5, seconds, (i) => {
@@ -5835,14 +6009,14 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_LeeSin19') {
         const step = (caster.spellCastCount - 1) % 3;
         if (step === 0) {
-          const dmg = Math.max(1, Math.round([200, 320, 10560][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([215, 340, 10560][starIdx] * scale));
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
           for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 3.6)) {
             totalDealt += this.applyDamage(caster, f, Math.round(dmg * 0.4), 'physical', { isSkill: true });
           }
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffe066', text: '용의 강타!' });
         } else if (step === 1) {
-          const dmg = Math.max(1, Math.round([270, 432, 14256][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([290, 459, 14256][starIdx] * scale));
           this.applyStun(caster, target, starIdx >= 2 ? 10 : 1);
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true });
           for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= 2.2)) {
@@ -5850,7 +6024,7 @@ export class TftGameEngine {
           }
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ffd24c', part: 'spin' });
         } else {
-          const dmg = Math.max(1, Math.round([450, 720, 23760][starIdx] * scale));
+          const dmg = Math.max(1, Math.round([484, 765, 23760][starIdx] * scale));
           totalDealt += this.applyDamage(caster, target, dmg, 'physical', { isSkill: true, crit: true });
           if (caster.spellCastCount >= 6) {
             totalDealt += this.applyDamage(caster, target, dmg * 4, 'true', { isSkill: true, crit: true });
@@ -5873,9 +6047,8 @@ export class TftGameEngine {
           return d;
         });
       } else if (caster.champId === 'DA_Mordekaiser19') {
-        caster.durability = Math.max(caster.durability, 0.4);
-        caster.lifesteal = Math.max(caster.lifesteal, 0.2);
-        caster.rangeWorld = Math.max(caster.rangeWorld, 3.6);
+        this.tempDurability(caster, 0.4, 2.5);
+        caster.morde = true;
         const pullDmg = Math.max(1, Math.round([100, 150, 800][starIdx] * scale));
         fx(target, '#4dffb0', { part: 'claw' });
         for (const f of enemiesByDistance(caster).slice(0, 4)) {
@@ -5886,13 +6059,6 @@ export class TftGameEngine {
           f.z = Math.max(-6.2, Math.min(6.2, caster.z - (pz / plen) * 1.1));
           totalDealt += hurt(f, Math.round(pullDmg * 1.25), 'magic');
         }
-        const slam = Math.max(1, Math.round([315, 500, 3000][starIdx] * scale));
-        seq(1, 0, () => {
-          const st = focusTarget();
-          if (!st) return 0;
-          fx(st, '#4dffb0', { part: 'slam' });
-          return hurt(st, slam, 'magic');
-        }, { start: 0.4 });
       } else if (caster.champId === 'DA_Nunu19') {
         const amp = 1 + Math.min(3, caster.spellCastCount * (starIdx >= 2 ? 2.0 : 0.3));
         const dmg = Math.max(1, Math.round([120, 180, 1502][starIdx] * scale * amp));
@@ -5939,7 +6105,7 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Rell19') {
         if (caster.spellCastCount % 2 === 1) {
           // Rhythm Overload: three speakers pulse a sound wave every second for 4 seconds.
-          caster.shield += Math.round([650, 800, 2000][starIdx] * scale);
+          this.addShield(caster, caster, [650, 800, 2000][starIdx] * healScale, '보호막', 4);
           const wave = Math.max(1, Math.round(([104, 156, 1950][starIdx] * scale) / 2));
           seq(4, 4, (i) => {
             const pool = enemiesByDistance(caster).slice(0, 3);
@@ -5958,7 +6124,11 @@ export class TftGameEngine {
         const aoe = Math.max(1, Math.round([225, 350, 6600][starIdx] * scale));
         fx(caster, '#f2b84b', { part: 'nova' });
         totalDealt += hurtAll(enemiesNear(caster, 3.8), aoe, 'physical');
-        const hit = Math.max(1, Math.round([215, 330, 2600][starIdx] * scale));
+        // Beats gathered by attacks are released into the four hits.
+        const beats = caster.beats ?? 0;
+        caster.beats = 0;
+        this.releaseBeats(caster, beats);
+        const hit = Math.max(1, Math.round(([215, 330, 2600][starIdx] + beats * [10, 15, 350][starIdx]) * scale));
         seq(4, channelTime - 0.12, (i) => strikeFocus(i, 4, hit, 'physical', '#f2b84b'), { start: 0.12, channel: true });
       } else if (caster.champId === 'DA_Taliyah19') {
         const surfEvery = starIdx >= 2 ? 1 : 3;
@@ -5990,9 +6160,9 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff8be6', text: '버섯!' });
       } else if (caster.champId === 'DA_Vi19') {
         const allies = this.combatActors.filter((a) => a.alive && a.team === caster.team && a.uid !== caster.uid).slice(0, starIdx >= 2 ? 10 : 2);
-        const aShield = Math.round([125, 165, 215][starIdx] * scale);
-        for (const al of allies) al.shield += aShield;
-        const punches = starIdx >= 2 ? 12 : 5;
+        const aShield = Math.round([125, 165, 215][starIdx] * healScale);
+        for (const al of allies) this.addShield(caster, al, aShield, '보호막', 2);
+        const punches = (starIdx >= 2 ? 40 : 5) + (caster.traits.includes('EDM') && traitCount('EDM') >= 2 ? 1 : 0);
         const pDmg = Math.max(1, Math.round([130, 200, 8000][starIdx] * scale));
         const splash = Math.max(1, Math.round([35, 55, 500][starIdx] * scale));
         seq(punches, channelTime, (i) => {
@@ -6061,7 +6231,7 @@ export class TftGameEngine {
         });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#b78cff', text: '경계 폭발!' });
       } else if (caster.champId === 'DA_Garen19') {
-        const healAmt = Math.round([531, 716, 2005][starIdx] * scale);
+        const healAmt = Math.round([531, 716, 2005][starIdx] * healScale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const wave = Math.max(1, Math.round([70, 105, 1500][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 3.6)) {
@@ -6094,9 +6264,8 @@ export class TftGameEngine {
         }, { channel: false });
         caster.baseAs *= 1.2;
       } else if (caster.champId === 'DA_Kayle19') {
-        caster.rangeWorld = Math.max(caster.rangeWorld, 12);
-        if (!caster.kayleTimer) caster.baseAs *= 1.15;
-        caster.kayleTimer = 4.5;
+        caster.infRange = 4;
+        this.tempBuff(caster, 4, 0.8);
         const swordAoe = Math.max(1, Math.round([180, 270, 2000][starIdx] * scale));
         const bonus = Math.max(1, Math.round([45, 68, 480][starIdx] * scale));
         fx(target, '#ffd452', { part: 'swords' });
@@ -6120,6 +6289,7 @@ export class TftGameEngine {
         const fromSpike = { x: caster.x, z: caster.z };
         seq(3, 0.18, (i) => {
           fx(farFoe, '#ff4f4f', { hit: i, hits: 3, part: 'spike', fromX: fromSpike.x, fromZ: fromSpike.z });
+          farFoe.lockeMarks = (farFoe.lockeMarks ?? 0) + 1;
           return hurt(farFoe, spike, 'magic');
         });
         const fdx = farFoe.x - caster.x;
@@ -6147,7 +6317,7 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Thresh19') {
         const healAmt = Math.round([340, 475, 1500][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
-        caster.durability = Math.max(caster.durability, 0.15);
+        this.tempDurability(caster, 0.15, 2.5);
         const drain = ([50, 75, 1000][starIdx] * scale) / 3;
         const pool = enemiesByDistance(caster).slice(0, 3);
         seq(3, 3, (i) => {
@@ -6161,7 +6331,7 @@ export class TftGameEngine {
           return d;
         });
       } else if (caster.champId === 'DA_Vayne19') {
-        caster.durability = Math.max(caster.durability, 0.4);
+        this.tempDurability(caster, 0.9, 2);
         const phys = Math.max(1, Math.round([175, 265, 2400][starIdx] * scale));
         const pct = [0.015, 0.025, 0.2][starIdx];
         seq(3, 0.9, (i) => {
@@ -6169,7 +6339,7 @@ export class TftGameEngine {
           return d + (focus.alive ? hurt(focus, Math.max(1, Math.round(focus.maxHp * pct)), 'true') : 0);
         });
       } else if (caster.champId === 'DA_Wukong19') {
-        const healAmt = Math.round([533, 744, 2350][starIdx] * scale);
+        const healAmt = Math.round([508, 694, 2350][starIdx] * healScale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const cloneDmg = Math.max(1, Math.round([30, 45, 2500][starIdx] * scale));
         // Six clones rush outwards, then run back through the same enemies.
@@ -6244,7 +6414,7 @@ export class TftGameEngine {
           }, { start: 0.3 });
         }
       } else if (caster.champId === 'DA_Zac19') {
-        caster.durability = Math.max(caster.durability, starIdx >= 2 ? 0.5 : 0.15);
+        this.tempDurability(caster, starIdx >= 2 ? 0.5 : 0.15, 2.5);
         const healAmt = Math.round([631, 806, 2005][starIdx] * scale);
         showHeal(caster, this.healActor(caster, caster, healAmt, false));
         const zdx = target.x - caster.x;
@@ -6280,15 +6450,15 @@ export class TftGameEngine {
           return d;
         });
       } else if (caster.champId === 'DA_Braum19') {
-        caster.shield += Math.round([385, 523, 731][starIdx] * scale);
+        this.addShield(caster, caster, [385, 523, 731][starIdx] * healScale, '보호막', 4);
         const dmg = Math.max(1, Math.round([120, 180, 300][starIdx] * scale));
         for (const f of foes.filter((x) => x.alive && worldDistance(caster.x, caster.z, x.x, x.z) <= 2.4)) {
-          this.applyStun(caster, f, 1.5);
+          this.applyStun(caster, f, 1);
           totalDealt += this.applyDamage(caster, f, dmg, 'magic', { isSkill: true });
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#7a8bff', text: '리듬 강타!' });
       } else if (caster.champId === 'DA_Briar19') {
-        showHeal(caster, this.healActor(caster, caster, Math.round([80, 120, 160][starIdx] * scale), false));
+        showHeal(caster, this.healActor(caster, caster, Math.round([80, 120, 160][starIdx] * healScale), false));
         const farFoe = enemiesByDistance(caster).pop() ?? target;
         const bdx = farFoe.x - caster.x;
         const bdz = farFoe.z - caster.z;
@@ -6300,8 +6470,7 @@ export class TftGameEngine {
         totalDealt += hurtAll(enemiesNear(caster, 2.4), land, 'physical');
         const cleave = Math.max(1, Math.round([83, 125, 210][starIdx] * scale));
         focus = farFoe;
-        seq(2, 0.5, (i) => strikeFocus(i, 2, cleave, 'physical', '#ff5268'), { start: 0.3 });
-        caster.baseAs *= 1.25;
+        seq(3, 0.75, (i) => strikeFocus(i, 3, cleave, 'physical', '#ff5268'), { start: 0.3 });
       } else if (caster.champId === 'DA_Draven19') {
         // The giant record strikes, then leaves a whirl that keeps cutting for 3 seconds.
         const direct = Math.max(1, Math.round([155, 235, 370][starIdx] * scale));
@@ -6336,15 +6505,14 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#d96bff', text: '악당!', spellKind: 'shadow_strike' });
       } else if (caster.champId === 'DA_Galio19') {
-        caster.shield += Math.round([410, 548, 906][starIdx] * scale);
+        this.addShield(caster, caster, [410, 548, 906][starIdx] * healScale, '보호막', 4);
         const topFoe = [...foes.filter((x) => x.alive)].sort((a, b) => (b.lastSpellDamage - a.lastSpellDamage) || (b.ad - a.ad))[0] ?? target;
         this.applyStun(caster, topFoe, 1.0);
         totalDealt += this.applyDamage(caster, topFoe, Math.max(1, Math.round([120, 180, 300][starIdx] * scale)), 'magic', { isSkill: true });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: topFoe.x, toZ: topFoe.z, color: '#e6c57a', text: '몰아치는 폭풍!' });
       } else if (caster.champId === 'DA_Kaisa19') {
-        caster.baseAs *= 1.15;
-        const volley = Math.max(1, Math.round([35, 53, 100][starIdx] * scale));
-        seq(3, 0.3, (i) => strikeFocus(i, 3, volley, 'physical', '#d96bff'));
+        caster.asPct += 0.15;
+        fx(caster, '#d96bff');
       } else if (caster.champId === 'DA_KSante19') {
         const kdx = target.x - caster.x;
         const kdz = target.z - caster.z;
@@ -6407,13 +6575,9 @@ export class TftGameEngine {
           return hurt(bounce, bDmg, 'magic');
         }, { start: 0.28 });
       } else if (caster.champId === 'DA_Tibbers19') {
-        caster.shield += Math.round([550, 650, 800][starIdx] * scale);
-        if (caster.hp / Math.max(1, caster.maxHp) <= 0.3) {
-          const hpB = [300, 500, 800][starIdx];
-          caster.maxHp += hpB;
-          caster.hp += hpB;
-          caster.baseAs *= 1.3;
-        }
+        this.addShield(caster, caster, [550, 650, 800][starIdx] * healScale, '보호막', 4);
+        // Casting while enraged restarts the fading attack speed.
+        if (caster.raged) this.tempBuff(caster, 6, 2, 0, true, true);
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#ff6b3d', text: '소녀의 단짝!' });
       } else if (caster.champId === 'DA_Viego19') {
         // Ten swords gather around the target, hang for a moment, then run it through.
@@ -6429,8 +6593,8 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff6b3d', text: '불꽃!' });
       } else if (caster.champId === 'DA_Ashe19') {
-        caster.baseAs *= 1.15;
-        const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * scale));
+        // Six attacks of three arrows each.
+        const arrow = Math.max(1, Math.round([35, 53, 80][starIdx] * 3 * scale));
         seq(6, channelTime, (i) => {
           const dealt = strikeFocus(i, 6, arrow, 'physical', '#7fe0ff');
           const t = focusTarget();
@@ -6460,22 +6624,24 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff5f87', part: rad > 3 ? 'big' : undefined });
       } else if (caster.champId === 'DA_Gnar19') {
-        caster.baseAs *= 1.09;
+        caster.asPct += (0.09 * caster.ap) / 100;
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([120, 180, 270][starIdx] * scale)), 'physical', { isSkill: true });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff9447', text: '단단한 바위!' });
       } else if (caster.champId === 'DA_Gragas19') {
-        const cheer = [74, 94, 127][starIdx] * scale * 0.6;
+        // 12% stronger for every three-star K/DA ally.
+        const fans = 1 + 0.12 * this.combatActors.filter((x) => x.alive && x.team === caster.team && x !== caster && x.star >= 3 && x.traits.includes('K/DA')).length;
+        const cheer = [74, 94, 127][starIdx] * scale * fans;
         seq(5, 5, (i) => {
           fx(caster, '#d96bff', { part: 'cheer', hit: i, hits: 5 });
           showHeal(caster, this.healActor(caster, caster, cheer, false));
           return 0;
         });
         fx(target, '#d96bff');
-        totalDealt += hurt(target, Math.max(1, Math.round([117, 183, 285][starIdx] * scale)), 'magic');
+        caster.onHitBuff = { dmg: [117, 183, 285][starIdx] * scale * fans, left: 5 };
       } else if (caster.champId === 'DA_Illaoi19') {
         if (caster.team === 'player' && this.quest.fame >= 175) {
           // Platinum: durability and a gold instead of the heal.
-          caster.durability = Math.max(caster.durability, 0.15);
+          this.tempDurability(caster, 0.15, 2.5);
           this.gold += 1;
         } else {
           showHeal(caster, this.healActor(caster, caster, Math.round([300, 350, 550][starIdx] * scale), false));
@@ -6491,8 +6657,7 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Jax19') {
         const jDmg = this.applyDamage(caster, target, Math.max(1, Math.round([190, 285, 450][starIdx] * scale)), 'magic', { isSkill: true });
         totalDealt += jDmg;
-        showHeal(caster, this.healActor(caster, caster, Math.round(jDmg * 0.2), false));
-        caster.baseAs *= 1.1;
+        caster.asPct += 0.1;
         if (caster.traits.includes('EDM') && traitCount('EDM') >= 2) {
           const laser = Math.max(1, Math.round([42, 63, 100][starIdx] * scale));
           for (const f of enemiesByDistance(caster).slice(0, 2)) {
@@ -6543,7 +6708,7 @@ export class TftGameEngine {
           return hurtAll(near, zap, 'magic', i > 0);
         });
       } else if (caster.champId === 'DA_Kobuko19') {
-        const perk = [42, 58, 83][starIdx] * scale * 0.5;
+        const perk = [42, 58, 83][starIdx] * scale;
         seq(8, 8, (i) => {
           fx(caster, '#ff8be6', { hit: i, hits: 8 });
           showHeal(caster, this.healActor(caster, caster, perk, false));
@@ -6564,7 +6729,8 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Lulu19') {
         const ally = this.combatActors.filter((a) => a.alive && a.team === caster.team).sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp))[0] ?? caster;
         if (caster.spellCastCount % 2 === 1) {
-          ally.baseAs *= 1.25;
+          this.tempBuff(ally, 5, ([0.8, 0.9, 1][starIdx] * caster.ap) / 100, 0, true);
+          ally.onHitBuff = { dmg: [20, 30, 45][starIdx] * scale, left: 5 };
           this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: ally.x, toZ: ally.z, color: '#ff8be6', text: '변덕쟁이!' });
         } else {
           const hpB = Math.round([175, 260, 395][starIdx] * scale);
@@ -6582,11 +6748,15 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Nasus19') {
         // A two-hex sanctuary stays on the ground for 5 seconds.
         const zone = { x: caster.x, z: caster.z };
-        const zHeal = [100, 130, 225][starIdx] * 2 * scale / 5;
-        const zDmg = [30, 45, 70][starIdx] * 2 * scale / 5;
+        const zHeal = [100, 130, 225][starIdx] * scale;
+        const zDmg = [30, 45, 70][starIdx] * scale;
         fx(zone, '#e6c57a', { part: 'zone', radius: 3.6, seconds: 5 });
         seq(5, 5, (i) => {
           showHeal(caster, this.healActor(caster, caster, zHeal, false));
+          for (const al of this.combatActors) {
+            if (al.alive && al.team === caster.team && al !== caster && worldDistance(zone.x, zone.z, al.x, al.z) <= 3.6) this.healActor(caster, al, [20, 30, 50][starIdx] * scale, false);
+          }
+          for (const f of enemiesNear(zone, 3.6)) if (f.maxHp < caster.maxHp) this.captivated.add(f.uid);
           return hurtAll(enemiesNear(zone, 3.6), zDmg, 'magic', i > 0);
         });
       } else if (caster.champId === 'DA_Neeko19') {
@@ -6638,12 +6808,12 @@ export class TftGameEngine {
       } else if (caster.champId === 'DA_Taric19') {
         const sh = Math.round([275, 350, 500][starIdx] * scale);
         for (const al of this.combatActors.filter((a) => a.alive && a.team === caster.team && worldDistance(caster.x, caster.z, a.x, a.z) <= 3.6)) {
-          al.shield += sh;
+          this.addShield(caster, al, sh, '보호막', 4);
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#36d9d9', text: '보호막!' });
       } else if (caster.champId === 'DA_Tristana19') {
-        const bomb = Math.max(1, Math.round([140, 210, 315][starIdx] * scale));
-        const big = Math.max(1, Math.round([300, 450, 680][starIdx] * scale));
+        const bomb = Math.max(1, Math.round([155, 230, 345][starIdx] * scale));
+        const big = Math.max(1, Math.round([310, 460, 690][starIdx] * scale));
         const pool = enemiesByDistance(caster).slice(0, 3);
         for (const f of pool) fx(f, '#ff8be6', { part: 'throw' });
         seq(pool.length, pool.length * 0.18, (i) => {
@@ -6659,9 +6829,9 @@ export class TftGameEngine {
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff4f4f', text: '천 발의 화살!', spellKind: 'arrow_volley' });
       } else if (caster.champId === 'DA_Yunara19') {
-        const orb = Math.max(1, Math.round([17, 26, 40][starIdx] * 3 * scale));
-        totalDealt += this.applyDamage(caster, target, orb, 'physical', { isSkill: true });
-        caster.baseAs *= 1.1;
+        // One more orb per attack for the rest of the combat.
+        caster.orbs = (caster.orbs ?? 0) + 1;
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([17, 26, 40][starIdx] * scale)), 'physical', { isSkill: true });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#66e3ff', text: '영혼 단련!' });
       } else if (caster.champId === 'DA_Ziggs19') {
         totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([155, 235, 355][starIdx] * scale)), 'magic', { isSkill: true });
@@ -6721,29 +6891,221 @@ export class TftGameEngine {
       this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: caster.x, toZ: caster.z, color: '#c084fc', text: '내셔 남작의 노래 — 적 능력치 5% 흡수' });
     }
 
-    // Ionic Spark item active: 150% max mana magic damage to enemies within 2 hexes.
-    if (caster.hasIonicItem) {
-      for (const f of foes) {
-        if (!f.alive) continue;
-        if (hexDistance({ col: caster.col, row: caster.row }, { col: f.col, row: f.row }) > 2) continue;
-        const shock = Math.round(caster.maxMana * 1.5);
-        const sd = this.applyDamage(caster, f, shock, 'magic', { isSkill: true });
-        this.bridge?.onVfx({ kind: 'spell', fromX: caster.x, fromZ: caster.z, toX: f.x, toZ: f.z, color: '#6fd3ff', text: `${sd} (이온)'` });
-      }
-    }
-    // Radiant Ionic Spark: enemies within 2 hexes that cast a skill take 300% of the mana spent as magic damage.
+    // Ionic Spark: enemies within 2 hexes that cast take 150% (Radiant 300%) of the mana spent as magic damage.
     for (const wearer of this.combatActors) {
-      if (!wearer.alive || wearer.team === caster.team || !wearer.items.includes('DA_IonicSparkRadiant')) continue;
+      if (!wearer.alive || wearer.team === caster.team || !(wearer.hasIonicItem || wearer.items.includes('DA_IonicSparkRadiant'))) continue;
       if (hexDistance({ col: wearer.col, row: wearer.row }, { col: caster.col, row: caster.row }) > 2) continue;
-      const shock = Math.round(caster.maxMana * 3);
+      const shock = Math.round(caster.maxMana * (wearer.items.includes('DA_IonicSparkRadiant') ? 3 : 1.5));
       const sd = this.applyDamage(wearer, caster, shock, 'magic', { isSkill: true });
-      this.bridge?.onVfx({ kind: 'spell', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd} (찬란한 이온)` });
+      this.bridge?.onVfx({ kind: 'spell', fromX: wearer.x, fromZ: wearer.z, toX: caster.x, toZ: caster.z, color: '#6fd3ff', text: `${sd} (이온)` });
     }
     this.healFromSpellDamage(caster, totalDealt);
     // Prodigy 5 team heal.
     if (traitCount('신동') >= 5 && caster.traits.includes('신동')) {
       const t = lowestAlly();
       showHeal(t, this.healActor(caster, t, t.maxHp * 0.1, false));
+    }
+  }
+
+  /** Side A adds true damage (99% once prismatic); side B only does so once prismatic. Enemies always play side A. */
+  private recordTrueDamage(team: 'player' | 'enemy', bonus: number): number {
+    if (team !== 'player' || bonus <= 0) return bonus;
+    if (this.record.prismatic && bonus >= 0.3) return 0.99;
+    return this.record.side === 'A' ? bonus : 0;
+  }
+
+  /** Mana from any source: none while locked after a cast, more with Adaptive Helm. */
+  private gainMana(a: SimCombatActor, amount: number): void {
+    if (!a.alive || amount <= 0 || a.maxMana <= 0 || (a.manaLock ?? 0) > 0) return;
+    if (!a.hero && (a.champId === 'DA_Gnar19' || a.champId === 'DA_Jhin19' || a.champId === 'DA_Smeech19')) return;
+    const helm = a.hasAdaptiveHelm ? (a.items.includes('DA_AdaptiveHelm_Radiant') ? 1.3 : 1.15) : 1;
+    a.mana = Math.min(a.maxMana, a.mana + amount * helm);
+  }
+
+  /** Physical skills follow Attack Damage (most add a little Ability Power); everything else follows Ability Power. */
+  private skillScale(a: SimCombatActor): number {
+    const def = CHAMPIONS[a.champId];
+    const ap = a.ap / 100;
+    if (def?.roleDamage !== 'ad' && def?.roleDamage !== 'hybrid') return ap;
+    const ad = (a.ad / Math.max(1, a.baseAd)) * (this.overtime ? 2 : 1);
+    return PURE_AD_SKILLS.has(a.champId) ? ad : ad * 0.9 + ap * 0.1;
+  }
+
+  private tempBuff(a: SimCombatActor, seconds: number, as: number, ad = 0, decay = false, replace = false): void {
+    if (replace) a.tempBuffs = [];
+    (a.tempBuffs ??= []).push({ as, ad, left: seconds, dur: seconds, decay });
+    this.refreshActorDerived(a);
+  }
+
+  private tempDurability(a: SimCombatActor, pct: number, seconds: number): void {
+    a.tempDur = { pct: Math.max(pct, a.tempDur?.pct ?? 0), left: Math.max(seconds, a.tempDur?.left ?? 0) };
+  }
+
+  /** Damage uses up the shields that run out first. */
+  private spendTimedShields(a: SimCombatActor, absorbed: number): void {
+    if (!a.timedShields?.length) return;
+    a.timedShields.sort((x, y) => x.left - y.left);
+    for (const s of a.timedShields) {
+      const used = Math.min(s.amt, absorbed);
+      s.amt -= used;
+      absorbed -= used;
+      if (absorbed <= 0) break;
+    }
+    a.timedShields = a.timedShields.filter((s) => s.amt > 0);
+  }
+
+  /** Mana regeneration and everything on a unit that runs out with time. */
+  private tickTimedEffects(a: SimCombatActor, dt: number): void {
+    if (a.manaLock) a.manaLock = Math.max(0, a.manaLock - dt);
+    if (a.manaRegen > 0) this.gainMana(a, a.manaRegen * dt);
+    if (a.champId === 'DA_Smeech19' && !a.manaLock) a.mana = Math.min(a.maxMana, a.mana + dt);
+    if (a.timedShields?.length) {
+      for (const s of a.timedShields) if ((s.left -= dt) <= 0) a.shield = Math.max(0, a.shield - s.amt);
+      a.timedShields = a.timedShields.filter((s) => s.left > 0);
+    }
+    if (a.tempBuffs?.length) {
+      for (const b of a.tempBuffs) b.left -= dt;
+      a.tempBuffs = a.tempBuffs.filter((b) => b.left > 0);
+    }
+    if (a.tempDur && (a.tempDur.left -= dt) <= 0) a.tempDur = undefined;
+    if (a.timedResist && (a.timedResist.left -= dt) <= 0) a.timedResist = undefined;
+    if (a.onHitBuff && (a.onHitBuff.left -= dt) <= 0) a.onHitBuff = undefined;
+    if (a.infRange) a.infRange = Math.max(0, a.infRange - dt);
+    if (a.veil) a.veil = Math.max(0, a.veil - dt);
+    if (a.strikersLeft && (a.strikersLeft = Math.max(0, a.strikersLeft - dt)) === 0) a.strikersStacks = 0;
+    // Guinsoo's Rageblade stacks once a second without a limit.
+    if (a.hasGuinsoo && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) a.guinsooStacks += 1;
+    if (a.items.includes('DA_Frontman19_Emblem')) a.emblemTimer = (a.emblemTimer ?? 0) + dt;
+  }
+
+  /** Emblem effects that read the mana a cast spent. */
+  private emblemCast(a: SimCombatActor, spent: number): void {
+    if (a.items.includes('TFT_Emblem_CHANGEME')) {
+      const hp = Math.round((a.baseMaxHp * (spent / 15)) / 100);
+      a.maxHp += hp;
+      a.hp += hp;
+    }
+    if (a.items.includes('DA_Manager19_Emblem')) {
+      const star = this.combatActors.find((x) => x.alive && x.team === a.team && x !== a && onManagerHex(x));
+      if (star) this.gainMana(star, spent * 0.2);
+    }
+  }
+
+  /** Olaf refuses to die once: full health and double attack speed, then he burns out. */
+  private olafLastStand(a: SimCombatActor): void {
+    if (a.champId !== 'DA_Olaf19' || a.hero || a.raged) return;
+    a.raged = true;
+    a.hp = a.maxHp;
+    this.tempBuff(a, 999, 1);
+    this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6036', text: '최후의 저항!' });
+  }
+
+  /** Jhin: violins join each attack, and the fourth is a finale. From the fourth round of four the violins stay. */
+  private jhinAttack(a: SimCombatActor, target: SimCombatActor, si: number, crit: boolean, critMult: number): number {
+    const shot = a.attackCount ?? 1;
+    const step = ((shot - 1) % 4) + 1;
+    const maestro = shot > 12;
+    if (maestro) a.infRange = 99;
+    // His bar counts to the next finale.
+    a.mana = step === 4 ? 1 : step + 1;
+    const scale = this.skillScale(a);
+    const violin = Math.max(1, Math.round([25, 38, 124][si] * scale));
+    const violins = maestro ? 4 : step;
+    const finale = step === 4;
+    const shotDmg = finale ? [94, 141, 848][si] * scale * critMult : a.ad * critMult;
+    const dealt = this.applyDamage(a, target, shotDmg, 'physical', { isBasic: true, crit });
+    if (finale) {
+      this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: target.x, toZ: target.z, color: '#e6c57a', part: 'fourth', isCrit: true });
+    }
+    for (let i = 0; i < violins && target.alive; i++) this.applyDamage(a, target, violin, 'physical', { isSkill: true });
+    if (maestro) {
+      // Shots pierce; each enemy hit takes 60% less than the one before.
+      const len = worldDistance(a.x, a.z, target.x, target.z) || 1;
+      const dx = (target.x - a.x) / len;
+      const dz = (target.z - a.z) / len;
+      let share = 0.4;
+      for (const f of this.combatActors.filter((o) => o.alive && o.team !== a.team && o !== target)) {
+        const along = (f.x - a.x) * dx + (f.z - a.z) * dz;
+        if (along <= 0 || Math.abs((f.x - a.x) * dz - (f.z - a.z) * dx) > 0.9) continue;
+        this.applyDamage(a, f, shotDmg * share, 'physical', { isSkill: true });
+        share *= 0.4;
+      }
+    }
+    return dealt;
+  }
+
+  /** Every 15 beats Smeech releases, he hands out an emblem of a trait that is not active; each costs more beats. */
+  private releaseBeats(a: SimCombatActor, beats: number): void {
+    if (a.team !== 'player' || beats <= 0) return;
+    this.smeechBeats += beats;
+    const need = 15 * (this.smeechEmblems + 1);
+    if (this.smeechBeats < need) return;
+    this.smeechBeats -= need;
+    this.smeechEmblems += 1;
+    const active = new Set(this.combatPlayerTraits.filter((t) => t.activeIndex >= 0).map((t) => t.id));
+    const pool = EMBLEM_ITEM_IDS.filter((id) => !active.has(ITEMS[id]?.grantedTrait ?? ''));
+    if (pool.length) this.grantNamedItems([pool[Math.floor(Math.random() * pool.length)]]);
+  }
+
+  /** Champion passives and emblem effects that trigger on basic attacks. */
+  private attackPassives(a: SimCombatActor, target: SimCombatActor, si: number): void {
+    const n = a.attackCount ?? 1;
+    const ap = a.ap / 100;
+    const magic = (f: SimCombatActor, amount: number): number => (f.alive ? this.applyDamage(a, f, amount, 'magic', {}) : 0);
+    const physical = (f: SimCombatActor, amount: number): number => (f.alive ? this.applyDamage(a, f, amount, 'physical', {}) : 0);
+    if (a.onHitBuff) magic(target, a.onHitBuff.dmg);
+    if (a.items.includes('DA_Frontman19_Emblem') && (a.emblemTimer ?? 0) >= 5) {
+      a.emblemTimer = 0;
+      magic(target, a.maxHp * 0.12);
+    }
+    if (a.items.includes('DA_Swiftstriker19_Emblem') && target.alive) {
+      // The live tooltip hides the number; this follows its "grows with the stage" wording.
+      this.applyDamage(a, target, 8 + 4 * (ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1), 'true', {});
+    }
+    switch (a.champId) {
+      case 'DA_Ziggs19':
+        magic(target, [33, 50, 75][si] * ap);
+        break;
+      case 'DA_Kayle19':
+        magic(target, [45, 67, 500][si] * ap);
+        break;
+      case 'DA_Locke19':
+        magic(target, [50, 75, 500][si] * ap);
+        break;
+      case 'DA_Gwen19':
+        magic(target, [60, 90, 1000][si] * ap);
+        for (const f of this.combatActors) if (f.alive && f.team !== a.team && f !== target && worldDistance(target.x, target.z, f.x, f.z) <= 2.2) magic(f, [22, 35, 500][si] * ap);
+        break;
+      case 'DA_Yone19':
+        physical(target, [58, 87, 131][si] * this.skillScale(a));
+        break;
+      case 'DA_DrMundo19':
+        if (a.mundoUp) magic(target, [89, 145, 5212][si]);
+        break;
+      case 'DA_Kaisa19':
+        if (a.team === 'player' && this.hasAugment('DA_19_HundredPercentChanceOfSlay')) {
+          const best = (id: string) => this.combatActors.filter((x) => x.team === 'player' && x.champId === id).sort((x, y) => y.star - x.star || y.items.length - x.items.length)[0];
+          if (best('DA_Kaisa19') === a) for (const x of [a, best('DA_Evelynn19')]) if (x) x.critChance += 0.03;
+        }
+        if (n % 3 === 0) {
+          for (let i = 0; i < 3; i++) physical(target, [41, 62, 100][si] * this.skillScale(a));
+          this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: target.x, toZ: target.z, color: '#d96bff' });
+        }
+        break;
+      case 'DA_Aphelios19':
+        if (a.throwables) physical(target, a.throwables * [9, 14, 200][si] * (a.ad / Math.max(1, a.baseAd)));
+        if (n % 4 === 0) a.throwables = Math.min(15, (a.throwables ?? 0) + 1);
+        break;
+      case 'DA_Yunara19':
+        for (let i = 0; i < (a.orbs ?? 0); i++) physical(target, [17, 26, 40][si] * this.skillScale(a));
+        break;
+      case 'DA_Olaf19':
+        if (!a.hero) this.healActor(a, a, [19, 28, 46][si] * ap, false);
+        break;
+      case 'DA_Smeech19':
+        a.beats = (a.beats ?? 0) + (si >= 2 ? 4 + Math.floor(Math.random() * 7) : 1 + Math.floor(Math.random() * 4));
+        break;
+      default:
     }
   }
 
@@ -6755,7 +7117,8 @@ export class TftGameEngine {
         this.bridge?.onVfx({ kind: 'heal', fromX: caster.x, fromZ: caster.z, toX: t.x, toZ: t.z, color: '#64f090', text: `+${healed}` });
       }
     };
-    const healPct = CHAMPIONS[caster.champId]?.abilitySpellHealPct;
+    const edm = (caster.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).some((t) => t.id === 'EDM' && t.count >= 2);
+    const healPct = caster.champId === 'DA_Vi19' && !edm ? 0 : CHAMPIONS[caster.champId]?.abilitySpellHealPct;
     if (healPct) show(caster, this.healActor(caster, caster, dealt * healPct, false));
     // Hextech Gunblade: heal the lowest-health ally for 20% (Radiant 40%) of spell damage dealt.
     if (caster.hasGunblade) {
@@ -6801,11 +7164,12 @@ export class TftGameEngine {
     return healed;
   }
 
-  private addShield(source: SimCombatActor | null, target: SimCombatActor, raw: number, label = ''): number {
+  private addShield(source: SimCombatActor | null, target: SimCombatActor, raw: number, label = '', seconds = 0): number {
     if (!target.alive || raw <= 0) return 0;
     const amt = Math.round(raw * (1 + (source ? source.healShieldPower : 0)));
     if (amt <= 0) return 0;
     target.shield += amt;
+    if (seconds > 0) (target.timedShields ??= []).push({ amt, left: seconds });
     if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += amt;
     this.bridge?.onVfx({
       kind: 'heal',
@@ -6901,7 +7265,7 @@ export class TftGameEngine {
     if (killer?.team === 'player' && dead.team === 'enemy') {
       if (this.hasAugment('DA_Pilfer') && !this.pilferId && STANDARD_CHAMPION_IDS.includes(dead.champId)) this.pilferId = dead.champId;
       if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === 'DA_InfernalIdol19')) this.rockTakedowns += 1;
-      if (this.hasAugment('DA_Pentakill19_GatheringStorm') && killer.traits.includes('펜타킬')) this.gatheringHp += 8;
+      if (this.hasAugment('DA_Pentakill19_GatheringStorm') && killer.traits.includes('펜타킬')) this.gatheringHp += 6;
       if (this.hasAugment('DA_DeadlierBlades') && killer.items.includes('DA_Deathblade')) this.takedownBonus.ad += 0.01;
       if (this.hasAugment('DA_DeadlierCaps') && killer.items.includes('DA_RabadonsDeathcap')) this.takedownBonus.ap += 0.01;
     }
@@ -6912,7 +7276,15 @@ export class TftGameEngine {
         this.unlockStats.hype += 1;
       }
       const trueDamage = count('True Damage');
-      if (trueDamage >= 3) this.unlockStats.bling += trueDamage >= 5 ? 4 : 2;
+      if (trueDamage >= 3 && this.record.side === 'A') this.addBling(trueDamage >= 5 ? 4 : 2);
+      if (trueDamage >= 5 && this.record.side === 'B' && this.record.prismatic) this.gold += 1;
+    }
+    if (killer?.items.includes('DA_Arcanist19_Emblem')) this.gainMana(killer, 10);
+    for (const c of this.combatActors) {
+      // Camille hooks on to the next enemy when her target falls.
+      if (!c.alive || c.champId !== 'DA_Camille19' || c.team === dead.team || this.lockedTargetUid.get(c.uid) !== dead.uid) continue;
+      const next = this.pickCombatTarget(c, this.combatActors.filter((f) => f.alive && f.team !== c.team));
+      if (next) this.applyDamage(c, next, [90, 135, 210][Math.max(0, Math.min(2, c.star - 1))] * this.skillScale(c), 'physical', { isSkill: true });
     }
     if (this.captivated.has(dead.uid)) {
       const team = dead.team === 'player' ? 'enemy' : 'player';
@@ -6983,9 +7355,11 @@ export class TftGameEngine {
             a.akaliCount = 0;
             if (a.team === 'player') {
               const gain = a.star >= 3 ? 10 : 1;
-              this.playerHp = Math.min(100, this.playerHp + gain);
-              this.showToast(`프리스타일 B면: 처치 관여 4회 → 플레이어 체력 +${gain}`);
-              this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#34f2c3', text: `체력 +${gain}` });
+              const sideA = this.record.side === 'A';
+              if (sideA) this.gold += gain;
+              else this.playerHp = Math.min(100, this.playerHp + gain);
+              this.showToast(`프리스타일 ${this.record.side}면: 처치 관여 4회 → ${sideA ? `${gain}골드` : `플레이어 체력 +${gain}`}`);
+              this.bridge?.onVfx({ kind: 'heal', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#34f2c3', text: sideA ? `+${gain}G` : `체력 +${gain}` });
             }
           }
         }
@@ -7046,10 +7420,12 @@ export class TftGameEngine {
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, dmg);
       target.shield -= absorbed;
+      this.spendTimedShields(target, absorbed);
       dmg -= absorbed;
     }
     if (dmg > 0) target.hp -= dmg;
     if (target.team === 'player') this.combatTaken += Math.max(0, Math.round(raw));
+    if (target.hp <= 0 && target.alive) this.olafLastStand(target);
     if (target.hp <= 0) {
       target.hp = 0;
       target.alive = false;
@@ -7075,7 +7451,7 @@ export class TftGameEngine {
       this.teamCollabHits[actor.team] += 1;
       if (!actor.collabInspired) {
         actor.collabInspired = true;
-        const bonus = collabCount >= 5 ? 0.22 : 0.12;
+        const bonus = collabCount >= 5 ? 0.25 : 0.12;
         actor.adPct += bonus;
         actor.apPct += bonus;
         this.refreshActorDerived(actor);
@@ -7118,8 +7494,14 @@ export class TftGameEngine {
       dur += target.skillDurability;
       // R&B: all allies take 6% less damage from skills (already in skillDurability).
     }
-    if (opts.isBasic && target.hasBramble) dur += target.items.includes('DA_BrambleVestRadiant') ? 0.10 : 0.08;
-    if (target.items.includes('DA_SteadfastHeartRadiant')) dur += missing <= 0.5 ? 0.30 : 0.10;
+    if (opts.isBasic && target.hasBramble) dur += target.items.includes('DA_BrambleVestRadiant') ? 0.10 : 0.05;
+    if (target.items.includes('DA_SteadfastHeartRadiant')) dur += missing < 0.5 ? 0.30 : 0.10;
+    else if (target.hasSteadfast) dur += missing < 0.5 ? 0.15 : 0.05;
+    if (target.tempDur && target.tempDur.left > 0) dur += target.tempDur.pct;
+    // Evelynn is hard to hurt while veiled with three other allies alive.
+    if ((target.veil ?? 0) > 0 && this.combatActors.filter((a) => a.alive && a.team === target.team && a !== target).length >= 3) dur += 0.5;
+    // Reapers take 15% less from everyone but the enemy they are fighting.
+    if (CHAMPIONS[target.champId]?.role === 'reaper' && this.lockedTargetUid.get(target.uid) !== attacker.uid) dur += 0.15;
     dur = Math.max(0, Math.min(0.92, dur));
     dmg *= 1 - dur;
     const classical = (team: 'player' | 'enemy'): number =>
@@ -7133,7 +7515,9 @@ export class TftGameEngine {
       dmg *= 1 + Math.floor((this.combatElapsed - since) / 6) * 0.01;
     }
     let amp = attacker.dmgAmp + (attacker.hasStrikers ? attacker.strikersStacks * (attacker.items.includes('DA_StrikersFlailRadiant') ? 0.10 : 0.05) : 0);
-    if (attacker.hasGiantSlayer && target.maxHp >= 1600) {
+    if (attacker.champId === 'DA_Locke19') amp += 0.15 * (target.lockeMarks ?? 0);
+    if (attacker.items.includes('DA_Mosher19_Emblem')) amp += 0.4 * missing;
+    if (attacker.hasGiantSlayer && CHAMPIONS[target.champId]?.role === 'tank') {
       amp += attacker.items.includes('DA_GiantSlayer_Radiant') ? 0.30 : 0.15;
     }
     dmg *= 1 + amp;
@@ -7144,14 +7528,15 @@ export class TftGameEngine {
       target.delayedDmg += delayed;
       dmg *= 0.5;
     }
+    // Kennen shrugs off a flat amount of every hit.
+    if (target.champId === 'DA_Kennen19' && !target.hero) dmg -= ([13, 16, 21][Math.max(0, Math.min(2, target.star - 1))] * target.ap) / 100;
     const finalDmg = Math.max(1, Math.round(dmg));
     const hpBeforeHit = target.hp;
 
-    const manaFromHit = target.hasAdaptiveHelm
-      ? Math.round(5 * (target.items.includes('DA_AdaptiveHelm_Radiant') ? 1.3 : 1.15))
-      : 5;
-    // Later ticks of one damage-over-time effect count as the same hit for mana and stacking items.
-    if (!opts.dotTick) target.mana = Math.min(target.maxMana, target.mana + manaFromHit);
+    // Only tanks gain mana from being hit: 1% of the damage before resistances and 3% after, up to 42.5 a hit.
+    const hitRole = CHAMPIONS[target.champId]?.role;
+    if (hitRole === 'tank') this.gainMana(target, Math.min(42.5, rawAmount * 0.01 + finalDmg * 0.03));
+    else if (!hitRole && !opts.dotTick) this.gainMana(target, 5);
     // Mogul's Mail: gain armor/MR/max HP when hit (max 35 stacks).
     if (!opts.dotTick && target.items.includes('DA_Artifact_MogulsMail') && target.mogulStacks < 35) {
       target.mogulStacks += 1;
@@ -7192,6 +7577,7 @@ export class TftGameEngine {
     if (target.shield > 0) {
       absorbed = Math.min(target.shield, remaining);
       target.shield -= absorbed;
+      this.spendTimedShields(target, absorbed);
       remaining -= absorbed;
       if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += absorbed;
       // Forbidden Idol: 50% of absorbed shield converts into permanent max HP for this combat.
@@ -7309,26 +7695,19 @@ export class TftGameEngine {
     // On-hit status effects from real item text.
     const radiantBurn =
       attacker.items.includes('DA_RedBuffRadiant') ||
-      (opts.isSkill && attacker.items.includes('DA_MorellonomiconRadiant')) ||
-      ((opts.isBasic || opts.isSkill) && attacker.items.includes('DA_SunfireCape_Radiant'));
-    if (radiantBurn || attacker.hasRedBuff || (attacker.hasMorello && opts.isSkill) || (attacker.hasSunfire && (opts.isBasic || opts.isSkill))) {
-      this.applyBurn(target, radiantBurn ? 0.02 : 0.01, true, radiantBurn ? 10 : 3);
+      attacker.items.includes('DA_MorellonomiconRadiant');
+    const direct = opts.isBasic || opts.isSkill;
+    if (direct && (radiantBurn || attacker.hasRedBuff || attacker.hasMorello)) {
+      this.applyBurn(target, radiantBurn ? 0.02 : 0.01, true, attacker.hasMorello ? 10 : 5);
     }
-    // Shred: Radiant Last Whisper / Void Staff last for the whole combat; base versions are short.
-    if (attacker.items.includes('DA_LastWhisperRadiant') && (opts.isBasic || opts.isSkill)) {
-      this.applyShred(target, 'armor', 0.3, 999);
-    } else if (attacker.hasWhisper && opts.isBasic && opts.crit) {
-      this.applyShred(target, 'armor', 0.3, 5);
-    }
-    if (attacker.items.includes('DA_VoidStaffRadiant') && (opts.isBasic || opts.isSkill)) {
-      this.applyShred(target, 'mr', 0.3, 999);
-    } else if (attacker.hasVoid && opts.isSkill) {
-      this.applyShred(target, 'mr', 0.3, 5);
-    }
+    // Sunder and shred last 3 and 5 seconds; the Radiant versions last the whole combat.
+    if (attacker.hasWhisper && direct) this.applyShred(target, 'armor', 0.3, attacker.items.includes('DA_LastWhisperRadiant') ? 999 : 3);
+    if (attacker.hasVoid && direct) this.applyShred(target, 'mr', 0.3, attacker.items.includes('DA_VoidStaffRadiant') ? 999 : 5);
+    if (attacker.items.includes('DA_Virtuosos19_Emblem') && opts.isSkill) this.captivated.add(target.uid);
     // Blighting Jewel: magic damage drains 2 MR; at 0 MR the wearer gains 2 mana instead.
     if (attacker.items.includes('DA_Artifact_BlightingJewel') && damageType === 'magic' && target.alive) {
       if (target.baseMr <= 0) {
-        attacker.mana = Math.min(attacker.maxMana, attacker.mana + 2);
+        this.gainMana(attacker, 2);
       } else {
         target.baseMr = Math.max(0, target.baseMr - 2);
         this.refreshActorDerived(target);
@@ -7346,17 +7725,14 @@ export class TftGameEngine {
 
     // Thorns from Bramble Vest / Radiant Bramble Vest on basic attacks.
     if (opts.isBasic && target.hasBramble && attacker.alive) {
-      if (target.items.includes('DA_BrambleVestRadiant')) {
-        if (target.brambleCd <= 0) {
-          target.brambleCd = 2;
-          for (const f of this.combatActors) {
-            if (f.alive && f.team !== target.team && hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 1) {
-              this.applyDamage(target, f, 200, 'magic', {});
-            }
+      if (target.brambleCd <= 0) {
+        target.brambleCd = 2;
+        const thorns = target.items.includes('DA_BrambleVestRadiant') ? 200 : 100;
+        for (const f of this.combatActors) {
+          if (f.alive && f.team !== target.team && hexDistance({ col: target.col, row: target.row }, { col: f.col, row: f.row }) <= 1) {
+            this.applyDamage(target, f, thorns, 'magic', {});
           }
         }
-      } else {
-        this.applyDamage(target, attacker, target.maxHp * 0.015, 'magic', {});
       }
     }
 
@@ -7365,14 +7741,14 @@ export class TftGameEngine {
       const ratio = target.hp / Math.max(1, target.maxHp);
       if (target.hasSterak && !target.sterakUsed && ratio <= 0.6) {
         target.sterakUsed = true;
-        this.addShield(target, target, target.maxHp * (target.items.includes('DA_SteraksGageRadiant') ? 0.8 : 0.25), '스테락');
+        this.addShield(target, target, target.maxHp * (target.items.includes('DA_SteraksGageRadiant') ? 0.8 : 0.4), '스테락', target.items.includes('DA_SteraksGageRadiant') ? 6 : 4);
       }
       if (target.hasBT && !target.btShieldUsed && ratio <= 0.5) {
         target.btShieldUsed = true;
         this.addShield(target, target, target.maxHp * (target.items.includes('DA_BloodthirsterRadiant') ? 0.5 : 0.25), '피바라기');
         this.refreshActorDerived(target);
       }
-      if (target.hasEdge && !target.edgeUsed && ratio <= (target.items.includes('DA_EdgeOfNightRadiant') ? 0.4 : 0.6)) {
+      if (target.hasEdge && !target.edgeUsed && ratio <= 0.4) {
         target.edgeUsed = true;
         target.stunTimer = 0;
         target.burnTimer = 0;
@@ -7383,14 +7759,15 @@ export class TftGameEngine {
           target.invulnTimer = Math.max(target.invulnTimer, 1.2);
           this.healActor(null, target, target.maxHp - target.hp, false);
         } else {
-          target.edgeShieldTimer = 2;
-          this.addShield(target, target, target.maxHp * 0.3, '밤의 끝자락');
+          target.untargetableTimer = Math.max(target.untargetableTimer, 1);
+          for (const [who, at] of this.lockedTargetUid) if (at === target.uid) this.lockedTargetUid.delete(who);
+          this.healActor(null, target, (target.maxHp - target.hp) * 0.15, false);
         }
       }
       if (target.hasProtectorsVow && !target.vowUsed && ratio <= 0.4) {
         target.vowUsed = true;
         const radiantVow = target.items.includes('DA_ProtectorsVowRadiant');
-        target.mana = Math.min(target.maxMana, target.mana + (radiantVow ? 30 : 15));
+        this.gainMana(target, radiantVow ? 30 : 15);
         this.addShield(target, target, target.maxHp * (radiantVow ? 0.5 : 0.2), '수호자의 맹세');
       }
       if (target.items.includes('DA_Artifact_ZhonyasParadox') && !target.zhonyaUsed && ratio <= 0.4) {
@@ -7436,6 +7813,12 @@ export class TftGameEngine {
       }
     }
 
+    // Evelynn executes below 12% health once the duo's crit chance has reached 100%.
+    if (target.alive && target.hp > 0 && attacker.champId === 'DA_Evelynn19' && attacker.team === 'player' && attacker.critChance >= 1 && target.hp < target.maxHp * 0.12 && this.hasAugment('DA_19_HundredPercentChanceOfSlay')) {
+      target.hp = 0;
+      this.bridge?.onVfx({ kind: 'hit', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252', text: '처형!', isCrit: true });
+    }
+
     // Pentakill execution: enemies at 10% HP or less are executed (2/3/4 times per combat).
     if (target.alive && attacker.traits.includes('펜타킬')) {
       const pentaCount = (attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '펜타킬')?.count ?? 0;
@@ -7462,6 +7845,7 @@ export class TftGameEngine {
       }
     }
 
+    if (target.hp <= 0 && target.alive) this.olafLastStand(target);
     if (target.hp <= 0 && target.alive) {
       target.hp = 0;
       target.alive = false;
@@ -8409,7 +8793,7 @@ export class TftGameEngine {
     if (this.hasAugment('DA_GoldenEgg') && playerWon && q.egg > 0 && --q.egg <= 0) this.hatchEgg();
     if (this.hasAugment('DA_19_PyramidScheme') && !q.pyramid.has(opponentId)) {
       q.pyramid.add(opponentId);
-      this.gold += 3;
+      this.gold += 1;
     }
     if (this.hasAugment('DA_Oceansong19_EconAugment')) {
       const beach = new Set(fielded.filter((u) => getUnitTraits(u).includes('비치 팝')).map((u) => u.champId)).size;
@@ -8655,6 +9039,7 @@ export class TftGameEngine {
       const a = strongest(`DA_${hero}19`);
       if (!a) continue;
       a.hero = hero;
+      if (a.maxMana < 10) a.maxMana = 70;
       this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ffd452', text: `영웅 ${CHAMPIONS[a.champId].name}` });
       if (hero === 'Annie') {
         const tibbers = strongest('DA_Tibbers19');
@@ -8779,10 +9164,31 @@ export class TftGameEngine {
         a.shield = Math.max(0, a.shield - (a.synthShieldLeft ?? 0));
         a.synthShieldTimer = 0;
       }
-      if (a.kayleTimer && (a.kayleTimer -= dt) <= 0) {
-        a.kayleTimer = 0;
-        a.baseAs /= 1.15;
-        this.refreshActorDerived(a);
+      const si = Math.max(0, Math.min(2, a.star - 1));
+      if (a.champId === 'DA_Tibbers19' && !a.raged) {
+        const annie = this.combatActors.filter((o) => o.team === a.team && o.champId === 'DA_Annie19');
+        if (a.hp <= a.maxHp * 0.3 || (annie.length > 0 && annie.every((o) => !o.alive))) {
+          a.raged = true;
+          a.maxHp += [300, 500, 800][si];
+          a.hp += [300, 500, 800][si];
+          this.tempBuff(a, 6, 2, 1, true);
+          this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff6b3d', text: '분노!' });
+        }
+      }
+      if (a.champId === 'DA_DrMundo19' && !a.mundoUp && a.maxHp >= 3000) {
+        a.mundoUp = true;
+        const bonus = Math.round(a.maxHp * (si >= 2 ? 3 : 0.25));
+        a.maxHp += bonus;
+        a.hp += bonus;
+        this.bridge?.onVfx({ kind: 'spell', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#7bd88f', text: `넘치는 기운 +${bonus}` });
+      }
+      if (a.raged && a.champId === 'DA_Olaf19') this.dealRawDamage(a, a.maxHp * 0.22 * dt);
+      if (a.champId === 'DA_Kennen19' && !a.hero && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) {
+        const near = this.combatActors.filter((f) => f.alive && f.team !== a.team && worldDistance(a.x, a.z, f.x, f.z) <= 2.4);
+        for (const f of near) {
+          this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: f.x, toZ: f.z, color: '#8be9ff' });
+          this.applyDamage(a, f, ([12, 18, 30][si] * a.ap) / 100, 'magic', { isSkill: true });
+        }
       }
       if (a.champId === 'DA_Shyvana19' && !a.dragon && a.hp / Math.max(1, a.maxHp) <= (a.star >= 3 ? 0.95 : 0.7)) {
         a.dragon = true;
@@ -9405,13 +9811,14 @@ export class TftGameEngine {
 
   private buildSpellPreview(def: ChampionDef, starIdx: number, _ad: number, ap: number): string[] {
     const out: string[] = [];
-    // TFT ability tuples scale with AP for every damage type.
-    const scale = ap / 100;
+    const physical = def.roleDamage === 'ad' || def.roleDamage === 'hybrid';
+    const adRatio = _ad / Math.max(1, def.adByStar?.[starIdx] ?? def.ad);
+    const scale = !physical ? ap / 100 : PURE_AD_SKILLS.has(def.id) ? adRatio : adRatio * 0.9 + ap / 1000;
     const dmgLabel = def.damageType === 'physical' ? '물리' : def.damageType === 'true' ? '고정' : '마법';
     if (def.baseDamage?.[starIdx]) {
       const power = Math.max(1, Math.round(def.baseDamage[starIdx] * scale));
       const targets = (def.abilityTargets ?? 0) > 1 ? ` × 최대 ${def.abilityTargets}명` : '';
-      out.push(`${dmgLabel} 피해 ${power} (AP ${ap} 기준)${targets}`);
+      out.push(`${dmgLabel} 피해 ${power} (${physical ? `공격력 ${_ad}` : `주문력 ${ap}`} 기준)${targets}`);
     }
     if (def.secondaryDamage?.[starIdx]) {
       out.push(`추가 ${dmgLabel} 피해 ${Math.round(def.secondaryDamage[starIdx] * scale)}`);
@@ -9449,6 +9856,7 @@ export class TftGameEngine {
         const liveDur = actor.durability + actor.juggExtra * (1 - actor.hp / Math.max(1, actor.maxHp));
         selectedUnit = {
           uid: actor.uid,
+          champId: actor.champId,
           name: def.name,
           title: def.title,
           star: actor.star,
@@ -9513,6 +9921,7 @@ export class TftGameEngine {
           if (u.items.includes('DA_Quicksilver')) pendingStacks.push({ label: '수은', value: '18초 제어 면역 · 매초 +3% 공속' });
           selectedUnit = {
             uid: u.uid,
+            champId: u.champId,
             name: def.name,
             title: def.title,
             star: u.star,
@@ -9663,6 +10072,15 @@ export class TftGameEngine {
       isPveRound: cur.type === 'pve',
       roundResult: this.roundResult,
       aiFill: this.aiFill || !this.mpRoomCode,
+      record: (this.phase === 'combat' ? this.combatPlayerTraits : computeActiveTraits(this.units.filter((u) => u.location === 'board'))).some((t) => t.id === 'True Damage' && t.count >= 3)
+        ? {
+            side: this.record.side,
+            bling: this.record.bling,
+            offer: this.record.offer,
+            nextTier: BLING_TIERS.find((t) => t.at > this.record.bling)?.at ?? null,
+            combatsLeft: 4 - this.record.combats,
+          }
+        : null,
       quests: this.quests.map((q) => ({
         id: q.id,
         augmentName: q.augmentName,

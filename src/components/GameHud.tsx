@@ -33,6 +33,8 @@ import {
   TIER_COLORS,
   TRAITS,
   getRoundIconUrl,
+  ROLE_LABEL,
+  ROLE_RULE,
 } from '../game/data';
 import { combineItems } from '../game/rules';
 import { GameHudSnapshot, ItemId } from '../game/types';
@@ -52,6 +54,8 @@ interface GameHudProps {
   onSellSelected: () => void;
   onToggleSelectedLocation: () => void;
   onCloseSelected: () => void;
+  onFlipRecord: () => void;
+  onBlingOffer: (cashOut: boolean) => void;
 }
 
 export function GameHud({
@@ -68,6 +72,8 @@ export function GameHud({
   onSellSelected,
   onToggleSelectedLocation,
   onCloseSelected,
+  onFlipRecord,
+  onBlingOffer,
 }: GameHudProps) {
   const [dragState, setDragState] = useState<{
     index: number;
@@ -314,7 +320,7 @@ export function GameHud({
         rows.push({ label: '피해 증폭', value: `${su.dmgAmp}%`, color: '#ffbe7a', Icon: Flame, tip: '가하는 피해 증가' });
       }
       if (su.manaRegen > 0) {
-        rows.push({ label: '마나 재생', value: su.manaRegen, color: '#5fd1ff', Icon: Sparkles, tip: '공격당 추가 마나 획득' });
+        rows.push({ label: '마나 재생', value: su.manaRegen, color: '#5fd1ff', Icon: Sparkles, tip: '초당 마나 획득' });
       }
       return rows;
     },
@@ -498,7 +504,7 @@ export function GameHud({
         )}
 
         {/* Real Set 19 Trait Synergy Tracker (floating borderless strips with overlapping 26px hex badges) */}
-        <div className="flex flex-col gap-1 overflow-y-auto hud-traits-scroll pr-0.5">
+        <div className={`flex flex-col gap-1 overflow-y-auto hud-traits-scroll pr-0.5 ${hud.record ? 'with-record' : ''}`}>
           {hud.activeTraits.length === 0 ? (
             <div className="px-2 py-1 rounded bg-[#091015]/70 text-[10px] text-[#b4ab98]">기물을 배치하세요</div>
           ) : (
@@ -606,6 +612,33 @@ export function GameHud({
             })
           )}
         </div>
+
+        {/* True Damage record player */}
+        {hud.record && (
+          <div className="tft-hud px-2 py-1.5 flex flex-col gap-1 pointer-events-auto text-[10px]" data-testid="record-player">
+            <div className="flex items-center justify-between gap-1 font-bold">
+              <span className="text-[#34f2c3] whitespace-nowrap text-[9px]">블링 {hud.record.bling}{hud.record.nextTier ? ` / ${hud.record.nextTier}` : ''}</span>
+              <button
+                type="button"
+                data-testid="record-flip"
+                disabled={hud.phase !== 'planning'}
+                onClick={onFlipRecord}
+                className="px-1 py-0.5 whitespace-nowrap border border-[#34f2c3]/50 text-[#d9fff4] disabled:opacity-50 cursor-pointer"
+                title="준비 단계에 레코드를 뒤집습니다"
+              >
+                {hud.record.side === 'A' ? 'A면: 승리' : 'B면: 패배'} ⟲
+              </button>
+            </div>
+            {hud.record.offer ? (
+              <div className="flex gap-1">
+                <button type="button" data-testid="bling-cash" onClick={() => onBlingOffer(true)} className="flex-1 py-0.5 bg-[#c8aa6e] text-[#0a1016] font-bold cursor-pointer">보상 받기</button>
+                <button type="button" data-testid="bling-keep" onClick={() => onBlingOffer(false)} className="flex-1 py-0.5 border border-white/25 text-[#e6edf5] cursor-pointer">계속 모으기</button>
+              </div>
+            ) : (
+              <span className="text-[9px] text-[#b9c2d8]">전환까지 전투 {hud.record.combatsLeft}회</span>
+            )}
+          </div>
+        )}
 
         {/* Set 19 Prismatic Tour trait quest tracker */}
         {hud.quests.length > 0 && (
@@ -887,7 +920,8 @@ export function GameHud({
       {/* Selected Unit Inspector Card (PC TFT-style: docked right beside the 8-player leaderboard) */}
       {hud.selectedUnit && (() => {
         const su = hud.selectedUnit;
-        const matchedChampId = Object.values(CHAMPIONS).find((c) => c.name === su.name)?.id;
+        const matchedChampId = su.champId;
+        const role = CHAMPIONS[su.champId]?.role;
         const curHp = Math.max(0, Math.round(su.inCombat && su.hpNow !== undefined ? su.hpNow : su.hp));
         const maxHp = Math.max(1, Math.round(su.hp));
         const shieldAmt = Math.max(0, Math.round(su.shield ?? 0));
@@ -939,6 +973,11 @@ export function GameHud({
                 <div className="text-[9.5px] text-[#9eb2c6] truncate mt-0.5">
                   {su.traits.map((t) => TRAITS[t]?.name ?? t).join(' · ')}
                 </div>
+                {role && (
+                  <div className="text-[9px] text-[#c8aa6e] mt-0.5" title={ROLE_RULE[role]} data-testid="unit-role">
+                    {ROLE_LABEL[role]} · <span className="text-[#8fa3b7]">{ROLE_RULE[role]}</span>
+                  </div>
+                )}
                 {su.inCombat && (
                   <div className="mt-1 inline-block px-1 py-0.5 text-[8px] font-bold" style={{ background: 'rgba(10,200,185,0.18)', border: '1px solid #0ac8b9', color: '#7ff5e8' }}>
                     {su.isEnemy ? '적 유닛 · 실시간 전투 수치' : '전투 중 · 실시간 수치'}

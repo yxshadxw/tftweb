@@ -45,7 +45,8 @@ let checked = 0;
 let casts = 0;
 for (const [champId, def] of Object.entries(CHAMPIONS)) {
   const mvId = getModelViewerId(def.apiName);
-  if (def.isPvE || !getCastVariant(mvId, 1, 1)) continue;
+  // Olaf and Kennen only have a passive, so they never cast.
+  if (def.isPvE || def.maxMana === 0 || !getCastVariant(mvId, 1, 1)) continue;
   checked += 1;
   for (const star of [1, 3] as const) {
     const e = setup(champId, star);

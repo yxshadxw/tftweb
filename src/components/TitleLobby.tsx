@@ -15,9 +15,9 @@ import {
 } from 'lucide-react';
 import { AccountUser } from '../game/account';
 import { CHAMPIONS, SET_LABEL, TACTICIAN_AVATAR, TFT_ICON_COMBAT, TIER_COLORS, TRAITS } from '../game/data';
-import { DDRAGON_VERSION } from '../game/ddragonTftImages';
 import { MultiplayerRoomSummary } from '../game/types';
 import { ChampionCodex, TraitGuide } from './LobbyCodex';
+import { LobbyFooterPanels, PrismShards, RankEmblem } from './LobbyExtras';
 import { FullscreenButton } from './Overlays';
 
 type LobbyTab = 'home' | 'codex' | 'traits' | 'multi';
@@ -138,6 +138,7 @@ export function TitleOverlay({
       className="tft-lobby fixed inset-0 z-30 overflow-y-auto text-[#f4ebd8]"
     >
       <div className="pointer-events-none absolute inset-0 tft-lobby-bg" />
+      <PrismShards />
 
       <div className="relative min-h-full flex flex-col">
         {/* ===== Top client bar ===== */}
@@ -158,6 +159,9 @@ export function TitleOverlay({
           </div>
 
           <nav className="hidden md:flex items-center gap-1 ml-4 text-[11px] font-bold whitespace-nowrap">
+            <button type="button" data-testid="nav-play-btn" onClick={onStart} className="tft-play-btn mr-2 px-5 py-1.5 text-sm font-bold cursor-pointer">
+              플레이
+            </button>
             {navItems.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -353,8 +357,8 @@ export function TitleOverlay({
         )}
 
         {activeTab === 'home' && (
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-7 grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 sm:gap-6 items-center">
-          <section className="flex flex-col gap-2.5 sm:gap-3.5 min-w-0">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-3 grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 sm:gap-6 items-center">
+          <section className="flex flex-col gap-2.5 min-w-0">
             {/* Hero banner backed by interactive Set 19 spotlight champion */}
             <div
               onMouseEnter={() => setSpotlightPaused(true)}
@@ -378,12 +382,12 @@ export function TitleOverlay({
                     'linear-gradient(90deg, rgba(6,12,20,0.96) 0%, rgba(7,14,24,0.82) 48%, rgba(8,14,24,0.36) 100%)',
                 }}
               />
-              <div className="relative px-4 sm:px-5 py-4 sm:py-5 flex flex-col gap-2">
+              <div className="relative px-4 sm:px-5 py-3 flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2 text-[10px] sm:text-[11px] font-bold tracking-[0.2em] text-[#e6c97e] uppercase">
                   <span className="inline-block w-5 h-px bg-[#c8aa6e]/80" />
                   <span>Set 19 · Prismatic Tour</span>
                   <span className="px-1.5 py-0.5 bg-[#0b1624]/85 border border-[#48a7c7]/65 text-[9px] font-num tracking-normal text-[#8fd9f2]">
-                    Patch {DDRAGON_VERSION}
+                    Patch 19.2
                   </span>
                   {spotlightChamp && (
                     <span
@@ -547,7 +551,7 @@ export function TitleOverlay({
 
                 <div
                   data-testid="live-join-hint"
-                  className="text-[10px] sm:text-[11px] text-[#8ea3b8] leading-relaxed -mt-0.5"
+                  className="lg:hidden text-[10px] sm:text-[11px] text-[#8ea3b8] leading-relaxed -mt-0.5"
                 >
                   지금 열린 라이브 방에 합류하고, 없으면 새 라이브 방이 열립니다 · 12초 카운트다운 후 모두 같은 시간에 시작 · 모든 라운드 실시간 동기화
                 </div>
@@ -588,6 +592,8 @@ export function TitleOverlay({
                     />
                   </span>
                 </button>
+
+                <LobbyFooterPanels games={games} wins={wins} top4s={top4s} />
               </>
             )}
           </section>
@@ -642,8 +648,9 @@ export function TitleOverlay({
             </div>
 
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#0a1320] border border-[#243548] text-[10px]">
-              <span className="font-bold" style={{ color: rankBadge.color }}>
-                ★ {rankBadge.label}
+              <span className="flex items-center gap-1.5 font-bold" style={{ color: rankBadge.color }}>
+                <RankEmblem color={rankBadge.color} />
+                {rankBadge.label}
               </span>
               <span className="font-num text-[#9eb0c2]">
                 승률 <b className="text-[#ffd452]">{winRate}%</b> · TOP4 <b className="text-[#7df7ed]">{top4Rate}%</b>
@@ -733,7 +740,7 @@ export function TitleOverlay({
             data-testid="copyright-notice"
           >
             팬메이드 비상업 프로젝트 · TFT(Teamfight Tactics) 및 모든 챔피언·아이템·증강·UI 에셋의 저작권은 Riot Games, Inc.에 있습니다.
-            에셋 출처: CommunityDragon · Riot Data Dragon · lolchess (제작자 허가 하에 사용) · <span className="font-num">Set 19 / Patch 19.1</span>
+            에셋 출처: CommunityDragon · Riot Data Dragon · lolchess (제작자 허가 하에 사용) · <span className="font-num">Set 19 / Patch 19.2</span>
           </div>
         </footer>
       </div>

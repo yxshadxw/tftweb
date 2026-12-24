@@ -231,7 +231,7 @@ export function AuthScreen({ defaultName = '', onLogin, onSignup, onGuest }: Aut
       <footer className="relative px-4 pb-4 text-center">
         <div className="text-[9px] sm:text-[10px] leading-relaxed text-[#5f7389]" data-testid="copyright-notice">
           팬메이드 비상업 프로젝트 · TFT(Teamfight Tactics) 및 모든 챔피언·아이템·증강·UI 에셋의 저작권은 Riot Games, Inc.에 있습니다.
-          에셋 출처: CommunityDragon · Riot Data Dragon · lolchess (제작자 허가 하에 사용) · <span className="font-num">Set 19 / Patch 19.1</span>
+          에셋 출처: CommunityDragon · Riot Data Dragon · lolchess (제작자 허가 하에 사용) · <span className="font-num">Set 19 / Patch 19.2</span>
         </div>
       </footer>
     </div>

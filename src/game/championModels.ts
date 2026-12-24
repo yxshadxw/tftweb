@@ -117,6 +117,19 @@ function addShadow(mesh: THREE.Mesh, cast = true, receive = true): THREE.Mesh {
 
 // Champions are rendered at real TFT board scale: tall, readable silhouettes that fill the hex.
 const PROC_MODEL_SCALE = 1.24;
+/** Yordles, children and the cat stand well below everyone else, as in the real game. */
+const SHORT_CHAMPIONS: Readonly<Record<string, number>> = {
+  DA_Yuumi19: 1.2,
+  DA_Teemo19: 1.4,
+  DA_Ziggs19: 1.4,
+  DA_Tristana19: 1.4,
+  DA_Lulu19: 1.45,
+  DA_Kennen19: 1.4,
+  DA_Gnar19: 1.4,
+  DA_Kobuko19: 1.45,
+  DA_Amumu19: 1.45,
+  DA_Annie19: 1.5,
+};
 
 export function getChampionBaseScale(def: { isPvE?: boolean; archetype: string }, star: 1 | 2 | 3 | 4): number {
   return def.isPvE
@@ -685,7 +698,7 @@ export function buildChampionRig(
   };
 
   // Asynchronously load the REAL Riot .skn / modelviewer.lol 3D mesh + textures for this champion
-  const targetH = def.cost === 7 ? 2.4 : def.isPvE && def.archetype === 'golem' ? 2.1 : def.isPvE ? 1.3 : 1.88;
+  const targetH = SHORT_CHAMPIONS[def.apiName] ?? (def.cost === 7 ? 2.4 : def.isPvE && def.archetype === 'golem' ? 2.1 : def.isPvE ? 1.3 : 1.88);
   loadChampionModelGroup(def.apiName, targetH, pal.primary).then((loaded) => {
     if (!loaded) return;
     const keepHalo = star >= 3 && !def.isPvE ? haloMesh : undefined;

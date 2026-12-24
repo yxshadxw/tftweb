@@ -5342,7 +5342,8 @@ export class TftGameEngine {
     for (const p of this.pendingCasts) {
       p.remaining -= dt;
       const caster = this.combatActors.find((a) => a.uid === p.casterUid);
-      if (!caster || !caster.alive) continue;
+      // A projectile already in the air still lands after its caster dies.
+      if (!caster || (!caster.alive && !p.flying)) continue;
       if (caster.stunTimer > 0 && !p.flying) {
         // Crowd control during the wind-up interrupts the cast; the mana is kept so it recasts once the CC ends.
         caster.castLockTimer = 0;
@@ -7158,6 +7159,7 @@ export class TftGameEngine {
         break;
       case 'DA_Yunara19':
         for (let i = 0; i < (a.orbs ?? 0); i++) physical(target, [17, 26, 40][si] * this.skillScale(a));
+        if (a.orbs) this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: target.x, toZ: target.z, color: '#ffc23a', part: 'orb', hits: Math.min(5, a.orbs) });
         break;
       case 'DA_Olaf19':
         if (!a.hero) this.healActor(a, a, [19, 28, 46][si] * ap, false);
@@ -7543,7 +7545,8 @@ export class TftGameEngine {
   ): number {
     const shield = this.bots.omelas;
     if (shield?.alive && target !== shield && target.team === 'player' && attacker.team === 'enemy') target = shield;
-    if (!target.alive || !attacker.alive) return 0;
+    // Skill projectiles that were already flying still hurt after their caster has died.
+    if (!target.alive || (!attacker.alive && !opts.isSkill)) return 0;
     if (target.invulnTimer > 0) return 0;
     rawAmount *= attacker.outgoingScale;
     const resist = damageType === 'physical' ? target.armor : damageType === 'magic' ? target.mr : 0;

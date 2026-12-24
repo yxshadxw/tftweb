@@ -9,7 +9,8 @@ import { SURF_SECONDS, THROWN } from './skillFlight';
 type Kind =
   | 'glow' | 'puff' | 'note' | 'heart' | 'star' | 'card'
   | 'ring' | 'disc' | 'crack' | 'slash' | 'cone'
-  | 'beam' | 'pillar' | 'shard' | 'rock' | 'ball' | 'ribbon' | 'rocket' | 'water';
+  | 'beam' | 'pillar' | 'shard' | 'rock' | 'ball' | 'ribbon' | 'rocket' | 'water'
+  | 'slab' | 'bloom' | 'splat' | 'grid' | 'tiles' | 'band' | 'brush' | 'burst' | 'bubble' | 'moon' | 'coin' | 'record' | 'disco' | 'sword' | 'hazard';
 
 interface Node {
   obj: THREE.Object3D;
@@ -36,8 +37,11 @@ const MAX_PER_KIND: Record<Kind, number> = {
   glow: 110, puff: 40, note: 24, heart: 16, star: 90, card: 6,
   ring: 28, disc: 12, crack: 10, slash: 28, cone: 6,
   beam: 56, pillar: 14, shard: 60, rock: 14, ball: 24, ribbon: 170, rocket: 14, water: 3,
+  slab: 2, bloom: 26, splat: 14, grid: 3, tiles: 3, band: 4, brush: 10, burst: 22, bubble: 10, moon: 24, coin: 30, record: 8, disco: 2, sword: 26, hazard: 4,
 };
-const SPRITES: ReadonlySet<Kind> = new Set(['glow', 'puff', 'note', 'heart', 'star', 'card']);
+const SPRITES: ReadonlySet<Kind> = new Set(['glow', 'puff', 'note', 'heart', 'star', 'card', 'burst', 'bubble', 'moon', 'coin', 'record']);
+/** Kinds that keep the exact colour they are given. */
+const PLAIN: ReadonlySet<Kind> = new Set(['puff', 'rock', 'ball', 'bloom', 'splat', 'bubble', 'brush', 'burst', 'moon']);
 
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 const lerp = THREE.MathUtils.lerp;
@@ -113,6 +117,301 @@ const TEXTURES: Partial<Record<Kind, () => THREE.CanvasTexture>> = {
     g.quadraticCurveTo(0.78, 0.42, 0.5, 0.36);
   })),
   heart: () => canvasTexture(64, icon(heartPath)),
+  // Cartoon burst: a ring of petal clouds with bright rims, the explosion shape most skills of this set share.
+  bloom: () => canvasTexture(256, (g, s) => {
+    g.translate(s / 2, s / 2);
+    for (let i = 0; i < 12; i++) {
+      const big = i % 2 ? 1 : 0.9;
+      g.save();
+      g.rotate((i / 12) * Math.PI * 2);
+      const r = g.createLinearGradient(0, s * 0.06, 0, s * 0.48 * big);
+      r.addColorStop(0, 'rgba(90,90,90,0.2)');
+      r.addColorStop(0.4, 'rgba(110,110,110,0.75)');
+      r.addColorStop(0.72, 'rgba(190,190,190,0.92)');
+      r.addColorStop(0.9, 'rgba(255,255,255,0.97)');
+      r.addColorStop(1, 'rgba(255,255,255,1)');
+      g.fillStyle = r;
+      g.strokeStyle = 'rgba(255,255,255,0.95)';
+      g.lineWidth = s * 0.012;
+      g.beginPath();
+      g.moveTo(0, s * 0.05);
+      g.bezierCurveTo(s * 0.09, s * 0.2, s * 0.17, s * 0.47 * big, 0, s * 0.48 * big);
+      g.bezierCurveTo(-s * 0.17, s * 0.47 * big, -s * 0.09, s * 0.2, 0, s * 0.05);
+      g.fill();
+      g.beginPath();
+      g.arc(0, s * 0.385 * big, s * 0.095, -0.25, Math.PI + 0.25);
+      g.stroke();
+      g.restore();
+    }
+  }),
+  // Thick paint blob with uneven spikes and a lighter diamond in the middle.
+  splat: () => canvasTexture(128, (g, s) => {
+    const star = (n: number, out: number, inn: number, jag: number): void => {
+      g.beginPath();
+      for (let i = 0; i < n * 2; i++) {
+        const a = (i / (n * 2)) * Math.PI * 2;
+        const r = s * (i % 2 ? inn : out - ((i * 7) % 5) * jag);
+        g.lineTo(s / 2 + Math.cos(a) * r, s / 2 + Math.sin(a) * r);
+      }
+      g.closePath();
+    };
+    g.fillStyle = 'rgba(190,190,190,0.95)';
+    star(9, 0.49, 0.3, 0.025);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    star(4, 0.36, 0.13, 0);
+    g.fill();
+  }),
+  // Halftone floor disc with a jagged golden rim.
+  grid: () => canvasTexture(256, (g, s) => {
+    g.fillStyle = '#ffd21f';
+    g.beginPath();
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const r = s * (i % 2 ? 0.43 : 0.47 + ((i * 5) % 7 === 0 ? 0.03 : 0));
+      g.lineTo(s / 2 + Math.cos(a) * r, s / 2 + Math.sin(a) * r);
+    }
+    g.fill();
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.405, 0, Math.PI * 2);
+    g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgba(12,70,66,0.55)';
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.405, 0, Math.PI * 2);
+    g.fill();
+    for (let y = 0; y < 26; y++) {
+      for (let x = 0; x < 26; x++) {
+        const px = (x + 0.5) / 26 - 0.5;
+        const py = (y + 0.5) / 26 - 0.5;
+        const d = Math.hypot(px, py);
+        if (d > 0.39) continue;
+        g.fillStyle = d < 0.12 ? '#b8ff5a' : '#2fe6d0';
+        g.beginPath();
+        g.arc(s * (px + 0.5), s * (py + 0.5), s * (0.006 + 0.011 * (1 - d / 0.42)), 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.strokeStyle = '#2ff0dc';
+    g.lineWidth = s * 0.012;
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.29, 0, Math.PI * 2);
+    g.stroke();
+  }),
+  hazard: () => canvasTexture(256, (g, s) => {
+    const c = s / 2;
+    g.fillStyle = 'rgba(255,236,190,0.75)';
+    g.beginPath();
+    g.arc(c, c, s * 0.4, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(255,120,190,0.75)';
+    g.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const r = s * (i % 2 ? 0.14 : 0.33);
+      g.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+    }
+    g.fill();
+    g.lineWidth = s * 0.075;
+    const n = 28;
+    for (let i = 0; i < n; i++) {
+      g.strokeStyle = i % 2 ? '#1c1812' : '#ffd21a';
+      g.beginPath();
+      g.arc(c, c, s * 0.44, (i / n) * Math.PI * 2, ((i + 1.05) / n) * Math.PI * 2);
+      g.stroke();
+    }
+  }),
+  // Lit dance floor tiles.
+  tiles: () => canvasTexture(256, (g, s) => {
+    const colors = ['#ffb347', '#c06aff', '#7a4dff', '#ffd98a', '#e86bff'];
+    const n = 6;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        if (Math.hypot(x - 2.5, y - 2.5) > 3.1) continue;
+        const c = s / n;
+        g.fillStyle = colors[(x * 2 + y * 3) % colors.length];
+        g.globalAlpha = 0.85;
+        g.fillRect(x * c + 3, y * c + 3, c - 6, c - 6);
+        g.globalAlpha = 0.55;
+        g.fillStyle = '#ffffff';
+        g.fillRect(x * c + 10, y * c + 10, c - 20, c - 20);
+      }
+    }
+  }),
+  // Broad carpet of overlapping circles, orange at the caster's end and violet at the far one.
+  band: () => canvasTexture(256, (g, s) => {
+    const r = g.createLinearGradient(0, 0, 0, s);
+    r.addColorStop(0, 'rgba(255,138,61,0.85)');
+    r.addColorStop(0.5, 'rgba(206,82,140,0.85)');
+    r.addColorStop(1, 'rgba(130,58,190,0.9)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, s, s);
+    for (let y = 0; y < 9; y++) {
+      for (let x = 0; x < 6; x++) {
+        const cx = ((x + (y % 2) * 0.5) * s) / 5;
+        const cy = (y * s) / 8;
+        g.fillStyle = (x + y) % 2 ? 'rgba(255,176,96,0.3)' : 'rgba(90,30,140,0.3)';
+        g.strokeStyle = 'rgba(255,196,150,0.8)';
+        g.lineWidth = 2.5;
+        g.beginPath();
+        g.arc(cx, cy, s * 0.1, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+    }
+    g.fillStyle = 'rgba(214,120,255,0.95)';
+    g.fillRect(0, 0, 5, s);
+    g.fillRect(s - 5, 0, 5, s);
+  }),
+  // Black rock split by burning cracks, jagged at the sides.
+  slab: () => canvasTexture(256, (g, s) => {
+    g.fillStyle = 'rgba(38,26,30,0.92)';
+    g.strokeStyle = '#ff7a1a';
+    g.lineWidth = 7;
+    g.beginPath();
+    for (let i = 0; i <= 10; i++) g.lineTo(s * (0.05 + (i % 2) * 0.1), s * (0.04 + i * 0.092));
+    for (let i = 10; i >= 0; i--) g.lineTo(s * (0.95 - (i % 2) * 0.12), s * (0.04 + i * 0.092));
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.lineWidth = 4;
+    for (let c = 0; c < 5; c++) {
+      g.strokeStyle = c % 2 ? '#ffb02e' : '#ff5a1a';
+      g.beginPath();
+      for (let i = 0; i <= 8; i++) g.lineTo(s * (0.22 + c * 0.14 + (((i * 7 + c * 5) % 5) - 2) * 0.022), s * (0.08 + i * 0.105));
+      g.stroke();
+    }
+  }),
+  // One sweep of a wide dry brush, thick at the head and splitting into bristles behind it.
+  brush: () => canvasTexture(256, (g, s) => {
+    g.lineCap = 'butt';
+    for (let b = 0; b < 12; b++) {
+      const end = 5.4;
+      const start = ((b * 5) % 7) * 0.07;
+      const steps = 60;
+      for (let i = 0; i < steps; i++) {
+        const k = i / steps;
+        if (k < start) continue;
+        // The bristles run together at the head and part towards the tail.
+        g.strokeStyle = `rgba(255,255,255,${(k ** 0.5).toFixed(3)})`;
+        g.lineWidth = s * 0.015 * (0.3 + k);
+        g.beginPath();
+        g.arc(s / 2, s / 2, s * (0.485 - b * 0.0085 * (0.4 + k * 0.8)), k * end, k * end + 0.11);
+        g.stroke();
+      }
+    }
+  }),
+  burst: () => canvasTexture(128, (g, s) => {
+    for (const [scale, a] of [[1, 0.9], [0.62, 1]] as const) {
+      g.fillStyle = `rgba(255,255,255,${a})`;
+      g.beginPath();
+      for (let i = 0; i < 28; i++) {
+        const t = (i / 28) * Math.PI * 2;
+        const r = s * 0.49 * scale * (i % 2 ? 0.4 : [1, 0.66, 0.85, 0.6, 0.94, 0.7, 0.78][(i / 2) % 7]);
+        g.lineTo(s / 2 + Math.cos(t) * r, s / 2 + Math.sin(t) * r);
+      }
+      g.fill();
+    }
+  }),
+  bubble: () => canvasTexture(128, (g, s) => {
+    const r = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    r.addColorStop(0, 'rgba(255,255,255,0.1)');
+    r.addColorStop(0.7, 'rgba(255,255,255,0.28)');
+    r.addColorStop(0.93, 'rgba(255,255,255,0.95)');
+    r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, s, s);
+    g.strokeStyle = 'rgba(255,255,255,0.75)';
+    g.lineWidth = s * 0.03;
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.36, Math.PI * 1.1, Math.PI * 1.45);
+    g.stroke();
+  }),
+  moon: () => canvasTexture(64, icon((g) => {
+    g.arc(0.5, 0.5, 0.47, 0.3, Math.PI + 0.9);
+    g.arc(0.62, 0.42, 0.36, Math.PI + 0.75, 0.5, true);
+  })),
+  coin: () => canvasTexture(64, (g, s) => {
+    g.fillStyle = '#d98a12';
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.46, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ffd23f';
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.38, 0, Math.PI * 2);
+    g.fill();
+    // The money sign as strokes, so it does not depend on a font.
+    g.strokeStyle = '#a85f08';
+    g.lineWidth = s * 0.075;
+    g.beginPath();
+    g.moveTo(s * 0.63, s * 0.36);
+    g.bezierCurveTo(s * 0.55, s * 0.24, s * 0.34, s * 0.3, s * 0.37, s * 0.42);
+    g.bezierCurveTo(s * 0.4, s * 0.53, s * 0.62, s * 0.47, s * 0.63, s * 0.6);
+    g.bezierCurveTo(s * 0.63, s * 0.72, s * 0.42, s * 0.74, s * 0.36, s * 0.63);
+    g.moveTo(s * 0.5, s * 0.22);
+    g.lineTo(s * 0.5, s * 0.78);
+    g.stroke();
+  }),
+  // Vinyl record seen from the camera's angle.
+  record: () => canvasTexture(128, (g, s) => {
+    const oval = (r: number, c: string): void => {
+      g.fillStyle = c;
+      g.beginPath();
+      g.ellipse(s / 2, s / 2, s * r, s * r * 0.62, 0, 0, Math.PI * 2);
+      g.fill();
+    };
+    oval(0.49, '#ffb52e');
+    oval(0.46, '#17131c');
+    oval(0.38, '#3a3044');
+    oval(0.36, '#17131c');
+    oval(0.29, '#3a3044');
+    oval(0.27, '#17131c');
+    oval(0.18, '#ffc93a');
+    oval(0.04, '#17131c');
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    for (const a of [-0.6, 2.5]) {
+      g.beginPath();
+      g.moveTo(s / 2, s / 2);
+      g.lineTo(s / 2 + Math.cos(a) * s * 0.45, s / 2 + Math.sin(a) * s * 0.28);
+      g.lineTo(s / 2 + Math.cos(a + 0.35) * s * 0.45, s / 2 + Math.sin(a + 0.35) * s * 0.28);
+      g.fill();
+    }
+  }),
+  disco: () => canvasTexture(256, (g, s) => {
+    const tones = ['#9fc4ff', '#5a7de0', '#d7e8ff', '#8a5cff', '#c79bff', '#4a58b8', '#ffffff'];
+    const n = 16;
+    g.fillStyle = '#2b2358';
+    g.fillRect(0, 0, s, s);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        g.fillStyle = tones[(x * 5 + y * 3 + ((x * y) % 4)) % tones.length];
+        g.fillRect((x * s) / n + 1, (y * s) / n + 1, s / n - 2, s / n - 2);
+      }
+    }
+  }),
+  // Dark blade with a glowing hilt, pointing down the canvas (+z on the board).
+  sword: () => canvasTexture(64, (g, s) => {
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.moveTo(s * 0.36, s * 0.26);
+    g.lineTo(s * 0.64, s * 0.26);
+    g.lineTo(s * 0.6, s * 0.8);
+    g.lineTo(s * 0.5, s);
+    g.lineTo(s * 0.4, s * 0.8);
+    g.fill();
+    g.fillStyle = '#241a24';
+    g.beginPath();
+    g.moveTo(s * 0.41, s * 0.26);
+    g.lineTo(s * 0.59, s * 0.26);
+    g.lineTo(s * 0.56, s * 0.78);
+    g.lineTo(s * 0.5, s * 0.95);
+    g.lineTo(s * 0.44, s * 0.78);
+    g.fill();
+    g.fillStyle = '#ff9a2e';
+    g.fillRect(s * 0.2, s * 0.19, s * 0.6, s * 0.08);
+    g.fillRect(s * 0.45, 0, s * 0.1, s * 0.2);
+  }),
   star: () => canvasTexture(64, icon((g) => {
     g.moveTo(0.5, 0.02);
     for (const [cx, cy, x, y] of [[0.54, 0.46, 0.98, 0.5], [0.54, 0.54, 0.5, 0.98], [0.46, 0.54, 0.02, 0.5], [0.46, 0.46, 0.5, 0.02]]) g.quadraticCurveTo(cx, cy, x, y);
@@ -121,6 +420,8 @@ const TEXTURES: Partial<Record<Kind, () => THREE.CanvasTexture>> = {
     g.fillStyle = '#ffffff';
     g.fillRect(s * 0.25, s * 0.1, s * 0.5, s * 0.8);
     g.clearRect(s * 0.31, s * 0.17, s * 0.38, s * 0.66);
+    g.fillStyle = 'rgba(255,255,255,0.6)';
+    g.fillRect(s * 0.31, s * 0.17, s * 0.38, s * 0.66);
     g.translate(s * 0.35, s * 0.34);
     icon(heartPath)(g, s * 0.3);
   }),
@@ -232,7 +533,7 @@ const TEXTURES: Partial<Record<Kind, () => THREE.CanvasTexture>> = {
     }
   }),
   rocket: () => canvasTexture(64, (g, s) => {
-    ['#ffe23a', '#1d2a1c', '#8dff3a', '#1d2a1c', '#ffe23a', '#1d2a1c', '#8dff3a', '#ffe23a'].forEach((c, i) => {
+    ['#f0452a', '#e8402a', '#2a2430', '#3a3242', '#2a2430', '#4a4252', '#2a2430', '#ff8a2e'].forEach((c, i) => {
       g.fillStyle = c;
       g.fillRect(0, (i * s) / 8, s, s / 8 + 1);
     });
@@ -463,11 +764,14 @@ export class SkillFx {
     if (kind === 'beam') {
       const a = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
       g = mergeGeometries([a, a.clone().rotateZ(Math.PI / 2)]);
+    } else if (kind === 'sword') {
+      const a = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+      g = mergeGeometries([a, a.clone().rotateZ(Math.PI / 2)]);
     } else if (kind === 'rocket') g = new THREE.CylinderGeometry(0.03, 0.2, 1, 10, 4).rotateX(Math.PI / 2);
     else if (kind === 'pillar') g = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0);
     else if (kind === 'shard') g = new THREE.OctahedronGeometry(0.5, 0);
     else if (kind === 'rock') g = new THREE.DodecahedronGeometry(0.5, 0);
-    else if (kind === 'ball') g = new THREE.SphereGeometry(0.5, 14, 10);
+    else if (kind === 'ball' || kind === 'disco') g = new THREE.SphereGeometry(0.5, 14, 10);
     else g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.geometries.set(kind, g);
     return g;
@@ -479,7 +783,7 @@ export class SkillFx {
     let node = pool.find((n) => !n.active);
     if (!node) {
       if (pool.length >= MAX_PER_KIND[kind]) return null;
-      const solid = kind === 'shard' || kind === 'rock' || kind === 'ball' || kind === 'rocket';
+      const solid = kind === 'shard' || kind === 'rock' || kind === 'ball' || kind === 'rocket' || kind === 'disco';
       const map = this.texture(kind);
       let obj: THREE.Object3D;
       let mat: Node['mat'];
@@ -505,9 +809,10 @@ export class SkillFx {
     node.life = life;
     node.step = step;
     node.mat.color.set(color);
-    if (color !== '#ffffff' && kind !== 'puff' && kind !== 'rock' && kind !== 'ball') vivid(node.mat.color);
+    if (color !== '#ffffff' && !PLAIN.has(kind)) vivid(node.mat.color);
     if (kind === 'rock' || kind === 'ball') node.mat.color.multiplyScalar(0.45); // the arena lights are strong
     node.mat.opacity = 1;
+    if (node.mat instanceof THREE.SpriteMaterial) node.mat.rotation = 0;
     node.obj.position.set(0, 0, 0);
     node.obj.rotation.set(0, 0, 0);
     node.obj.scale.set(1, 1, 1);
@@ -739,12 +1044,14 @@ export class SkillFx {
     const place = (n: Node, k: number): void => {
       const [x, y, z] = path(k);
       n.obj.position.set(x, y, z);
-      if (head === 'rocket' || head === 'shard') {
+      if (head === 'moon' || head === 'card') (n.mat as THREE.SpriteMaterial).rotation = n.t * 16;
+      if (head === 'rocket' || head === 'shard' || head === 'sword') {
         const [ax, ay, az] = path(Math.max(0, k - 0.03));
         const [bx, by, bz] = path(Math.min(1, k + 0.03));
         const flat = Math.hypot(bx - ax, bz - az);
         n.obj.rotation.set(-Math.atan2(by - ay, flat), Math.atan2(bx - ax, bz - az), 0);
         if (head === 'rocket') n.obj.scale.set(size, size, size);
+        else if (head === 'sword') n.obj.scale.set(size * 0.6, size * 0.6, size * 1.6);
         else n.obj.scale.set(size * 0.3, size * 0.3, size * 1.5);
       } else n.obj.scale.setScalar(size);
       n.mat.opacity = 1;
@@ -846,9 +1153,16 @@ export class SkillFx {
 
   /** Blade, spike or rock dropping out of the sky. */
   public drop(p: P, color: string, body: Kind, size: number, land: () => void, time = 0.16): void {
-    this.spawn(body, color, time + (body === 'shard' ? 0.3 : 0), (_k, n) => {
+    const stick = body === 'shard' ? 0.3 : body === 'sword' ? 0.9 : 0;
+    this.spawn(body, color, time + stick, (_k, n) => {
       const k = Math.min(1, n.t / time);
       n.obj.position.set(p.x, lerp(6.5, size * 0.45, k * k), p.z);
+      if (body === 'sword') {
+        n.obj.rotation.set(Math.PI / 2, 0, 0);
+        n.obj.scale.set(size * 0.6, size * 0.6, size * 1.6);
+        n.mat.opacity = Math.min(1, (time + stick - n.t) * 5);
+        return;
+      }
       if (body === 'shard') {
         n.obj.rotation.set(Math.PI / 2, 0, 0);
         n.obj.scale.set(size * 0.32, size * 0.32, size * 1.7);
@@ -925,6 +1239,141 @@ export class SkillFx {
     });
   }
 
+  /** Petal-cloud explosion spreading over the floor, with a bright spark at its heart. */
+  public bloom(p: P, color: string, radius: number, life = 0.55, core = '#ffffff'): void {
+    const rot = rand(0, 0.5);
+    for (const [s, y, o] of [[1, 0.35, 0.9], [0.62, 0.75, 0.75]] as const) {
+      this.spawn('bloom', color, life, (k, n) => {
+        const r = radius * s * (0.35 + 0.65 * easeOut(Math.min(1, k * 3.2)));
+        n.obj.position.set(p.x, y, p.z);
+        n.obj.rotation.y = rot + (s < 1 ? 0.26 : 0);
+        n.obj.scale.set(r * 2, 1, r * 2);
+        n.mat.opacity = Math.min(1, (1 - k) * 2) * o;
+      });
+    }
+    this.burst(p, core, Math.min(2.4, radius * 0.8), 0.2, 0.9);
+    this.sparks(p.x, 0.9, p.z, color, 8);
+  }
+
+  /** Spiky comic-book star. */
+  public burst(p: P, color: string, size: number, life = 0.22, y = CHEST): void {
+    const turn = rand(0, 6.28);
+    this.spawn('burst', color, life, (k, n) => {
+      n.obj.position.set(p.x, Math.max(y, size * 0.4), p.z);
+      n.obj.scale.setScalar(size * (0.45 + 0.55 * easeOut(Math.min(1, k * 2.5))));
+      (n.mat as unknown as THREE.SpriteMaterial).rotation = turn;
+      n.mat.opacity = Math.min(1, (1 - k) * 2.2);
+    });
+  }
+
+  /** Paint or tiles lying on the floor. */
+  public decal(kind: 'splat' | 'grid' | 'tiles' | 'hazard', p: P, color: string, radius: number, seconds: number): void {
+    const rot = kind === 'splat' ? rand(0, 6.28) : 0;
+    this.spawn(kind, color, seconds, (_k, n) => {
+      const r = radius * easeOut(Math.min(1, 0.25 + n.t * 7));
+      n.obj.position.set(p.x, 0.16, p.z);
+      n.obj.rotation.y = rot;
+      n.obj.scale.set(r * 2, 1, r * 2);
+      n.mat.opacity = Math.min(1, (seconds - n.t) * 4) * 0.92;
+    });
+  }
+
+  /** Wide brush stroke drawn in a circle; `turns` makes it sweep on. */
+  public brush(p: P, color: string, radius: number, seconds = 0.45, turns = 0.8, y = 0.4): void {
+    const rot = rand(0, 6.28);
+    this.spawn('brush', color, seconds, (k, n) => {
+      const r = radius * (0.7 + 0.3 * easeOut(Math.min(1, n.t * 5)));
+      n.obj.position.set(p.x, y, p.z);
+      n.obj.rotation.y = rot - k * turns * Math.PI * 2;
+      n.obj.scale.set(r * 2, 1, r * 2);
+      n.mat.opacity = Math.min(1, (seconds - n.t) * 6) * 0.95;
+    });
+  }
+
+  /** See-through sphere around a champion. */
+  public bubble(p: P, color: string, radius: number, seconds = 0.6): void {
+    this.spawn('bubble', color, seconds, (_k, n) => {
+      const s = radius * 2 * Math.min(1, 0.4 + n.t * 5);
+      n.obj.position.set(p.x, radius * 0.75, p.z);
+      n.obj.scale.setScalar(s);
+      n.mat.opacity = Math.min(1, (seconds - n.t) * 5) * 0.85;
+    });
+  }
+
+  public quake(amount: number): void {
+    this.shake(amount);
+  }
+
+  /** Sword hanging in the air, point towards the target, until it is thrown. */
+  public blade(p: P, aim: P, seconds: number): void {
+    this.spawn('sword', '#ffe0b8', seconds, (_k, n) => {
+      n.obj.position.set(p.x, 2.2 + Math.sin(n.t * 5 + p.x) * 0.06, p.z);
+      n.obj.rotation.set(0.5, angle(p, aim), 0);
+      n.obj.scale.set(0.57, 0.57, 1.5);
+      n.mat.opacity = Math.min(1, n.t * 8);
+    });
+  }
+
+  /** Crystal shooting straight up out of the floor. */
+  public spike(p: P, color: string, height: number, life = 0.45): void {
+    const [tx, tz] = [rand(-0.2, 0.2), rand(-0.2, 0.2)];
+    this.spawn('shard', color, life, (k, n) => {
+      const h = height * easeOut(Math.min(1, k * 4));
+      n.obj.position.set(p.x, h * 0.35, p.z);
+      n.obj.rotation.set(tx, 0, tz);
+      n.obj.scale.set(height * 0.24, h, height * 0.24);
+      n.mat.opacity = Math.min(1, (1 - k) * 2.5) * 0.92;
+    });
+  }
+
+  /** Long flat blade of light lying on the floor, pointing away from `p`. */
+  public ray(p: P, r: number, color: string, length: number, width: number, life: number, y = 0.4): void {
+    this.spawn('shard', color, life, (k, n) => {
+      const l = length * easeOut(Math.min(1, k * 5));
+      const mid = around(p, l * 0.42, r);
+      n.obj.position.set(mid.x, y, mid.z);
+      n.obj.rotation.set(0, r, 0);
+      n.obj.scale.set(width, 0.1, l);
+      n.mat.opacity = Math.min(1, (1 - k) * 2.5);
+    });
+  }
+
+  /** Black and yellow warning tape around a flashing disc. */
+  public hazard(p: P, radius: number, seconds: number): void {
+    this.decal('hazard', p, '#ffffff', radius, seconds);
+  }
+
+  /** Patterned carpet unrolling from `a` in the direction `r`. */
+  public band(a: P, r: number, width: number, length: number, life: number, kind: 'band' | 'slab' = 'band'): void {
+    this.spawn(kind, '#ffffff', life, (k, n) => {
+      const l = length * easeOut(Math.min(1, k * 4));
+      const mid = around(a, l / 2, r);
+      n.obj.position.set(mid.x, 0.3, mid.z);
+      n.obj.rotation.set(0, r, 0);
+      n.obj.scale.set(width, 1, l);
+      n.mat.opacity = Math.min(1, (1 - k) * 2.2) * 0.9;
+    });
+  }
+
+  /** Soft shaft of coloured light from the ceiling. */
+  public spotlight(p: P, color: string, width: number, seconds: number): void {
+    for (const [w, o] of [[1, 0.5], [0.55, 0.45]] as const) {
+      this.spawn('pillar', color, seconds, (_k, n) => {
+        n.obj.position.set(p.x, 0.1, p.z);
+        n.obj.scale.set(width * w, 9, width * w);
+        n.mat.opacity = Math.min(1, n.t * 10, (seconds - n.t) * 5) * o;
+      });
+    }
+  }
+
+  /** Coins, petals or shards thrown up from a point. */
+  public scatter(p: P, kind: Kind, color: string, count: number, radius: number, size: number, life = 0.7): void {
+    for (let i = 0; i < count; i++) {
+      const q = around(p, radius * rand(0.5, 1), (i / count) * Math.PI * 2 + rand(-0.3, 0.3));
+      this.missile(p, q, color, { body: kind, size: size * rand(0.8, 1.2), arc: rand(1.2, 2.2), time: life * rand(0.8, 1.1), fromY: 0.9, toY: 0.2, trail: false, land: () => undefined });
+    }
+  }
+
   /** A protective flash around the champion; the lasting shield bubble is drawn with the unit. */
   public guard(p: P, color: string): void {
     this.ring(p, color, 1.7, 0.45);
@@ -967,119 +1416,158 @@ const seraphine: Look = (f, c) => {
 export const LOOKS: Record<string, Look> = {
   DA_19_Ahri: (f, c) => {
     if (c.part === 'heart') {
-      f.streak(c.from, c.to, '#ff3f9e', { head: 'heart', headColor: '#ff86c8', size: 1.6, width: 0.7, time: c.flight, tail: 0.5, lift: 0.4, land: () => f.explosion(c.to, '#ff66c4', '#ffd1ec', 1.8) });
+      f.streak(c.from, c.to, '#ff4f86', { head: 'heart', headColor: '#ffb27a', size: 1.6, width: 0.8, time: c.flight, tail: 0.6, lift: 0.4, land: () => f.explosion(c.to, '#ff66a0', '#ffd1ec', 1.8) });
       return;
     }
-    // The foxfires circling her peel off one after another.
+    // Hearts of flame peel off one after another, each on a long ribbon that swings wide of the target.
     const a = (c.hit / c.hits) * Math.PI * 2;
-    f.streak(around(c.from, 1, a), c.to, '#ff3fae', { head: 'glow', headColor: '#ffc4ec', size: 0.62, width: 0.42, time: c.flight, tail: 0.4, out: 1.5, outAngle: a - face(c), lift: 0.6, land: () => f.impact(c.to, '#ff8ad8', 0.9) });
+    f.streak(around(c.from, 1, a), c.to, '#ef3f78', { head: 'heart', headColor: '#ffa06a', size: 0.7, width: 0.42, time: c.flight, tail: 0.6, out: 2.1, outAngle: a - face(c), lift: 0.5, land: () => f.impact(c.to, '#ff7aa8', 0.9) });
   },
   DA_Akali_TrueDamage19: (f, c) => {
     if (c.part === 'bomb') {
-      f.explosion(c.to, '#34f2c3', '#e8fff8', Math.min(4.5, c.radius));
+      f.bloom(c.to, '#ff9a2e', Math.min(4.5, c.radius));
+      f.pillar(c.to, '#ffd45a', 0.6, 5, 0.4);
       return;
     }
-    const r = face(c);
-    f.slash(c.to, r, '#34f2c3', 1.7, 0.5);
-    f.slash(c.to, r + Math.PI, '#ff5f87', 1.5, -0.6);
-    f.dust(c.from, '#8fd8c6', 5, 1);
-    f.missile(c.from, c.to, '#52ffda', { body: 'ball', size: 0.35, arc: 1.2, time: 0.28, land: () => undefined });
+    f.brush(c.to, '#ffc93a', 1.7, 0.35, 0.9, 0.9);
+    f.slash(c.to, face(c), '#ffd23a', 1.7, 0.6);
+    f.ring(c.to, '#e8402a', 1.6, 0.35);
+    f.missile(c.from, c.to, '#ff8a2e', { body: 'ball', size: 0.35, arc: 1.2, time: 0.28, land: () => undefined });
   },
   DA_AkaliKDA19: (f, c) => {
+    const paint = '#f0368f';
     if (c.part === 'ignite') {
-      f.pillar(c.to, '#ff66ff', 1, 3.6, 0.5);
-      f.explosion(c.to, '#ff66ff', '#fff0ff', 1.6);
+      // The paint left on the floor shoots up as pink crystal.
+      for (let i = 0; i < 6; i++) f.spike(around(c.to, rand(0.1, 0.9), i * 1.05), i % 2 ? '#ff5ad0' : '#d91a9a', rand(1.8, 3), 0.55);
+      f.pillar(c.to, '#ff4fc4', 1, 3.6, 0.5);
+      f.explosion(c.to, '#e8269c', '#ffe0ff', 1.6);
       return;
     }
-    f.beam(c.from, c.to, '#d96bff', 0.9, 0.5, 0.25, 0.25);
-    f.zone(c.to, ['#ff4fd0', '#4fe3ff', '#ffe14f'][Math.floor(Math.random() * 3)], 1.1, 2.4, 0);
-    f.impact(c.to, '#ff86f0', 0.9);
+    // A wall of splashing paint along the skateboard run.
+    const len = dist(c.from, c.to);
+    for (let i = 0; i <= 5; i++) {
+      const p = toward(c.from, c.to, (len * i) / 5);
+      f.after(i * 0.03, () => {
+        f.spike(p, i % 2 ? '#ff5ad0' : '#c4148a', rand(1.6, 2.4));
+        f.spike(around(p, 0.45, rand(0, 6.28)), '#a81a7a', rand(1, 1.6));
+        f.dust(p, '#e23aa4', 2, 0.6, 0.4);
+      });
+    }
+    f.decal('splat', c.to, paint, 0.95, 2.4);
+    f.impact(c.to, '#ff86d0', 0.9);
   },
   DA_Alistar19: (f, c) => {
-    f.slam(c.from, '#6cc6ff', 5);
-    f.ring(c.from, '#d7f0ff', 3.2, 0.55);
+    f.glow(c.from, '#5fe06a', 2.2, 0.25, 0.8);
+    f.bloom(c.from, '#cdae7e', 5, 0.7);
+    f.quake(0.3);
+    f.dust(c.from, '#d8a06a', 10, 4, 0.8);
+    f.rise(c.from, '#ffffff', 'star', 8, 3.6, 0.6);
   },
   DA_Yasuo19: (f, c) => {
     if (c.part === 'lift') {
-      for (let i = 0; i < 4; i++) f.after(i * 0.08, () => f.spin(c.to, '#a5f3ff', 0.7 + i * 0.25, 1.4, 0.55, 0.4 + i * 0.75));
+      for (let i = 0; i < 4; i++) f.after(i * 0.08, () => f.spin(c.to, '#7fe4f5', 0.7 + i * 0.25, 1.4, 0.55, 0.4 + i * 0.75));
       f.dust(c.to, '#d8f4f7', 6, 1.4, 0.8);
     } else if (c.part === 'slam') {
-      f.slash(c.to, face(c), '#7cf5ff', 2, 1.1, 0.28);
-      f.slam(c.to, '#7cf5ff', 2.4, '#d8f4f7');
+      f.slash(c.to, face(c), '#5fe8f5', 2, 1.1, 0.28);
+      for (const s of [-1, 1]) f.bubble(around(c.to, 0.7, face(c) + (s * Math.PI) / 2), '#8ff0f8', 0.85, 0.3);
+      f.slam(c.to, '#5fe8f5', 2.4, '#d8f4f7');
     } else {
       const end = toward(c.from, c.to, dist(c.from, c.to) + 1.6);
-      f.beam(c.from, end, '#7cf5ff', 0.5, 0.26);
-      f.wave(c.from, face(c), '#b9fbff', 0.8, dist(c.from, end), 0.24);
-      f.impact(c.to, '#b9fbff', 1);
+      f.beam(c.from, end, '#5fe8f5', 0.4, 0.26);
+      f.wave(c.from, face(c), '#9ff4fb', 0.8, dist(c.from, end), 0.24);
+      f.bubble(c.to, '#9ff4fb', 0.8, 0.3);
+      f.impact(c.to, '#9ff4fb', 1);
     }
   },
   DA_Sett19: (f, c) => {
     const p = toward(c.to, c.from, 0.3);
-    f.impact(p, '#ffb347', 1.5, c.hit === 0 ? 1.1 : 1.6);
-    f.wave(p, face(c), '#ff8a4d', 0.7, 1.2, 0.2);
-    if (c.hit === c.hits - 1) f.ring(c.to, '#ffb347', 1.7, 0.3);
+    f.burst(p, '#ffc21a', 1.6, 0.24, c.hit === 0 ? 1.1 : 1.6);
+    f.impact(p, '#ffd45a', 1.1, c.hit === 0 ? 1.1 : 1.6);
+    if (c.hit === c.hits - 1) {
+      f.brush(c.from, '#7fd84a', 1.1, 0.5, 1, 0.8);
+      f.dust(c.from, '#e08a3a', 4, 0.9);
+    }
   },
-  DA_Jinx19: (f, c) => f.streak(c.from, c.to, '#58f0c8', {
-    // Striped cartoon rockets fan out over the board, then dive.
-    head: 'rocket', headColor: '#ffffff', size: 1.7, width: 0.42, time: c.flight, tail: 0.3, fromY: 1.5, lift: 1.3, out: 2.2, outAngle: alternate(c) * (0.5 + (c.hit % 3) * 0.35),
-    land: () => { f.explosion(c.to, '#b8ff3a', '#fff6a0', 1.4); f.rise(c.to, '#ffe23a', 'star', 3, 0.9, 0.45); },
+  DA_Jinx19: (f, c) => f.streak(c.from, c.to, '#ff8a4d', {
+    // Red-nosed rockets on thin orange trails loop out over the board, then dive.
+    head: 'rocket', headColor: '#ffffff', size: 1.4, width: 0.2, time: c.flight, tail: 0.55, fromY: 1.5, lift: 1.5, out: 2.4, outAngle: alternate(c) * (0.5 + (c.hit % 3) * 0.35),
+    land: () => { f.explosion(c.to, '#ff5a1f', '#ffe08a', 1.4); f.dust(c.to, '#5a4a48', 4, 0.9, 0.7); },
   }),
   DA_Jhin19: (f, c) => {
-    // Every fourth shot is the crescendo: a gold round that pierces the whole line.
+    // Every fourth shot is the crescendo: gold violin strings drawn across the whole line.
     if (c.part === 'fourth') {
-      f.beam(c.from, toward(c.from, c.to, 11), '#ffcf5a', 0.75, 0.4);
-      f.explosion(c.to, '#ff4f6d', '#ffe9a8', 1.6);
+      const r = face(c);
+      for (const o of [-0.5, -0.25, 0, 0.25, 0.5]) {
+        const s = around(c.from, o, r + Math.PI / 2);
+        f.beam(s, around(s, 11, r), o ? '#ffc23a' : '#ff9a4a', o ? 0.1 : 0.4, 0.5);
+      }
+      for (let i = 1; i < 8; i++) f.rise(around(c.from, i * 1.4, r), '#ffe08a', 'star', 1, 0.5, 0.6);
+      f.explosion(c.to, '#ff5a9a', '#ffe9a8', 1.6);
       f.rise(c.from, '#ffcf5a', 'note', 5, 1.2);
     } else {
-      f.bolt(c.from, c.to, '#ffd978', { width: 0.32, length: 1.6, impact: 1.3 });
-      f.beam(c.from, c.to, '#ffcf5a', 0.2, 0.22);
-      f.rise(c.to, '#ffd978', 'note', 2, 0.7);
+      f.bolt(c.from, c.to, '#ffb347', { width: 0.32, length: 1.6, impact: 1.3 });
+      f.beam(c.from, c.to, '#ff9a3a', 0.12, 0.22);
+      f.rise(c.to, '#ff6fb8', 'note', 2, 0.7);
     }
   },
   DA_Aphelios19: (f, c) => {
     if (c.part === 'shard') {
       const end = around(c.from, 3.2, (c.hit / c.hits) * Math.PI * 2 * 5);
-      f.streak(c.from, end, '#8f5cff', { head: 'shard', headColor: '#e6d4ff', size: 0.6, width: 0.24, time: 0.3, tail: 0.5, lift: 0, land: () => undefined });
+      f.streak(c.from, end, '#4f8fff', { head: 'shard', headColor: '#cfe8ff', size: 0.6, width: 0.24, time: 0.3, tail: 0.5, lift: 0, land: () => undefined });
       return;
     }
-    f.streak(c.from, c.to, '#ff3f7a', { head: 'shard', headColor: '#ffd1de', size: 1.2, width: 0.5, time: c.flight || 0.2, tail: 0.5, lift: 0.1, land: () => f.impact(c.to, '#ff7d9c', 1.3) });
+    // Spinning crescent blades of moonlight.
+    f.streak(c.from, c.to, '#5fa8ff', { head: 'moon', headColor: '#d4eeff', size: 1.1, width: 0.4, time: c.flight || 0.2, tail: 0.5, lift: 0.1, land: () => { f.bloom(c.to, '#e8447a', 1.4, 0.4); f.impact(c.to, '#ff7d9c', 1); } });
   },
   DA_DrMundo19: (f, c) => {
-    if (c.hit === 0) f.zone(c.from, '#b6f25a', Math.min(5, c.radius), 1, 1.2);
-    f.ring(c.from, '#9be84a', Math.min(5, c.radius), 0.6);
-    f.dust(c.from, '#9fd65a', 6, Math.min(3.4, c.radius * 0.8), 0.9);
+    const r = Math.min(5, c.radius);
+    if (c.hit === 0) f.zone(c.from, '#7a5cff', r * 0.8, 1, 0.8);
+    f.ring(c.from, c.hit === c.hits - 1 ? '#ff4a3a' : '#2fe86a', r, 0.7);
+    f.scatter(c.from, 'coin', '#ffffff', 7, r * 0.8, 0.5, 0.8);
+    f.scatter(c.from, 'card', '#a8f0b0', 4, r * 0.9, 0.55, 0.9);
   },
   DA_Gwen19: (f, c) => {
+    // Rows of cyan rings where the scissors close across the line.
     const r = face(c) + Math.PI / 2;
-    const a = around(c.to, -4.2, r);
-    const b = around(c.to, 4.2, r);
-    f.beam(a, b, '#7fe6ff', 0.5, 0.34, 0.5, 0.5);
-    f.slash(c.to, r, '#7fe6ff', 2.6, 0.5, 0.32);
-    f.slash(c.to, r + Math.PI, '#bff4ff', 2.6, -0.5, 0.32);
-    f.ring(c.to, '#7fe6ff', 2.4, 0.4);
+    for (let i = -3; i <= 3; i++) {
+      const p = around(c.to, i * 1.35, r);
+      f.after(Math.abs(i) * 0.03, () => { f.ring(p, '#4fdcf5', 0.8, 0.4); f.impact(p, '#ffe08a', 0.6, 0.6); });
+    }
+    f.beam(around(c.to, -4.6, r), around(c.to, 4.6, r), '#4fdcf5', 0.45, 0.34, 0.5, 0.5);
+    f.slash(c.to, r, '#ffd45a', 2.6, 0.5, 0.32);
+    f.slash(c.to, r + Math.PI, '#4fdcf5', 2.6, -0.5, 0.32);
   },
   DA_Janna19: (f, c) => {
     if (c.part === 'gale') {
-      f.spin(around(c.to, rand(0.5, 4.5), rand(0, 6.28)), '#c9fbff', rand(1.4, 2.6), 1.2, 1.1, rand(0.3, 1.6));
+      for (const col of ['#ffb53a', '#ffe0a0']) f.spin(around(c.to, rand(0.5, 4.5), rand(0, 6.28)), col, rand(1.4, 2.6), 1.2, 1.1, rand(0.3, 1.6));
       if (c.hit === 0) {
-        f.ring(c.to, '#c9fbff', 8, 0.9);
-        f.dust(c.to, '#e4fbff', 14, 6, 1.2);
+        f.ring(c.to, '#ffd27a', 8, 0.9);
+        f.rise(c.to, '#ffd27a', 'star', 14, 6, 1.1);
+        f.dust(c.to, '#ffe9c0', 14, 6, 1.2);
       }
       return;
     }
-    f.missile(c.from, c.to, '#a8f0d8', { size: 1.1, arc: 1, bend: (c.hit - 1) * 1.4, time: c.flight || 0.24, land: () => { f.impact(c.to, '#a8f0d8', 1.3); f.ring(c.to, '#d8fff2', 1.5, 0.35); } });
+    // A golden whirl of wind strings, a star spark where it lands.
+    f.streak(c.from, c.to, '#ffb53a', {
+      headColor: '#fff0c0', size: 0.7, width: 0.5, time: c.flight || 0.24, tail: 0.7, lift: 1, out: 1.2, outAngle: (c.hit - 1) * 1.2,
+      land: () => { for (let i = 0; i < 3; i++) f.spin(c.to, i % 2 ? '#ffe0a0' : '#ffb53a', 0.7 + i * 0.35, 1.6, 0.5, 0.4 + i * 0.6); f.burst(c.to, '#ffd45a', 1.3); },
+    });
   },
   DA_LeeSin19: (f, c) => {
-    const p = toward(c.to, c.from, 0.3);
     if (c.part === 'spin') {
-      f.spin(c.from, '#ffd24c', 2.3, 1.6, 0.45, 1.2);
-      f.dust(c.to, '#ffe9b0', 5, 1.3, 0.6);
+      // Red-violet shock rings with an ember flower inside.
+      f.brush(c.from, '#ff6a3a', 2.4, 0.45, 1.2, 0.9);
+      f.brush(c.from, '#b03ae0', 2, 0.45, -1, 1.2);
+      f.ring(c.from, '#e0506a', 2.5, 0.4);
+      f.dust(c.to, '#6a3a7a', 4, 1.3, 0.5);
     } else if (c.part === 'fist') {
-      f.missile(c.from, c.to, '#ffae33', { size: 2, arc: 0, time: 0.1, land: () => f.explosion(c.to, '#ffae33', '#fff3c4', 2.4) });
-      f.wave(p, face(c), '#ffd24c', 1.6, 2.4, 0.3);
+      f.missile(c.from, c.to, '#ff7a2e', { size: 2, arc: 0, time: 0.1, land: () => { f.bloom(c.to, '#ff7a3a', 2.4); f.quake(0.2); } });
+      f.wave(toward(c.to, c.from, 0.3), face(c), '#ff9a4a', 1.6, 2.4, 0.3);
     } else {
-      f.slash(c.to, face(c), '#ffe066', 1.8, 1.1);
-      f.slam(c.to, '#ffe066', 3);
+      f.slash(c.to, face(c), '#ff8a3a', 1.8, 1.1);
+      f.pillar(c.to, '#a04dff', 0.9, 5, 0.5);
+      f.bloom(c.to, '#d8486a', 3);
+      f.quake(0.2);
     }
   },
   DA_MissFortune19: (f, c) => f.streak(c.from, c.to, '#6a2cff', {
@@ -1088,62 +1576,83 @@ export const LOOKS: Record<string, Look> = {
   }),
   DA_Mordekaiser19: (f, c) => {
     if (c.part === 'slam') {
-      f.slash(c.to, face(c), '#4dffb0', 2.2, 1.2, 0.28);
-      f.slam(c.to, '#4dffb0', 2.8, '#7fae9c');
+      f.slash(c.to, face(c), '#ff8a1f', 2.4, 1.2, 0.28);
+      f.brush(c.to, '#ff8a1f', 2.9, 0.4, 0.6);
+      f.slam(c.to, '#ff6a1a', 2.8, '#4a3434');
+      f.dust(c.to, '#e8402a', 6, 1.8, 0.5);
       return;
     }
-    for (const side of [-0.9, 0, 0.9]) {
-      const r = face(c);
+    // A black slab with burning cracks opens under the line, and the claws drag everyone back.
+    const r = face(c);
+    f.band(c.from, r, 4.4, 6.4, 0.9, 'slab');
+    for (const side of [-1.6, 0, 1.6]) {
       const off = around({ x: 0, z: 0 }, side, r + Math.PI / 2);
-      const far = around(c.from, 5.4, r);
-      f.beam({ x: far.x + off.x, z: far.z + off.z }, { x: c.from.x + off.x * 0.5, z: c.from.z + off.z * 0.5 }, '#4dffb0', 0.42, 0.42, 0.35, 0.6);
+      const far = around(c.from, 6, r);
+      f.beam({ x: far.x + off.x, z: far.z + off.z }, { x: c.from.x + off.x * 0.4, z: c.from.z + off.z * 0.4 }, '#ff7a1a', 0.3, 0.6, 0.3, 0.5, '#ffd27a');
     }
-    f.ring(c.from, '#4dffb0', 3.4, 0.45, true);
+    for (let i = 1; i <= 4; i++) f.after(0.25 - i * 0.05, () => { const p = around(c.from, i * 1.4, r); f.dust(p, '#2a2024', 4, 1.3, 0.9); });
+    for (let i = 0; i < 10; i++) f.missile(around(c.from, rand(1, 5.5), r + rand(-0.4, 0.4)), around(c.from, rand(0.6, 5), r + rand(-0.4, 0.4)), i % 2 ? '#ff5a1a' : '#ffb02e', { body: 'shard', size: rand(0.6, 1.1), arc: 1.6, time: rand(0.35, 0.6), fromY: 0.2, toY: 0.3, trail: false, land: () => undefined });
   },
   DA_Nunu19: (f, c) => {
-    f.missile(c.from, toward(c.from, c.to, dist(c.from, c.to) + 2.4), '#dfe9ff', {
-      body: 'ball', size: 1.7, arc: 0, time: 0.55, fromY: 0.9, toY: 0.9, trail: false,
-      land: () => f.dust(c.to, '#ffffff', 5, 1.6),
-    });
-    ['#ff5fae', '#5fd0ff', '#ffe14f', '#8dff7a'].forEach((col, i) => f.beam(c.from, around(c.from, 3.4, face(c) + (i - 1.5) * 0.7), col, 0.3, 0.55, 1.6, 0.2));
-    f.ring(c.to, '#d96bff', 3.2, 0.5);
+    const end = toward(c.from, c.to, dist(c.from, c.to) + 2.4);
+    f.decal('tiles', toward(c.from, c.to, dist(c.from, c.to) / 2), '#ffffff', 4.4, 1.1);
+    f.missile(c.from, end, '#ffffff', { body: 'disco', size: 2.1, arc: 0, time: 0.6, fromY: 1.05, toY: 1.05, trail: false, land: () => { f.impact(end, '#c79bff', 1.6, 0.9); f.rise(end, '#ffd98a', 'star', 6, 1.4); } });
+    f.bubble(c.from, '#b06aff', 1.3, 0.35);
+    ['#ff7ad0', '#6ab0ff', '#ffb347'].forEach((col, i) => f.beam(c.from, around(c.from, 3.6, face(c) + (i - 1) * 0.8), col, 0.2, 0.55, 1.6, 0.2));
   },
   DA_Pyke19: (f, c) => {
-    for (const r of [Math.PI / 4, -Math.PI / 4]) f.beam(around(c.to, -2.6, r), around(c.to, 2.6, r), '#34f2c3', 0.6, 0.45, 0.25, 0.25);
-    f.slash(c.to, face(c), '#34f2c3', 1.8, 0.8);
-    f.slash(c.to, face(c), '#ff5268', 1.6, -0.8);
-    f.dust(c.from, '#4a7a72', 5, 1);
+    // A giant neon X: magenta and teal blades, dark smoke at the tips, a red-gold star where they cross.
+    for (let i = 0; i < 4; i++) {
+      const r = Math.PI / 4 + (i * Math.PI) / 2;
+      f.ray(c.to, r, '#3a1a6a', 4.4, 1.7, 0.6, 0.3);
+      f.ray(c.to, r, i % 2 ? '#1fd6b8' : '#ff2f7a', 3.9, 1.05, 0.55, 0.42);
+      f.ray(c.to, r, i % 2 ? '#c4fff4' : '#ffc0d8', 3, 0.35, 0.45, 0.52);
+      f.ray(c.to, r + 0.45, '#5a2a9a', 2.4, 0.8, 0.5, 0.28);
+      f.dust(around(c.to, 3.2, r), '#2f2145', 2, 0.6, 0.7);
+    }
+    f.burst(c.to, '#ff3a2a', 2.4, 0.4, 0.9);
+    f.burst(c.to, '#ffe04a', 1.3, 0.35, 0.95);
+    f.pillar(c.to, '#7a5cff', 0.7, 6, 0.45);
   },
   DA_Rakan19: (f, c) => {
     if (c.part === 'dash') {
-      f.dash(c.from, c.to, '#ffd452');
-      f.slam(c.to, '#ffd452', 3, '#ffe9b0');
+      f.dash(c.from, c.to, '#ff6fc4');
+      f.bubble(c.to, '#b35ae0', 2.4, 0.6);
+      f.ring(c.to, '#ff5ad0', 3, 0.5);
+      f.dust(c.to, '#c98ae0', 7, 2.2, 0.8);
       return;
     }
-    f.bolt(around(c.from, 0.8, (c.hit * 2.4) % 6.28), c.to, '#ffd86b', { width: 0.22, length: 0.8, spread: 0.25, impact: 0.8, fromY: 2 });
+    const from = around(c.from, 0.8, (c.hit * 2.4) % 6.28);
+    f.streak(from, c.to, '#d8409a', { head: 'shard', headColor: '#ffc0e0', size: 0.7, width: 0.26, time: 0.18, tail: 0.7, lift: 0.3, fromY: 2, land: () => f.impact(c.to, '#ff7ac0', 0.8) });
   },
   DA_Rell19: (f, c) => {
     if (c.part === 'charge') {
-      f.dash(c.from, c.to, '#ff8be6');
-      f.slam(c.to, '#ff8be6', 3.6);
-      f.rise(c.to, '#ffd1f4', 'note', 5, 1.6);
+      f.dash(c.from, c.to, '#5fd8f0');
+      f.bloom(c.to, '#ffb347', 3.4);
+      f.quake(0.25);
+      f.rise(c.to, '#ffd98a', 'note', 5, 1.6);
       return;
     }
+    f.bubble(c.from, '#ffc94a', 1.4, 1.1);
     for (let i = 0; i < 3; i++) {
-      const s = around(c.from, 1.5, (i / 3) * Math.PI * 2);
-      f.ring(s, '#c496ff', 2.4, 0.7);
-      f.glow(s, '#e8d2ff', 0.9, 0.3, 0.5);
+      const s = around(c.from, 1.7, (i / 3) * Math.PI * 2);
+      f.hover(s, '#3a2f3a', 'rock', 0.7, 1, 0.5);
+      for (const d of [0, 0.25, 0.5]) f.after(d, () => f.ring(s, '#ff9a3a', 1.7, 0.4));
     }
   },
   DA_Smeech19: (f, c) => {
+    const p = toward(c.to, c.from, 0.3);
     if (c.part === 'nova') {
-      f.slam(c.from, '#f2b84b', 3.8);
-      f.guard(c.from, '#ffd98a');
+      f.zone(c.from, '#a3182a', 3.8, 0.7, 0.3);
+      f.brush(c.from, '#ffb52e', 3.4, 0.4, 0.8);
+      f.quake(0.2);
+      // The beats hang around him as a ring of gold notes.
+      for (let i = 0; i < 10; i++) f.hover(around(c.from, 1.5, (i / 10) * Math.PI * 2), '#ffc21a', 'note', 0.6, 0.9, 1.7);
       return;
     }
-    f.slash(c.to, face(c), '#ffcf5a', 1.6, alternate(c) * 0.7, 0.18);
-    f.impact(c.to, '#ffcf5a', 1);
-    f.rise(c.to, '#ffe9a8', 'note', 1, 0.6, 0.5);
+    f.burst(p, '#ffd21a', 1.9);
+    f.slash(c.to, face(c), '#ffcf3a', 1.6, alternate(c) * 0.7, 0.18);
+    f.rise(c.to, '#ffc21a', 'note', 2, 0.8, 0.5);
   },
   DA_Taliyah19: (f, c) => {
     if (c.part === 'surf') {
@@ -1161,25 +1670,49 @@ export const LOOKS: Record<string, Look> = {
       land: () => { f.impact(c.to, '#5fe4ff', 1.2); f.dust(c.to, '#d8fbff', 5, 0.9); },
     });
   },
-  DA_Teemo19: (f, c) => f.missile(c.from, c.to, '#ff6f91', {
-    body: 'ball', size: 0.9, arc: 2.2, time: c.flight || 0.24, toY: 0.4,
-    land: () => { f.explosion(c.to, '#b86bff', '#ffd1f4', 4.4); f.dust(c.to, '#a4e36b', 12, 4.2, 1.1); },
+  DA_Teemo19: (f, c) => f.missile(c.from, c.to, '#17121c', {
+    body: 'ball', size: 0.8, arc: 2.2, time: c.flight || 0.24, toY: 0.4,
+    land: () => {
+      // Neon paint everywhere, then dark orange smoke.
+      f.bloom(c.to, '#ff3fb8', 2.6);
+      ['#c8ff1f', '#ffe81f', '#ff3fd0', '#3fe8ff', '#8dff2e', '#ff8a1f'].forEach((col, i) => f.after(i * 0.025, () => f.decal('splat', around(c.to, i === 0 ? 0 : 2.6, i * 1.257), col, i === 0 ? 2.2 : rand(1, 1.6), 0.9)));
+      f.scatter(c.to, 'star', '#e8ff3a', 8, 3.8, 0.4);
+      f.ring(c.to, '#ff7a2e', 4.6, 0.6);
+      f.dust(c.to, '#7a4030', 8, 3.8, 1.1);
+      f.quake(0.25);
+    },
   }),
   DA_Vi19: (f, c) => {
-    // Two giant hologram fists take turns.
+    // Two giant hologram gauntlets take turns, each landing in a yellow comic burst.
     const r = face(c);
     const side = around(c.to, 1.3 * alternate(c), r + Math.PI / 2);
-    f.missile(side, c.to, alternate(c) > 0 ? '#4cf0ff' : '#ff6fd8', { size: 1.7, arc: 0, time: 0.08, fromY: 1.9, toY: 1.1, land: () => f.impact(c.to, '#4cf0ff', 1.4) });
-    f.wave(toward(c.to, c.from, 0.4), r, '#4cf0ff', 0.9, 1.2, 0.18);
-    if (c.hit === c.hits - 1) f.slam(c.to, '#4cf0ff', 3.4);
+    f.missile(side, c.to, '#b9a0ff', { size: 1.9, arc: 0, time: 0.08, fromY: 1.9, toY: 1.1, land: () => { f.burst(c.to, '#ffe11a', 2.1); f.impact(c.to, '#fff3a0', 1); } });
+    f.wave(toward(c.to, c.from, 0.4), r, '#a78bff', 0.9, 1.2, 0.18);
+    f.dust(c.to, '#d5c8ff', 3, 1, 0.4);
+    if (c.hit === 0) f.bubble(c.from, '#8a5cff', 1.5, 0.8);
+    if (c.hit === c.hits - 1) {
+      f.bubble(c.to, '#8a5cff', 3.2, 0.5);
+      f.bloom(c.to, '#ffe11a', 2.6, 0.45);
+      f.ring(c.to, '#8a5cff', 3.4, 0.45);
+      f.quake(0.3);
+    }
   },
   DA_Vladimir19: (f, c) => {
     if (c.part === 'chandelier') {
-      // Tiers of hanging crystals come down together.
-      for (let i = 0; i < 14; i++) f.drop(around({ x: 0, z: 0 }, i < 5 ? 0.6 : 1.7, i * 1.26 * (i < 5 ? 1 : 0.55)), i % 3 ? '#ffd452' : '#ff4f6d', 'shard', i < 5 ? 1.9 : 1.2, () => undefined, 0.22);
-      f.drop({ x: 0, z: 0 }, '#ffe08a', 'shard', 2.4, () => { f.explosion({ x: 0, z: 0 }, '#ff4f6d', '#ffe9a8', 5.5); f.slam({ x: 0, z: 0 }, '#ffd98a', 6); }, 0.22);
+      // Spotlights turn to the centre and the chandelier comes down in a white flash of gold and glass.
+      const mid = { x: 0, z: 0 };
+      for (const x of [-3, 0, 3]) f.spotlight({ x, z: x ? 1.6 : 0 }, '#ffcf7a', 0.8, 0.6);
+      for (let i = 0; i < 14; i++) f.drop(around(mid, i < 5 ? 0.6 : 1.7, i * 1.26 * (i < 5 ? 1 : 0.55)), i % 3 ? '#ffc82e' : '#ffe9a0', 'shard', i < 5 ? 1.9 : 1.2, () => undefined, 0.22);
+      f.drop(mid, '#ffd23f', 'shard', 2.4, () => {
+        f.bloom(mid, '#ffc21a', 5.5, 0.8);
+        f.burst(mid, '#ffffff', 5, 0.25, 1.4);
+        f.ring(mid, '#8a5cff', 6.2, 0.6);
+        f.scatter(mid, 'shard', '#ffc82e', 18, 5, 0.6, 0.8);
+        f.quake(0.5);
+      }, 0.22);
       return;
     }
+    f.spotlight(c.to, '#ffb35a', 0.8, 0.5);
     f.drain(c.from, c.to, '#e0304f', 0.6);
     f.impact(c.to, '#e0304f', 0.9);
   },
@@ -1191,49 +1724,65 @@ export const LOOKS: Record<string, Look> = {
     f.impact(c.to, '#ffd24a', 1.1);
   },
   DA_Alune19: (f, c) => {
-    f.pillar(c.to, '#ffb3cb', 1.5, 8, 0.7);
-    f.pillar(c.to, '#ffffff', 0.8, 8, 0.45);
-    f.zone(c.to, '#ff86a4', 3.2, 0.7, 0);
-    f.rise(c.to, '#ffd1e0', 'star', 5, 1.4);
+    // A gold spotlight finds the target, then a violet bolt opens into a wide petal burst.
+    f.spotlight(c.to, '#ffd45a', 0.8, 0.35);
+    f.ring(c.to, '#ffb02e', 1.3, 0.35);
+    f.lightning({ x: c.to.x + 0.8, z: c.to.z - 2.5 }, c.to, '#e0246a', 0.24);
+    f.pillar(c.to, '#8a7aff', 0.4, 8, 0.6);
+    f.bloom(c.to, '#a03ad8', 3.4, 0.75);
+    f.impact(c.to, '#ffffff', 1.6);
   },
   DA_Aurora19: (f, c) => {
-    const end = toward(c.from, c.to, 11);
-    f.beam(c.from, end, '#b78cff', 1, 0.42);
-    f.wave(c.from, face(c), '#7fd0ff', 1.5, 9, 0.4);
-    f.explosion(c.to, '#b78cff', '#e4f3ff', 2.2);
-    f.dust(c.from, '#cdbcff', 5, 1);
+    // A broad patterned carpet bursts across the whole board.
+    f.band(c.from, face(c), 4, 13, 0.75);
+    f.explosion(c.to, '#e0568a', '#ffd9b0', 1.8);
+    f.rise(c.from, '#ff8ad0', 'heart', 3, 0.9);
+    f.dust(c.from, '#ffb0dc', 5, 1);
   },
   DA_Garen19: (f, c) => {
-    f.slash(c.from, face(c), '#6ff3ff', 1.9, 0.5);
-    f.wave(c.from, face(c), '#ff5fd0', 1.6, 4.2, 0.4);
-    f.wave(c.from, face(c), '#6ff3ff', 1.3, 3.8, 0.42);
+    const r = face(c);
+    f.slash(c.from, r, '#2f8aff', 2.1, 0.5, 0.3);
+    f.wave(c.from, r, '#3fa8f5', 1.7, 4.2, 0.4);
+    f.rise(c.from, '#ffffff', 'star', 4, 1.2, 0.5);
+    for (let i = 1; i <= 3; i++) f.after(i * 0.08, () => f.dust(around(c.from, i * 1.3, r), '#f0824a', 3, 0.8, 0.5));
   },
   DA_Graves19: (f, c) => {
     const r = face(c);
-    f.cone(c.from, r, '#ffb35a', 3.4, 0.24);
+    f.cone(c.from, r, '#ff8a2e', 3.4, 0.24);
+    f.burst(toward(c.from, c.to, 0.9), '#4fb0ff', 1.1, 0.14);
     for (let i = -2; i <= 2; i++) f.bolt(c.from, around(c.from, 3.4, r + i * 0.18), '#ffd98a', { width: 0.18, impact: 0.45 });
     f.dust(toward(c.from, c.to, 0.8), '#cfc4b4', 3, 0.6, 0.4);
   },
   DA_Kayle19: (f, c) => {
-    const n = c.part === 'swords' ? 6 : 1;
-    for (let i = 0; i < n; i++) {
-      const p = n === 1 ? c.to : around(c.to, 1.9, (i / n) * Math.PI * 2);
-      f.after(i * 0.025, () => f.drop(p, '#ffe08a', 'shard', n === 1 ? 1.6 : 1.2, () => f.impact(p, '#ffd452', 0.9, 0.4), 0.12));
+    if (c.part !== 'swords') {
+      f.drop(c.to, '#ffc05a', 'sword', 1.3, () => f.impact(c.to, '#ff9a2e', 0.9, 0.4), 0.12);
+      return;
     }
-    if (n > 1) f.zone(c.to, '#ffd452', 3.4, 0.6, 0.8);
+    // Great swords stay planted in the floor around a dome of golden fire.
+    for (let i = 0; i < 6; i++) f.after(i * 0.025, () => f.drop(around(c.to, 1.9, (i / 6) * Math.PI * 2), '#ffc05a', 'sword', 1.7, () => undefined, 0.12));
+    f.after(0.14, () => { f.bloom(c.to, '#f0b03a', 3.4, 0.6); f.ring(c.to, '#ff6a2a', 3.6, 0.45); f.dust(c.to, '#e8703a', 6, 2.6, 0.7); });
   },
   DA_Leona19: (f, c) => {
-    if (c.hit === 0) f.guard(c.from, '#ffcf5a');
-    f.pillar(c.to, c.hit % 2 === 0 ? '#ff8bd8' : '#8fd0ff', 0.42, 7, 0.28);
-    f.impact(c.to, '#ffe0f6', 0.8, 0.5);
+    if (c.hit === 0) {
+      f.bubble(c.from, '#ff5a3a', 1.5, 1);
+      f.ring(c.from, '#ff7a3a', 1.9, 0.5);
+    }
+    // Solid stage lasers in every colour, straight down.
+    const col = ['#ff5a3a', '#ffe81f', '#2fe04a', '#2fd8f0', '#4a7aff'][c.hit % 5];
+    f.beam({ x: c.to.x, z: c.to.z - 0.02 }, c.to, col, c.hit % 2 ? 0.28 : 0.55, 0.26, 9, 0.1, col, true);
+    f.impact(c.to, col, 0.8, 0.5);
   },
   DA_Locke19: (f, c) => {
     if (c.part === 'spike') {
-      f.missile(c.from, c.to, '#d43a4d', { body: 'shard', size: 0.8, arc: 0.15, bend: (c.hit - 1) * 0.6, time: 0.11 });
+      f.missile(c.from, c.to, '#6a4dff', { body: 'shard', size: 1.5, arc: 0.15, bend: (c.hit - 1) * 0.6, time: 0.12, land: () => f.burst(c.to, '#a9b4ff', 1.2) });
       return;
     }
-    f.slash(c.to, face(c), '#ff4f4f', 1.8, 0.9);
-    f.explosion(c.to, '#b8263f', '#ffb3b3', 1.6);
+    // Blue-violet crystals break out of the target.
+    f.burst(c.to, '#5a6bff', 2.8, 0.45);
+    f.burst(c.to, '#dfe6ff', 1.6, 0.35);
+    f.scatter(c.to, 'shard', '#7a5cff', 9, 1.8, 0.7, 0.45);
+    f.dust(c.to, '#2a2440', 5, 1.3, 0.7);
+    f.quake(0.15);
   },
   DA_Mel19: (f, c) => f.streak(c.from, c.to, '#e8922a', {
     // Gold arrows on thin winding trails.
@@ -1241,174 +1790,241 @@ export const LOOKS: Record<string, Look> = {
     land: () => f.impact(c.to, '#ffc45a', 0.5, rand(0.8, 1.7)),
   }),
   DA_Shyvana19: (f, c) => {
-    f.guard(c.from, '#ff8a4d');
-    f.spin(c.from, '#ffb35a', 1.9, 1, 0.5, 0.5);
-    f.rise(c.from, '#ff9a5a', 'glow', 7, 1.2);
+    f.brush(c.from, '#ff9a2e', 2.2, 0.6, 1);
+    f.zone(c.from, '#ffb52e', 1.8, 0.7, 1.2);
+    f.dust(c.from, '#3a2c30', 6, 1.9, 0.9);
+    f.rise(c.from, '#ffb04a', 'glow', 7, 1.2);
   },
   DA_Thresh19: (f, c) => {
-    f.drain(c.from, c.to, '#5fe08a', c.seconds * 0.9);
-    f.rise(c.to, '#9dffb8', 'glow', 2, 0.5);
+    // A taut chain of light holds each victim for as long as the drain lasts.
+    f.beam(c.from, c.to, '#1fd68a', 0.2, c.seconds, 1.4, CHEST, '#b9ffe0', true);
+    f.impact(c.to, '#5fffc0', 0.8);
+    for (let i = 0; i < 3; i++) f.missile(c.to, c.from, '#3fe8a8', { size: 0.4, time: 0.45, arc: 0.1, trail: false, delay: i * 0.25, land: () => undefined });
   },
   DA_Vayne19: (f, c) => {
-    f.bolt(c.from, c.to, '#ff5a5a', { width: 0.32, length: 1.5, impact: 1.1 });
-    f.ring(c.to, '#e8e8ff', 0.9 + c.hit * 0.3, 0.35);
-    if (c.hit === c.hits - 1) f.explosion(c.to, '#ff5a5a', '#ffffff', 1.4);
+    f.bolt(c.from, c.to, '#ff3a5a', { width: 0.32, length: 1.6, impact: 1 });
+    f.beam(c.from, c.to, c.hit % 2 ? '#ff6fb8' : '#3fd8d0', 0.16, 0.25);
+    f.brush(c.from, '#ffffff', 1.1, 0.35, 1.2, 0.6);
+    f.dust(c.to, '#e0506a', 4, 0.9, 0.5);
+    if (c.hit === c.hits - 1) f.bloom(c.to, '#e8344f', 1.6, 0.45);
   },
   DA_Wukong19: (f, c) => {
+    const back = c.part === 'back';
+    if (!back) f.brush(c.from, '#ffa81f', 4, 0.75, 0.6, 0.35);
     for (let i = 0; i < 6; i++) {
       const p = around(c.from, 3.6, (i / 6) * Math.PI * 2);
-      const [a, b] = c.part === 'back' ? [p, c.from] : [c.from, p];
-      f.missile(a, b, '#ffd98a', { size: 0.95, arc: 0, time: 0.32, land: () => f.dust(b, '#fff0c4', 2, 0.6, 0.4) });
+      const [a, b] = back ? [p, c.from] : [c.from, p];
+      f.streak(a, b, '#ffb52e', { headColor: '#fff0b0', size: 0.7, width: 0.35, time: 0.32, tail: 0.6, lift: 0, land: () => f.dust(b, '#fff0c4', 2, 0.6, 0.4) });
     }
-    f.ring(c.from, '#ffd452', 3.8, 0.4, c.part === 'back');
+    f.ring(c.from, '#ffc93a', 3.9, 0.45, back);
+    if (back) { f.burst(c.from, '#ffd45a', 2); f.rise(c.from, '#5fe87a', 'glow', 6, 1.2); }
   },
   DA_Xayah19: (f, c) => {
-    // The feathers gather in fanned rows above her, then rain onto the target.
+    // Golden feathers spread behind her like wings, then rain onto the target.
     const row = c.hit % 3;
     const col = Math.floor(c.hit / 3) % 10;
     const slot = around(c.from, 1 + row * 0.55, face(c) + Math.PI + (col - 4.5) * 0.24);
     const fly = Math.min(0.42, c.flight);
-    f.streak(slot, c.to, '#e01f5a', {
-      headColor: '#ff8f3a', size: 0.55, width: 0.26, hold: c.flight - fly, time: fly, tail: 0.55, fromY: 1.7 + row * 0.35, toY: rand(0.8, 1.6), lift: 0.4,
-      land: () => f.impact(c.to, '#ff5a4a', 0.55, rand(0.8, 1.6)),
+    f.streak(slot, c.to, '#f0a02e', {
+      head: 'shard', headColor: '#fff0c0', size: 0.55, width: 0.2, hold: c.flight - fly, time: fly, tail: 0.6, fromY: 1.7 + row * 0.35, toY: rand(0.8, 1.6), lift: 0.4,
+      land: () => { f.impact(c.to, '#ffc24a', 0.55, rand(0.8, 1.6)); if (c.hit === c.hits - 1) f.bloom(c.to, '#e8482a', 1.8, 0.5); },
     });
   },
   DA_Yone19: (f, c) => {
     if (c.part === 'cleave') {
-      f.slash(c.to, face(c), '#ff5f87', 2.7, 0.9, 0.32);
-      f.slash(c.to, face(c), '#6fb8ff', 2.5, -0.9, 0.32);
-      f.slam(c.to, '#ff8fb0', 2.4);
+      f.slash(c.to, face(c), '#ff4a2a', 2.8, 0.9, 0.34);
+      f.brush(c.to, '#ff5a2e', 2.4, 0.4, 0.5, 0.8);
+      f.bubble(c.to, '#d81f2a', 1.6, 0.5);
+      f.quake(0.25);
       return;
     }
-    f.slash(c.to, face(c) + rand(-0.8, 0.8), c.c, 1.5, rand(-1.2, 1.2), 0.17);
-    f.impact(c.to, c.c, 0.6);
+    const flame = c.hit % 2 === 0;
+    f.slash(c.to, face(c) + rand(-0.8, 0.8), flame ? '#ff4a2a' : '#4fd8f5', 1.6, rand(-1.2, 1.2), 0.18);
+    if (flame) f.dust(c.to, '#e8502e', 1, 0.8, 0.3);
+    f.impact(c.to, flame ? '#ff8a4a' : '#8feaff', 0.6);
   },
   DA_Yorick19: (f, c) => {
-    if (c.part === 'zone') f.zone(c.from, '#5affc8', c.radius, c.seconds, 0.7);
-    else if (c.part === 'final') {
-      f.slam(c.from, '#5affc8', c.radius);
-      f.rise(c.from, '#c9ffee', 'note', 9, 3);
+    if (c.part === 'zone') {
+      // Orange strings circle the stage while he plays.
+      for (const [r, t] of [[1, 1.4], [0.86, -1.1], [0.72, 1.8]] as const) f.brush(c.from, '#ff8a1f', c.radius * r, c.seconds, t * c.seconds * 0.5, 0.25);
+      f.zone(c.from, '#c8601a', c.radius, c.seconds, 0.4);
+    } else if (c.part === 'final') {
+      f.bloom(c.from, '#7fb8ff', c.radius, 0.65);
+      for (let i = 0; i < 4; i++) f.lightning(c.from, around(c.from, c.radius * 0.9, i * 1.57 + 0.5), '#ffc21a', 0.3);
+      f.quake(0.3);
     } else {
-      f.ring(c.from, '#5affc8', c.radius, 0.5);
-      f.rise(c.from, '#9dffe0', 'note', 4, 2.2);
+      f.ring(c.from, '#ff9a2e', c.radius, 0.5);
+      f.dust(c.from, '#d88a4a', 6, c.radius * 0.8, 0.7);
+      f.rise(c.from, '#ffb347', 'note', 4, 2.2);
     }
   },
   DA_Yuumi19: (f, c) => {
     if (c.part === 'collapse') {
-      f.explosion(c.to, '#ff8be6', '#e0e4ff', 2.6);
+      f.ring(c.to, '#ff7a2e', 2.6, 0.45);
+      f.burst(c.to, '#ffc21a', 3, 0.35);
+      f.bloom(c.to, '#ffa81f', 2.4, 0.5);
+      f.scatter(c.to, 'record', '#ffffff', 4, 1.8, 0.6, 0.5);
       return;
     }
-    f.missile(c.from, c.to, '#7a8bff', { body: 'ball', size: 0.55, arc: 0.2, bend: 1, time: c.flight || 0.18, land: () => { f.spin(c.to, '#9aa8ff', 1, 2, 0.4, 2); f.impact(c.to, '#7a8bff', 0.9); } });
+    // A vinyl record spins in and stays hanging over the target.
+    f.streak(c.from, c.to, '#ffb02e', { head: 'record', headColor: '#ffffff', size: 1.15, width: 0.4, time: c.flight || 0.18, tail: 0.5, lift: 0.3, toY: 2, land: () => { f.impact(c.to, '#ffc24a', 0.9); f.hover(c.to, '#ffffff', 'record', 1, 1.6, 2.6); f.ring(c.to, '#ff8a3a', 1.1, 0.35); } });
   },
   DA_Zac19: (f, c) => {
-    f.slam(c.to, '#4fc8f5', 2.9, '#a9e6ff');
-    for (let i = 0; i < 6; i++) f.missile(c.to, around(c.to, rand(1.6, 2.6), i), '#4fc8f5', { body: 'ball', size: rand(0.25, 0.45), arc: 1.3, time: 0.4, fromY: 0.4, toY: 0.1, trail: false, land: () => undefined });
+    f.bloom(c.to, '#4a78e8', 2.9, 0.55);
+    f.dust(c.to, '#8a6ad8', 6, 2, 0.6);
+    f.decal('splat', c.to, '#3f9af5', 1.8, 0.9);
+    f.quake(0.25);
+    for (let i = 0; i < 8; i++) f.missile(c.to, around(c.to, rand(1.6, 2.6), i), '#4fb0f5', { body: 'ball', size: rand(0.25, 0.5), arc: 1.5, time: 0.4, fromY: 0.4, toY: 0.1, trail: false, land: () => undefined });
   },
   DA_Amumu19: (f, c) => {
-    f.beam(c.from, c.to, '#e6f7d0', 0.3, 0.4);
-    f.spin(c.to, '#d8f0b8', 0.8, 1.5, 0.5, 1);
-    f.impact(c.to, '#b9f2a0', 0.8);
+    f.beam(c.from, c.to, '#4fc8f5', 0.18, 0.45);
+    f.brush(c.from, '#6a3ab8', 1.4, 0.5, 1, 0.6);
+    f.dust(c.from, '#4a2f80', 2, 0.9, 0.6);
+    f.burst(c.to, '#ffc23a', 1.1);
+    f.rise(c.to, '#ffd45a', 'star', 3, 0.7, 0.7);
   },
   DA_Bard19: (f, c) => {
+    // Gold sound rings leave the trumpet and pass through everyone on the line.
     const end = toward(c.from, c.to, dist(c.from, c.to) + 2);
-    for (let i = 0; i < 5; i++) {
-      const r = face(c) + Math.PI / 2;
-      const o = around({ x: 0, z: 0 }, (i - 2) * 0.55, r);
-      f.missile({ x: c.from.x + o.x, z: c.from.z + o.z }, { x: end.x + o.x, z: end.z + o.z }, i % 2 ? '#ffe08a' : '#7fe0d0', { size: 0.95, arc: 0.25, time: 0.4, delay: i * 0.03, fromY: 0.8, toY: 0.8, land: () => undefined });
-    }
+    const len = dist(c.from, end);
+    f.burst(toward(c.from, c.to, 0.8), '#ffd45a', 1.1);
+    for (let i = 0; i < 5; i++) f.after(i * 0.06, () => { const p = toward(c.from, end, 1 + ((len - 1) * i) / 4); f.ring(p, '#ffb52e', 1 + i * 0.2, 0.4); });
+    f.wave(c.from, face(c), '#ffc93a', 1.5, len, 0.4);
+    f.rise(c.to, '#ffd45a', 'note', 3, 0.8);
   },
   DA_Braum19: (f, c) => {
-    f.guard(c.from, '#9fd0ff');
-    f.slam(c.from, '#7fb0ff', 2.6);
+    // He drops with a yellow-teal tail onto a halftone stage floor with a jagged golden rim.
+    f.beam({ x: c.from.x, z: c.from.z - 0.02 }, c.from, '#ffd21f', 0.7, 0.22, 8, 0.3, '#2fe6d0');
+    f.decal('grid', c.from, '#ffffff', 3.2, 0.65);
+    f.scatter(c.from, 'shard', '#ffd21f', 10, 3, 0.55, 0.4);
+    f.scatter(c.from, 'shard', '#2fe6a0', 5, 2.6, 0.5, 0.45);
+    f.quake(0.3);
   },
   DA_Briar19: (f, c) => {
     if (c.part === 'land') {
-      f.slam(c.to, '#ff5268', 2.4);
+      f.burst(c.to, '#ffb347', 1.6);
+      f.bubble(c.to, '#d8703a', 1.3, 0.4);
+      f.scatter(c.to, 'heart', '#ff6f9a', 7, 1.8, 0.5, 0.6);
+      f.decal('splat', c.to, '#f2557f', 1.4, 0.7);
       return;
     }
-    f.slash(c.to, face(c), '#ff3b55', 1.7, alternate(c) * 0.8, 0.2);
-    f.impact(c.to, '#ff5268', 0.9);
+    f.slash(c.to, face(c), '#ff5f8a', 1.7, alternate(c) * 0.8, 0.2);
+    f.rise(c.to, '#ff8ab0', 'heart', 1, 0.6, 0.45);
+    f.impact(c.to, '#ff7a9a', 0.9);
   },
   DA_Draven19: (f, c) => {
     if (c.part === 'whirl') {
-      f.zone(c.to, '#ffd452', c.radius, c.seconds, 5);
-      for (let i = 0; i < 6; i++) f.after(i * 0.5, () => f.spin(c.to, '#ff9a4d', c.radius * 0.9, 1.2, 0.5, 0.45));
+      // The record keeps cutting: a dark red disc edge circling a molten core.
+      f.brush(c.to, '#b01a1f', c.radius, c.seconds, 7, 0.3);
+      f.brush(c.to, '#e8433a', c.radius * 0.95, c.seconds, 5, 0.5);
+      f.brush(c.to, '#ff8a1f', c.radius * 0.5, c.seconds, 9, 0.35);
+      for (let i = 0; i < 6; i++) f.after(i * 0.5, () => f.ring(c.to, '#ff6a3a', c.radius, 0.4));
       return;
     }
-    f.missile(c.from, c.to, '#ffb347', { size: 1.3, arc: 0.3, time: c.flight || 0.13, land: () => { f.spin(c.to, '#ffd452', 1.6, 1.5, 0.35); f.impact(c.to, '#ffd452', 1.3); } });
+    f.missile(c.from, c.to, '#ffffff', { body: 'record', size: 1.8, arc: 0.3, time: c.flight || 0.13, trail: false, land: () => { f.brush(c.to, '#e8332a', 2.2, 0.4, 1.4, 0.6); f.burst(c.to, '#ff8a2e', 1.6); } });
   },
   DA_Ekko19: (f, c) => {
-    f.ring(c.from, '#34f2c3', 2, 0.4, true);
-    f.slash(c.to, face(c), '#34f2c3', 1.8, 1, 0.26);
-    f.impact(c.to, '#9dfff0', 1.4);
-    f.spin(c.from, '#8fffe6', 1.1, -1, 0.5, 0.4);
+    f.dust(c.from, '#4a6ae0', 4, 1.1, 0.5);
+    f.brush(c.from, '#2fc8b8', 1.6, 0.4, -1, 0.7);
+    // Orange splinters fly out behind the target.
+    f.scatter(c.to, 'shard', '#ff7a2e', 9, 2.2, 0.75, 0.32);
+    f.burst(c.to, '#3f8aff', 1.3);
+    f.rise(c.from, '#4fe88a', 'glow', 4, 0.9);
   },
   DA_Evelynn19: (f, c) => {
-    f.slash(c.to, face(c), '#ff5fd0', 2.6, 0.15, 0.3);
-    f.slash(c.to, face(c), '#b04dff', 2.1, 0.5, 0.26);
-    f.dust(c.from, '#7a3f9e', 5, 1.1);
-    f.impact(c.to, '#ff5fd0', 1.1);
+    // A row of violet star bursts under the half circle of her claws.
+    const r = face(c);
+    f.slash(c.to, r, '#a8203f', 2.6, 0.15, 0.3);
+    for (const o of [-1.3, 0, 1.3]) f.burst(around(c.to, o, r + Math.PI / 2), o ? '#d83ae8' : '#ff8ae0', o ? 1.5 : 1.9, 0.3);
+    f.scatter(c.to, 'star', '#ffc23a', 5, 1.6, 0.45, 0.45);
+    f.dust(c.from, '#6a2f8a', 4, 1.1);
   },
   DA_Galio19: (f, c) => {
-    f.guard(c.from, '#ffcf8a');
-    f.missile(c.from, c.to, '#ffcf8a', { size: 1.2, arc: 0.2, time: c.flight || 0.17, land: () => { f.spin(c.to, '#ffe0b0', 1.2, 2, 0.6, 0.8); f.impact(c.to, '#ffcf8a', 1.2); } });
+    f.bubble(c.from, '#cdc24a', 1.6, 0.8);
+    f.missile(c.from, c.to, '#e8d27a', {
+      size: 1.1, arc: 0, time: c.flight || 0.17, fromY: 0.7, toY: 0.7,
+      land: () => { for (let i = 0; i < 3; i++) f.after(i * 0.03, () => f.drop(around(c.to, 0.45, i * 2.1), '#c8c4b8', 'shard', 1.6 - i * 0.3, () => undefined, 0.03)); f.impact(c.to, '#e8c85a', 1.2); f.dust(c.to, '#cdbf8a', 5, 1.1); },
+    });
   },
-  DA_Kaisa19: (f, c) => f.missile(around(c.from, 0.7, face(c) + Math.PI * (0.6 + c.hit * 0.4)), c.to, '#b86bff', { size: 0.6, arc: 0.8, bend: (c.hit - 1) * 1.1, time: 0.17 }),
-  DA_KSante19: (f, c) => {
-    if (c.part === 'dash') {
-      f.dash(c.from, c.to, '#ffb347');
-      f.wave(toward(c.to, c.from, 0.6), face(c), '#ffb347', 1.2, 1.6, 0.25);
-      f.impact(c.to, '#ffd98a', 1.2);
+  DA_Kaisa19: (f, c) => {
+    if (dist(c.from, c.to) < 0.1) {
+      // Casting only loads the missiles: three white cards of light circle her.
+      for (let i = 0; i < 3; i++) f.hover(around(c.from, 0.9, i * 2.1), '#ffffff', 'shard', 0.7, 0.6, 1.6);
+      f.brush(c.from, '#6a9af0', 1.1, 0.5, 1, 0.8);
       return;
     }
-    f.slam(c.to, '#ff9a3d', 2.3);
+    for (let i = 0; i < 3; i++) {
+      f.streak(c.from, c.to, '#6a9af0', {
+        head: 'shard', headColor: '#ffffff', size: 0.75, width: 0.14, time: 0.26 + i * 0.04, tail: 0.6, lift: 0.4, out: 1.5, outAngle: (i - 1) * 1.3,
+        land: () => f.impact(c.to, '#9a5cff', 0.8),
+      });
+    }
+  },
+  DA_KSante19: (f, c) => {
+    if (c.part === 'dash') {
+      f.dash(c.from, c.to, '#e0b04a');
+      f.bubble(c.to, '#e8b85a', 1.6, 0.6);
+      f.rise(c.to, '#ffe08a', 'star', 4, 1, 0.8);
+      return;
+    }
+    f.bubble(c.to, '#e8b85a', 1.9, 0.45);
+    f.slam(c.to, '#e0a03a', 2.3);
   },
   DA_Malzahar19: (f, c) => {
-    f.beam(c.from, c.to, '#3fd81a', 1.15, c.seconds + 0.08, 1.7, CHEST, '#e4ffb0', true);
-    f.zone(c.to, '#7dff3a', 2.4, c.seconds + 0.12, 0.8);
-    f.ring(c.to, '#b6ff5a', 2.4, 0.4);
-    f.impact(c.to, '#8dff4a', 1.2);
+    // A thin gold ray feeds the target; on every beat the energy opens like a yellow flower.
+    f.beam(c.from, c.to, '#ffc81f', 0.42, c.seconds + 0.08, 1.7, CHEST, '#fff6c0', true);
+    f.burst(c.to, '#ffe11f', 1.4, 0.35);
+    f.bloom(c.to, '#e0a01a', 2.4, Math.min(0.5, c.seconds + 0.12), '#ffe84a');
   },
   DA_Senna19: (f, c) => {
-    f.beam(c.from, c.to, '#5fffd8', 0.45, 0.25);
-    if (c.part === 'marked') f.explosion(c.to, '#34f2c3', '#ffffff', 2);
-    else {
-      f.explosion(c.to, '#2fa890', '#c9fff2', 1.3);
-      f.zone(c.to, '#34f2c3', 0.8, 1.6, 1.5);
+    f.beam(c.from, c.to, '#e8eef2', 0.4, 0.22);
+    if (c.part === 'marked') {
+      f.brush(c.to, '#ff7a2e', 1.8, 0.4, 0.7, 0.8);
+      f.explosion(c.to, '#ff4a2a', '#ffd08a', 1.8);
+    } else {
+      f.impact(c.to, '#dfe8ee', 1.2);
+      f.dust(c.to, '#c0c4cc', 4, 0.9);
+      f.brush(c.to, '#e0563a', 0.8, 1.6, 1.5, 0.2);
     }
   },
   DA_Swain19: (f, c) => {
     if (c.part === 'form') {
-      f.pillar(c.from, '#d42a3a', 1.2, 3.4, 0.6);
-      f.rise(c.from, '#ff5a5a', 'glow', 8, 1.3);
+      // Red crystal petals close over him; blue and violet wings come out.
+      f.bloom(c.from, '#e8523a', 2.2, 0.55, '#ff9a6a');
+      for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+        const tip = around(c.from, 2.2 - i * 0.25, s * (1.1 + i * 0.3));
+        f.after(0.2 + i * 0.03, () => f.missile(c.from, tip, i % 2 ? '#2f8af0' : '#6a2fd8', { body: 'shard', size: 1.4, arc: 0.4, time: 0.3, fromY: 1.4, toY: 2.6 - i * 0.4, trail: false, land: () => undefined }));
+      }
+      f.dust(c.from, '#2f3a8a', 5, 1.4, 0.8);
       return;
     }
-    f.zone(c.from, '#d42a3a', c.radius, 0.9, -1.2);
-    f.ring(c.from, '#ff5a5a', c.radius, 0.5, true);
+    f.brush(c.from, '#4a5cf0', c.radius, 0.8, 0.8, 0.25);
+    f.brush(c.from, '#8a2fd8', c.radius * 0.8, 0.8, -0.8, 0.35);
+    f.burst(c.from, '#ffb04a', 1, 0.3, 1);
+    for (let i = 0; i < 4; i++) f.streak(c.from, around(c.from, c.radius, i * 1.57 + c.hit * 0.8), '#ff6a3a', { size: 0.4, width: 0.16, time: 0.3, tail: 0.7, lift: 0, toY: 0.6, land: () => undefined });
   },
-  DA_Syndra19: (f, c) => f.missile(c.from, c.to, '#e9dcff', {
-    body: 'ball', size: 0.7, arc: c.part === 'bounce' ? 1.2 : 0.1, time: c.flight || 0.2,
-    land: () => f.explosion(c.to, '#b98bff', '#ffffff', c.part === 'bounce' ? 1 : 1.7),
+  DA_Syndra19: (f, c) => f.streak(c.from, c.to, '#9a6aff', {
+    // Her volleyball: bright, solid and spinning, with a short violet trail.
+    head: 'ball', headColor: '#f0e4ff', size: 0.75, width: 0.5, time: c.flight || 0.2, tail: 0.35, lift: c.part === 'bounce' ? 1.4 : 0.1,
+    land: () => { f.burst(c.to, '#a86bff', c.part === 'bounce' ? 1.2 : 1.9); f.impact(c.to, '#e8d8ff', c.part === 'bounce' ? 0.8 : 1.3); },
   }),
   DA_Tibbers19: (f, c) => {
-    f.guard(c.from, '#ff7a3d');
-    f.ring(c.from, '#ffb35a', 2.8, 0.5);
-    f.rise(c.from, '#ff8a4d', 'glow', 9, 1.4);
+    f.bubble(c.from, '#d8322e', 1.7, 0.9);
+    f.ring(c.from, '#e8503a', 2.2, 0.45);
+    f.rise(c.from, '#ff8ad0', 'heart', 4, 1.2);
   },
   DA_Viego19: (f, c) => {
+    const fan = (i: number): P => around(c.to, 2, face(c) + (i / 9 - 0.5) * 3.4);
     if (c.part === 'summon') {
-      for (let i = 0; i < 10; i++) {
-        const p = around(c.to, 1.9, (i / 10) * Math.PI * 2);
-        f.missile(p, p, '#4dffb0', { body: 'shard', size: 0.8, arc: 0.5, time: c.seconds, fromY: 1.6, toY: 2, trail: false, land: () => undefined });
-      }
-      f.zone(c.to, '#4dffb0', 1.9, c.seconds + 0.4, 1);
+      // Ten dark swords with burning hilts fan out behind the target, points inwards.
+      for (let i = 0; i < 10; i++) f.blade(fan(i), c.to, c.seconds + (i / 10) * 0.4);
       return;
     }
-    f.streak(around(c.to, 1.9, (c.hit / c.hits) * Math.PI * 2), c.to, '#2fe08a', { head: 'shard', headColor: '#c8ffe4', size: 1, width: 0.35, time: c.flight || 0.12, tail: 0.8, fromY: 2, lift: 0, land: () => f.impact(c.to, '#4dffb0', 0.7) });
+    f.streak(fan(c.hit), c.to, '#ff9a3a', { head: 'sword', headColor: '#ffe0b8', size: 0.95, width: 0.14, time: c.flight || 0.12, tail: 0.8, fromY: 2.2, lift: 0, land: () => (c.hit === c.hits - 1 ? f.burst(c.to, '#ffffff', 1.9) : f.impact(c.to, '#ffb35a', 0.6)) });
   },
   DA_Annie19: (f, c) => {
     const r = face(c);
-    f.guard(c.from, '#ffb35a');
+    f.bubble(c.from, '#e0402e', 1.3, 0.9);
     f.cone(c.from, r, '#ff6b2d', 3.6, 0.5);
     for (let i = 0; i < 9; i++) f.missile(c.from, around(c.from, rand(2.2, 3.6), r + rand(-0.6, 0.6)), i % 2 ? '#ff7a2d' : '#ffd05a', { size: rand(0.6, 1), arc: 0.3, time: rand(0.2, 0.36), trail: false, toY: 0.6, land: () => undefined });
   },
@@ -1419,55 +2035,77 @@ export const LOOKS: Record<string, Look> = {
     }
   },
   DA_Camille19: (f, c) => {
-    f.slash(c.from, face(c), '#ff5a5a', 2.7, 0.12, 0.3);
-    f.slash(c.from, face(c), '#7fd0ff', 2.2, 0.12, 0.26);
-    f.impact(c.to, '#ff8a8a', 1.1);
+    // Violet and blue facets open like a fan in front of the kick.
+    const r = face(c);
+    f.slash(c.from, r, '#5a3ae8', 2.7, 0.12, 0.34);
+    f.slash(c.from, r, '#2fc0e8', 2.1, 0.12, 0.3);
+    for (let i = -2; i <= 2; i++) f.missile(c.from, around(c.from, 2.6, r + i * 0.3), i % 2 ? '#4a8af5' : '#7a3ae8', { body: 'shard', size: 1.1, arc: 0.2, time: 0.22, trail: false, land: () => undefined });
+    f.impact(c.to, '#7fd8ff', 1.1);
   },
   DA_Elise19: (f, c) => f.missile(c.from, c.to, '#f0f4ff', {
     size: 0.7, arc: 0.1, time: c.flight || 0.14,
     land: () => { f.spin(c.to, '#ffffff', 0.7, 1.4, 0.6, 0.7); f.spin(c.to, '#e0e8ff', 0.6, -1.4, 0.6, 1.4); f.impact(c.to, '#ffffff', 0.8); },
   }),
   DA_Ezreal19: (f, c) => {
-    f.missile(c.from, c.to, '#7fd0ff', { size: 0.8, arc: 0, time: c.flight || 0.1 });
-    f.missile(c.from, c.to, '#ff5f87', { size: 1, arc: 0, time: c.flight || 0.1, delay: 0.05, land: () => f.explosion(c.to, '#ff5f87', '#ffe0ea', c.part === 'big' ? 3.4 : 2) });
+    // First the marker, then the bomb: a striped warning disc flashes under the target and goes off.
+    f.streak(c.from, c.to, '#ffe04a', { size: 0.5, width: 0.2, time: c.flight || 0.1, tail: 0.7, lift: 0.5 });
+    f.streak(c.from, c.to, '#ff6fb8', {
+      head: 'ball', headColor: '#ff8ac0', size: 0.45, width: 0.2, time: c.flight || 0.1, tail: 0.5, lift: 0.9,
+      land: () => {
+        const r = c.part === 'big' ? 3.4 : 2;
+        f.hazard(c.to, r, 0.5);
+        f.burst(c.to, '#fff0a0', r * 0.9, 0.3);
+        f.dust(c.to, '#ff9ad0', 5, r * 0.7, 0.5);
+        f.quake(0.15);
+      },
+    });
   },
-  DA_Gnar19: (f, c) => f.missile(c.from, c.to, '#c98a55', { body: 'rock', size: 0.85, arc: 0.9, time: c.flight || 0.2, land: () => { f.impact(c.to, '#ffb37a', 1.1); f.dust(c.to, '#d9b48a', 4, 0.9); } }),
+  DA_Gnar19: (f, c) => f.missile(c.from, c.to, '#8a5a3a', { body: 'rock', size: 0.95, arc: 0.9, time: c.flight || 0.2, trail: false, land: () => { f.brush(c.to, '#d8582a', 1, 0.45, 1.2, 0.5); f.scatter(c.to, 'rock', '#7a5038', 4, 1.2, 0.3, 0.4); f.dust(c.to, '#d9b48a', 4, 0.9); } }),
   DA_Gragas19: (f, c) => {
     if (c.part === 'cheer') {
-      f.rise(c.from, c.hit % 2 ? '#7fd0ff' : '#ff8be6', 'star', 4, 1.1);
-      f.ring(c.from, '#d96bff', 1.6, 0.4);
+      f.decal('splat', c.from, c.hit % 2 ? '#3f9af5' : '#b04df0', 1.1, 0.5);
+      f.rise(c.from, c.hit % 2 ? '#5fd8ff' : '#7dff4a', 'star', 4, 1.1);
       return;
     }
-    f.impact(c.to, '#d96bff', 1.6);
-    f.ring(c.to, '#ff8be6', 1.6, 0.35);
+    f.burst(c.to, '#c04df5', 1.7);
+    f.impact(c.to, '#5fd8ff', 1);
   },
   DA_Illaoi19: (f, c) => {
+    // Gold: coins jump out where the tentacle lands.
     const p = toward(c.from, c.to, 2);
-    f.beam(c.from, toward(c.from, c.to, 3.6), '#5ad0c0', 0.9, 0.35, 2, 0.2);
-    f.slam(p, '#7ae0c8', 2.4);
+    f.streak(c.from, toward(c.from, c.to, 3.6), '#e0a01f', { head: 'coin', headColor: '#ffffff', size: 0.8, width: 0.9, time: 0.2, tail: 0.9, fromY: 2.4, toY: 0.3, lift: 1, land: () => undefined });
+    f.slam(p, '#ffb52e', 2.4);
+    f.scatter(p, 'coin', '#ffffff', 9, 2, 0.5, 0.75);
   },
   DA_Jax19: (f, c) => {
-    f.slash(c.to, face(c), '#4cf0ff', 1.7, 1.1, 0.26);
-    f.lightning(c.from, c.to, '#4cf0ff');
-    f.explosion(c.to, '#4cf0ff', '#ffffff', 1.3);
+    f.brush(c.to, '#7a3ae8', 1.8, 0.4, 1, 0.7);
+    f.slash(c.to, face(c), '#ffb02e', 1.7, 1.1, 0.26);
+    f.dust(c.to, '#3a2f3f', 6, 1.8, 0.7);
+    f.impact(c.to, '#c79bff', 1.4);
   },
   DA_Karthus19: (f, c) => {
-    f.pillar(c.to, '#52b8ff', 0.8, 8, 0.55);
-    f.pillar(c.to, '#e0f3ff', 0.35, 8, 0.4);
-    f.slam(c.to, '#52b8ff', 1.5, '#7f9fb8');
+    // Pale shafts of light fall on the target; cyan ghost fire burns at its feet.
+    f.spotlight(c.to, '#5fd0d8', 0.85, 0.75);
+    f.glow(c.to, '#1fe0e8', 1.8, 0.5, 0.5);
+    f.rise(c.to, '#2fe8f0', 'glow', 6, 0.7, 0.6);
+    f.ring(c.to, '#3fd8e0', 1.3, 0.4);
   },
   DA_Katarina19: (f, c) => {
-    if (c.part === 'spin') f.spin(c.from, '#ff5268', c.radius, 2, 0.42);
-    else {
-      f.slash(c.to, face(c), '#ff5268', 1.7, 0.9);
-      f.slash(c.to, face(c), '#ffd98a', 1.5, -0.9);
-      f.impact(c.to, '#ff5268', 1.3);
+    if (c.part === 'spin') {
+      // One broad yellow brush stroke all the way round.
+      f.brush(c.from, '#5a2f1a', c.radius * 1.05, 0.5, 0.9, 0.3);
+      f.brush(c.from, '#ffd81a', c.radius, 0.5, 0.9, 0.45);
+      f.scatter(c.from, 'star', '#c8322a', 5, c.radius, 0.35, 0.5);
+    } else {
+      f.burst(c.to, '#ffc21a', 2);
+      f.slash(c.to, face(c), '#ffd81a', 1.7, 0.9);
+      f.impact(c.to, '#fff0a0', 1);
     }
   },
   DA_Kayn19: (f, c) => {
-    f.slash(c.to, face(c), '#c23bff', 2.6, 0.15, 0.32);
-    f.slash(c.to, face(c), '#ff5f87', 2.2, 0.15, 0.28);
-    f.dust(c.to, '#6b4a8a', 5, 1.4);
+    // Two orange petal bursts with dark rims, one on each side of the scythe's path.
+    f.slash(c.to, face(c), '#8a3ae8', 2.4, 0.15, 0.3);
+    for (const s of [-1, 1]) f.after(s > 0 ? 0.05 : 0, () => f.bloom(around(c.to, 0.95, face(c) + s * 1.1), '#ff6a2e', 1.35, 0.45, '#ffb04a'));
   },
   DA_Kennen19: (f, c) => {
     f.lightning(c.from, c.to, '#8be9ff', 0.26);
@@ -1478,9 +2116,10 @@ export const LOOKS: Record<string, Look> = {
     f.ring(c.from, '#ff8be6', 1.5, 0.45);
   },
   DA_Lillia19: (f, c) => {
-    f.slash(c.to, face(c), '#ff9ed8', 1.9, 1, 0.28);
-    f.slam(c.to, '#d96bff', 2.2, '#ffd1ec');
-    f.rise(c.to, '#ffd1ec', 'star', 5, 1.5);
+    f.slash(c.to, face(c), '#b08af0', 1.7, 1, 0.28);
+    f.missile(c.from, c.to, '#d8b0ff', { body: 'rock', size: 0.7, arc: 2, time: 0.12, fromY: 2.4, toY: 0.5, trail: false, land: () => undefined });
+    f.scatter(c.to, 'shard', '#ff9a3a', 8, 1.6, 0.35, 0.4);
+    f.slam(c.to, '#b06af0', 1.8, '#e8d4ff');
   },
   DA_Lucian19: (f, c) => {
     const end = toward(c.from, c.to, dist(c.from, c.to) + 0.4);
@@ -1489,49 +2128,65 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Lulu19: (f, c) => {
     if (c.part === 'grow') {
-      f.pillar(c.to, '#7bd88f', 1.2, 3.4, 0.6);
-      f.slam(c.to, '#9dffb0', 1.8, '#d8ffe0');
+      f.decal('splat', c.to, '#a8f01f', 1.5, 0.7);
+      f.scatter(c.to, 'shard', '#2fe8f0', 6, 1.6, 0.8, 0.4);
+      f.rise(c.to, '#8dff3a', 'star', 4, 1);
     } else {
       f.missile(c.from, c.to, '#ff8be6', { size: 0.7, arc: 0.8, time: 0.2 });
-      f.rise(c.to, '#ffd1f4', 'star', 6, 1);
+      f.burst(c.to, '#d8ff1f', 2, 0.35);
+      f.scatter(c.to, 'star', '#e8ff3a', 5, 1.4, 0.5, 0.45);
     }
   },
   DA_Lux19: (f, c) => {
-    f.beam(c.from, c.to, '#fff0a8', 0.7, 0.34);
-    ['#ff7bd5', '#7bd8ff', '#8dff9a'].forEach((col, i) => f.beam(c.to, around(c.to, 2.8, face(c) + (i - 1) * 0.6), col, 0.36, 0.34));
-    f.impact(c.to, '#ffffff', 1.4);
+    // The mirror hangs over the target: the ray goes up to it and comes straight down.
+    const up = { x: lerp(c.from.x, c.to.x, 0.7), z: c.to.z - 1.4 };
+    f.hover(up, '#ff5ad8', 'ball', 0.55, 0.7, 3.6);
+    f.beam(c.from, up, '#8fd8ff', 0.3, 0.3, CHEST, 3.6);
+    f.after(0.07, () => {
+      f.beam(up, c.to, '#4fc4ff', 0.75, 0.4, 3.6, 0.5);
+      f.glow(c.to, '#2fb4ff', 2.6, 0.45, 0.8);
+      f.burst(c.to, '#e8faff', 1.8, 0.3, 0.8);
+      f.dust(c.to, '#7fd0ff', 5, 1.2, 0.6);
+    });
   },
   DA_Nasus19: (f, c) => {
-    f.zone(c.from, '#e6c57a', c.radius, c.seconds, 0.35);
-    f.zone(c.from, '#ffe9a8', c.radius * 0.6, c.seconds, -0.5);
-    for (let i = 0; i < c.seconds; i++) f.after(i, () => f.ring(c.from, '#ffd98a', c.radius, 0.7));
+    f.brush(c.from, '#e8263f', c.radius, c.seconds, 0.35 * c.seconds, 0.3);
+    f.brush(c.from, '#ff4a5a', c.radius * 0.97, c.seconds, -0.2 * c.seconds, 0.2);
+    f.zone(c.from, '#e8263f', c.radius, 0.6, 0.35);
+    for (let i = 0; i < c.seconds; i++) f.after(i, () => f.ring(c.from, '#ff5a6a', c.radius, 0.7));
   },
   DA_Neeko19: (f, c) => {
-    const col = ['#ff5fc0', '#ffc23a', '#4fe0a8'][c.hit % 3];
-    f.streak(c.from, c.to, col, { head: 'ball', headColor: col, size: 0.6, width: 0.45, time: c.flight, tail: 0.6, lift: 1.5, out: 1.6, outAngle: (c.hit - 1) * 1.2, land: () => { f.impact(c.to, col, 1); f.ring(c.to, col, 1.3, 0.35); f.dust(c.to, '#ffc4ec', 4, 0.9, 0.6); } });
+    // Tall violet arcs: a white-hot head pulling a broad glowing ribbon high over the board.
+    const col = ['#c03af0', '#e84fd8', '#8a4df5'][c.hit % 3];
+    f.streak(c.from, c.to, col, { headColor: '#ffe4ff', size: 0.75, width: 0.6, time: c.flight, tail: 0.6, lift: 4.2, out: 1.2, outAngle: (c.hit - 1) * 1.2, land: () => { f.impact(c.to, col, 1.2); f.ring(c.to, col, 1.2, 0.35); f.dust(c.to, '#d89af0', 4, 0.9, 0.6); } });
   },
   DA_Olaf19: (f, c) => {
-    f.slash(c.to, face(c), '#ff6036', 1.9, 0.9);
-    f.impact(c.to, '#ff8a5a', 1.4);
+    f.slash(c.to, face(c), '#ff5a2a', 1.9, 0.9);
+    f.burst(c.to, '#ff8a3a', 1.6);
     f.rise(c.from, '#ff6036', 'glow', 5, 1);
   },
   DA_Qiyana19: (f, c) => {
+    // The blade colour changes every second: a clear wall of water, ember or leaf rolls through the line.
+    const col = ['#1f8af0', '#f04a2a', '#5fd82e'][Math.floor(performance.now() / 1000) % 3];
     const start = toward(c.to, c.from, 1.2);
-    f.wave(start, face(c), '#34f2c3', 1.3, 3, 0.32);
-    f.slash(c.to, face(c), '#ffd452', 1.8, 0.3);
-    f.impact(c.to, '#34f2c3', 1.1);
+    f.wave(start, face(c), col, 1.5, 3.4, 0.45);
+    f.bubble(around(c.to, 0.9, face(c)), col, 1.1, 0.4);
+    f.brush(c.to, col, 1.3, 0.35, 1, 0.8);
+    f.impact(c.to, col, 1.1);
   },
   DA_RenataGlasc19: (f, c) => {
     if (c.part === 'tick') {
-      f.dust(c.to, '#b8e86b', 1, 0.5, 0.7);
+      f.dust(c.to, '#5a3a6a', 1, 0.6, 0.8);
       return;
     }
-    f.missile(c.from, c.to, '#c4ff5a', { body: 'note', size: 0.9, arc: 0.8, time: 0.2, land: () => f.dust(c.to, '#b8e86b', 5, 1, 0.8) });
+    f.streak(c.from, c.to, '#d8468a', { headColor: '#ffc0dc', size: 0.6, width: 0.3, time: 0.22, tail: 0.7, lift: 0.8, land: () => { f.dust(c.to, '#4a2f5a', 6, 1.1, 1); f.impact(c.to, '#e0569a', 1); } });
   },
   DA_Renekton19: (f, c) => {
-    f.spin(c.from, '#36f0e1', 2.4, 2, 0.5);
-    f.spin(c.from, '#ffb35a', 1.9, 2, 0.5, 1.3);
-    f.dust(c.from, '#cfc4b4', 6, 1.8);
+    // The yellow surfboard goes round him in a gust of blue-white wind.
+    f.brush(c.from, '#8fd8ff', 2.5, 0.5, 1.4, 0.5);
+    f.brush(c.from, '#ffffff', 1.8, 0.45, 1.6, 0.8);
+    f.brush(c.from, '#ffc81a', 2.3, 0.5, 1.8, 1.3);
+    f.dust(c.from, '#cfe4f0', 6, 1.8);
   },
   DA_Samira19: (f, c) => {
     f.streak(around(c.from, 0.35 * alternate(c), face(c) + Math.PI / 2), c.to, '#ff4a3a', {
@@ -1540,51 +2195,96 @@ export const LOOKS: Record<string, Look> = {
     f.glow(toward(c.from, c.to, 0.7), '#ffe0a0', 0.6, 0.08);
   },
   DA_Taric19: (f, c) => {
-    f.guard(c.from, '#7fe8ff');
-    f.zone(c.from, '#8fd8ff', 3.6, 0.8, 0.9);
-    f.rise(c.from, '#ffb3f0', 'star', 8, 2.6);
+    f.bubble(c.from, '#4fd0f0', 1.7, 0.9);
+    f.ring(c.from, '#5fd8f5', 3.6, 0.6);
+    f.rise(c.from, '#d8f8ff', 'star', 5, 1.4);
   },
   DA_Tristana19: (f, c) => {
-    if (c.part === 'throw') f.missile(c.from, c.to, '#ff9ed8', { body: 'ball', size: 0.5, arc: 1.5, time: 0.38, toY: 0.6, land: () => undefined });
-    else f.explosion(c.to, '#ff8a4d', '#ffe9a8', c.part === 'big' ? 2.4 : 1.4);
-  },
-  DA_TwistedFate19: (f, c) => f.rise(c.from, '#ffd452', 'card', 5, 1, 0.9),
-  DA_Varus19: (f, c) => {
-    for (let i = 0; i < 9; i++) {
-      const p = i === 0 ? c.to : around(c.to, rand(0.5, 2), rand(0, 6.28));
-      f.after(i * 0.02, () => f.drop(p, '#e05a8a', 'shard', 0.9, () => f.impact(p, '#ff6f9c', 0.45, 0.3), 0.12));
+    if (c.part === 'throw') {
+      // Spiky midnight-blue bombs with pink studs stick to their targets.
+      f.missile(c.from, c.to, '#4a2fd0', { body: 'ball', size: 0.6, arc: 1.5, time: 0.38, toY: 1.5, trail: false, land: () => f.hover(c.to, '#4a2fd0', 'ball', 0.6, 0.35, 1.5) });
+      f.streak(c.from, c.to, '#ff5ab8', { headColor: '#ff9ad8', size: 0.35, width: 0.16, time: 0.38, tail: 0.5, lift: 1.4, toY: 1.5, land: () => undefined });
+      return;
     }
-    f.zone(c.to, '#ff6f9c', 2.2, 0.8, 0);
+    const big = c.part === 'big';
+    f.burst(c.to, big ? '#ff6a2e' : '#d8ff1f', big ? 2.8 : 1.8, 0.35);
+    f.dust(c.to, big ? '#f08a3a' : '#c84ab8', big ? 8 : 4, big ? 1.8 : 1, 0.6);
+    ['#d8ff1f', '#ff5ab8', '#5fe83a'].forEach((col) => f.scatter(c.to, 'star', col, big ? 5 : 3, big ? 2.4 : 1.5, 0.45, 0.55));
+    if (big) f.quake(0.2);
+  },
+  DA_TwistedFate19: (f, c) => ['#e8323a', '#3a7af5', '#ffc21a', '#e8323a', '#3a7af5'].forEach((col, i) => {
+    f.after(i * 0.05, () => f.hover(around(c.from, 1.1, face(c) + (i - 2) * 0.55), col, 'card', 0.8, 0.9, 2.2));
+  }),
+  DA_Varus19: (f, c) => {
+    // Dark red arrows stay stuck in a brown stain on the floor.
+    f.bloom(c.to, '#8a6a52', 2.2, 0.7, '#ffb0a0');
+    for (let i = 0; i < 12; i++) {
+      const p = i === 0 ? c.to : around(c.to, rand(0.5, 2), rand(0, 6.28));
+      f.after(i * 0.02, () => f.drop(p, i % 3 ? '#a81a2a' : '#5a1a3a', 'shard', 1.1, () => f.impact(p, '#e0402e', 0.35, 0.3), 0.12));
+    }
   },
   DA_Yunara19: (f, c) => {
-    for (const s of [-1, 0, 1]) f.missile(c.from, c.to, '#8fe0ff', { size: 0.5, arc: 0.3, bend: s * 0.8, time: 0.17 });
-    f.ring(c.from, '#ffb3d8', 1.5, 0.4);
+    if (c.part === 'orb') {
+      // The extra orbs that follow every attack.
+      for (let i = 0; i < c.hits; i++) f.streak(c.from, c.to, '#ffb52e', { head: 'ball', headColor: '#ffc23a', size: 0.3, width: 0.18, time: 0.24 + i * 0.03, tail: 0.6, lift: 0.3, out: 0.9, outAngle: (i - (c.hits - 1) / 2) * 0.7, land: () => (i === 0 ? f.burst(c.to, '#ffc21a', 1.1) : undefined) });
+      return;
+    }
+    for (const s of [-1, 0, 1]) f.streak(c.from, c.to, '#ffb52e', { head: 'ball', headColor: '#ffc23a', size: 0.35, width: 0.22, time: 0.2, tail: 0.6, lift: 0.3, out: 0.9, outAngle: s, land: () => undefined });
+    f.after(0.2, () => f.burst(c.to, '#ffc21a', 1.7));
+    f.brush(c.from, '#ffb52e', 1.2, 0.5, 1, 0.5);
   },
-  DA_Ziggs19: (f, c) => f.missile(c.from, c.to, '#5a5f7a', { body: 'ball', size: 0.7, arc: 1.9, time: c.flight || 0.22, toY: 0.4, land: () => f.explosion(c.to, '#ff8be6', '#ffe14f', 2.3) }),
-  DA_Zoe19: (f, c) => f.missile(c.from, c.to, '#ffb3f0', { body: 'ball', size: 0.75, arc: 0.7, bend: c.part === 'bounce' ? 0 : 1.6, time: c.flight || 0.22, land: () => { f.explosion(c.to, '#ff8be6', '#e0fbff', 1.5); f.rise(c.to, '#ffe9a8', 'star', 4, 1); } }),
+  DA_Ziggs19: (f, c) => f.streak(c.from, c.to, '#e83af0', {
+    head: 'ball', headColor: '#120c18', size: 0.75, width: 0.5, time: c.flight || 0.22, tail: 0.5, lift: 2.2, toY: 0.4,
+    land: () => { f.bloom(c.to, '#ff4fc0', 2.3, 0.5); f.burst(c.to, '#ffd81a', 2, 0.35); f.scatter(c.to, 'star', '#ffe11f', 5, 2, 0.45, 0.5); f.quake(0.2); },
+  }),
+  DA_Zoe19: (f, c) => f.streak(c.from, c.to, '#5a9af5', {
+    // The beach ball drags a blue-white ribbon behind it.
+    head: 'ball', headColor: '#a86bf0', size: 0.85, width: 0.7, time: c.flight || 0.22, tail: 0.5, lift: c.part === 'bounce' ? 1 : 1.8, out: c.part === 'bounce' ? 0 : 1.6, outAngle: Math.PI * 0.8,
+    land: () => { f.burst(c.to, '#e8f4ff', 1.9); f.impact(c.to, '#5fb0ff', 1.4); f.scatter(c.to, 'star', '#c79bff', 4, 1.4, 0.4, 0.5); },
+  }),
   DA_Nidalee19: (f, c) => {
     if (c.part === 'flower') {
-      f.drop(c.to, '#ff8bd8', 'glow', 0.8, () => { f.ring(c.to, '#7bd88f', 1.6, 0.45); f.rise(c.to, '#ffb3d8', 'star', 5, 1); }, 0.12);
+      f.bloom(c.to, '#f08a3a', 1, 0.7);
+      f.rise(c.to, '#ffd08a', 'star', 5, 1);
       return;
     }
     if (c.part === 'spear') {
-      f.missile(c.from, c.to, '#9dffb0', { body: 'shard', size: 1.5, arc: 0.3, time: 0.14, land: () => f.explosion(c.to, '#7bd88f', '#f0fff0', 1.5) });
+      for (const s of [-1, 1]) {
+        const o = around({ x: 0, z: 0 }, 0.16 * s, face(c) + Math.PI / 2);
+        f.beam({ x: c.from.x + o.x, z: c.from.z + o.z }, { x: c.to.x + o.x, z: c.to.z + o.z }, '#2fc0f5', 0.18, 0.3);
+      }
+      f.brush(c.from, '#ff9a2e', 1.2, 0.35, 1, 0.8);
+      f.explosion(c.to, '#3fb8f5', '#e8fbff', 1.5);
       return;
     }
-    const r = face(c) + alternate(c) * 0.5;
-    for (const o of [-0.35, 0, 0.35]) f.slash({ x: c.to.x + Math.sin(r) * o, z: c.to.z + Math.cos(r) * o }, r, '#ffb347', 1.3, alternate(c) * 0.9, 0.2);
-    f.impact(c.to, '#ffcf8a', 0.9);
+    // Claw whips curl out in long red-orange arcs.
+    const r = face(c);
+    f.streak(c.from, c.to, '#f0552e', { headColor: '#ffc08a', size: 0.5, width: 0.45, time: 0.18, tail: 0.9, lift: 1.2, out: 1.5, outAngle: alternate(c) * 1.3 });
+    f.slash(c.to, r + alternate(c) * 0.5, '#ff7a2e', 1.4, alternate(c) * 0.9, 0.2);
+    f.impact(c.to, '#ffb35a', 0.9);
   },
   DA_Seraphine19_Indie: seraphine,
   SeraphineRisingStar: seraphine,
   SeraphineSuperstar: seraphine,
   DA_Sona19: (f, c) => {
-    f.wave(c.from, face(c), '#7fd0ff', 2.6, 9, 0.5);
-    f.impact(c.to, '#7fd0ff', 1.6);
-    f.rise(c.to, '#c9ecff', 'note', 3, 0.9);
+    // The whole board is washed by a blue sound wave threaded with wavy gold strings.
+    const r = face(c);
+    f.wave(c.from, r, '#3f7af0', 4.5, 10, 0.65);
+    f.wave(c.from, r, '#7fb8ff', 3.4, 9, 0.6);
+    for (let i = -2; i <= 2; i++) {
+      const s = around(c.from, i * 1.1, r + Math.PI / 2);
+      const w: Path = (k) => { const p = around(around(s, k * 11, r), Math.sin(k * 9 + i) * 0.5, r + Math.PI / 2); return [p.x, 1 + Math.cos(k * 7 + i) * 0.4, p.z]; };
+      f.ribbon(w, '#ffc83a', 0.22, 0.6, 0.5);
+    }
+    f.impact(c.to, '#7fb0ff', 1.6);
+    f.rise(c.to, '#ffd45a', 'note', 3, 0.9);
   },
   DA_BaronNashor19: (f, c) => {
-    f.pillar(c.to, '#a04dff', 1.1, 4.5, 0.6);
-    f.slam(c.to, '#c084fc', 2, '#8a6fb0');
+    // The orchestra bursts out of the floor in shafts of gold light.
+    f.spotlight(c.to, '#ffc23a', 0.7, 0.6);
+    f.brush(c.to, '#ffd83a', 2.2, 0.5, 0.7, 0.5);
+    f.burst(c.to, '#ffe04a', 2, 0.35);
+    f.rise(c.to, '#ffb0c8', 'note', 3, 1.1);
+    f.dust(c.to, '#7a5a8a', 4, 1.3, 0.7);
   },
 };

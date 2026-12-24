@@ -370,6 +370,11 @@ export function getKdaStarTotal(boardUnits: OwnedUnit[]): number {
   return total;
 }
 
+/** Team slots used by these units. Baron Nashor (One Monster Band) takes two. */
+export function countTeamSlots(units: Array<Pick<OwnedUnit, 'champId'>>): number {
+  return units.reduce((sum, u) => sum + (u.champId === 'DA_BaronNashor19' ? 2 : 1), 0);
+}
+
 export function computeActiveTraits(boardUnits: OwnedUnit[]): ActiveTrait[] {
   const uniqueByChamp = new Set<string>();
   const counts = new Map<TraitId, number>();

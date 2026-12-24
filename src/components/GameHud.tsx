@@ -110,9 +110,12 @@ export function GameHud({
   };
   const [traitFlash, setTraitFlash] = useState<{ id: string; name: string; count: number } | null>(null);
   const traitTierPrev = useRef<Record<string, number>>({});
+  const traitFlashTimer = useRef<number | undefined>(undefined);
 
   // Animate a banner + glow whenever a trait reaches a new active tier.
   useEffect(() => {
+    // While scouting, activeTraits belongs to the opponent: keep our own tiers and stay quiet.
+    if (hud.scoutingId) return;
     const prev = traitTierPrev.current;
     const next: Record<string, number> = {};
     const activateds: Array<{ id: string; name: string; count: number }> = [];
@@ -123,12 +126,14 @@ export function GameHud({
       }
     }
     traitTierPrev.current = next;
-    const activated = activateds[activateds.length - 1];
+    const activated = activateds[0]; // activeTraits is sorted strongest first
     if (!activated) return;
     setTraitFlash(activated);
-    const timer = window.setTimeout(() => setTraitFlash(null), 1900);
-    return () => window.clearTimeout(timer);
-  }, [hud.activeTraits]);
+    window.clearTimeout(traitFlashTimer.current);
+    traitFlashTimer.current = window.setTimeout(() => setTraitFlash(null), 1900);
+  }, [hud.activeTraits, hud.scoutingId]);
+
+  useEffect(() => () => window.clearTimeout(traitFlashTimer.current), []);
 
   useEffect(() => {
     if (!dragState) return;

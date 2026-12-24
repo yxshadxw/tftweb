@@ -46,6 +46,7 @@ import {
   calcRoundPlayerDamage,
   calcStreakBonus,
   computeActiveTraits,
+  countTeamSlots,
   computeUnitStats,
   equipItemOnUnit,
   findBestBoardSlot,
@@ -2597,12 +2598,13 @@ export class TftGameEngine {
       const occupant = this.units.find(
         (u) => u.uid !== uid && u.location === 'board' && u.col === dest.col && u.row === dest.row,
       );
-      const boardCount = this.units.filter((u) => u.location === 'board').length;
+      const boardCount = countTeamSlots(this.units.filter((u) => u.location === 'board'));
       const teamSizeBonus =
         this.augments.reduce((sum, a) => sum + (a.effects.teamSize ?? 0), 0) +
         this.units.reduce((sum, u) => sum + u.items.reduce((si, iid) => si + (ITEMS[iid]?.teamSize ?? 0), 0), 0);
       const boardCap = this.level + teamSizeBonus;
-      if (unit.location === 'bench' && !occupant && boardCount >= boardCap) {
+      const slotsAfter = boardCount + countTeamSlots([unit]) - (occupant ? countTeamSlots([occupant]) : 0);
+      if (unit.location === 'bench' && slotsAfter > boardCap) {
         this.showToast(`최대 배치 수(${boardCap}명)에 도달했습니다. XP 구매(F)로 확장하세요.`);
         this.pushScenePlanning();
         return;
@@ -3266,14 +3268,14 @@ export class TftGameEngine {
       const bench = this.units.filter((u) => u.location === 'bench');
       for (const u of bench) {
         if (this.isUnitLocked(u)) continue;
-        if (boardCount >= this.level) break;
+        if (boardCount + countTeamSlots([u]) > this.level) continue;
         const slot = findBestBoardSlot(this.units, u.champId);
         if (!slot) break;
         u.location = 'board';
         u.col = slot.col;
         u.row = slot.row;
         u.benchIndex = -1;
-        boardCount += 1;
+        boardCount += countTeamSlots([u]);
       }
     }
 
@@ -3331,7 +3333,11 @@ export class TftGameEngine {
           col: Math.max(0, Math.min(6, sourceUnit.col + (ci === 1 ? -1 : 1))),
           row: sourceUnit.row,
           benchIndex: -1,
-          items: [...sourceUnit.items],
+          // Clones copy completed, radiant and emblem items only.
+          items: sourceUnit.items.filter((iid) => {
+            const it = ITEMS[iid];
+            return Boolean(it) && !it.isComponent && !it.isConsumable && !it.isArtifact && !it.isSupport && !it.isUnique;
+          }),
         };
         const cloneTraits = rakan.team === 'player' ? pTraits : eTraits;
         const cloneAugs = rakan.team === 'player' ? this.augments : [];
@@ -3429,7 +3435,7 @@ export class TftGameEngine {
     this.emitHud(true);
   }
 
-  /** Set 19 unique-trait combat start effects: Tango, TF passive, Gwen mist, Janna tornado, Rakan clones. */
+  /** Set 19 unique-trait combat start effects: Tango, TF passive, Gwen mist, Janna tornado. */
   private setupSpecialCombatStart(): void {
     for (const team of ['player', 'enemy'] as const) {
       const tf = this.combatActors.find((a) => a.team === team && a.champId === 'DA_TwistedFate19');
@@ -3471,45 +3477,6 @@ export class TftGameEngine {
         .sort((a, b) => worldDistance(janna.x, janna.z, a.x, a.z) - worldDistance(janna.x, janna.z, b.x, b.z))
         .slice(0, 3);
       for (const f of foes) this.applyStun(null, f, dur);
-    }
-    // Rakan (Boy Band): enters with 2 clones (50% HP, 30% damage, copies completed/radiant/emblem items).
-    const rakanActors = this.combatActors.filter(
-      (a) => a.champId === 'DA_Rakan19' && !a.uid.startsWith('rakanclone_'),
-    );
-    for (const rakan of rakanActors) {
-      for (let i = 0; i < 2; i++) {
-        const itemsCopy = rakan.items.filter((iid) => {
-          const it = ITEMS[iid];
-          return Boolean(it) && !it.isComponent && !it.isConsumable && !it.isArtifact && !it.isSupport && !it.isUnique;
-        });
-        const cloneUnit: OwnedUnit = {
-          uid: `rakanclone_${rakan.uid}_${i}`,
-          champId: 'DA_Rakan19',
-          star: rakan.star,
-          location: 'board',
-          col: Math.max(0, Math.min(6, rakan.col + (i === 0 ? 1 : -1))),
-          row: Math.max(0, Math.min(7, rakan.row + (rakan.team === 'player' ? 1 : -1))),
-          benchIndex: -1,
-          items: itemsCopy,
-        };
-        const boardForStats =
-          rakan.team === 'player' ? this.units.filter((u) => u.location === 'board') : this.currentEnemyUnits;
-        const teamTraits = rakan.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
-        const clone = this.spawnCombatActor(
-          cloneUnit,
-          rakan.team,
-          teamTraits,
-          rakan.team === 'player' ? this.augments : [],
-          boardForStats,
-          rakan.team === 'player' ? this.level : Math.max(1, (ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1) + 1),
-          this.playerHp,
-        );
-        clone.maxHp = Math.max(1, Math.round(clone.maxHp * 0.5));
-        clone.hp = clone.maxHp;
-        clone.baseMaxHp = clone.maxHp;
-        clone.outgoingScale = 0.3;
-        this.combatActors.push(clone);
-      }
     }
   }
 
@@ -8112,7 +8079,7 @@ export class TftGameEngine {
       level: this.level,
       xp: this.xp,
       xpNeeded: this.level >= 10 ? 999 : Math.max(1, (XP_TO_NEXT[this.level] ?? 999) - this.xpDiscount()),
-      boardCount: boardUnits.length,
+      boardCount: countTeamSlots(boardUnits),
       boardCap: this.level + teamSizeBonus,
       benchCount: this.units.filter((u) => u.location === 'bench').length,
       shopOdds: getShopOddsForLevel(this.level),

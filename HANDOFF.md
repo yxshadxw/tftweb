@@ -1,3 +1,55 @@
+# 로컬 세션 인계 — 스킬 모션·연타·이펙트 (2026-12-24, 최신)
+
+> 새 세션은 이 절부터 읽으세요. 아래 `HANDOFF.md — TFT 3D Arena` 이후는 이전 세션의 기록입니다.
+
+## 바로 시작
+- 브랜치: `claude/jolly-lamport-87eoz8` (`master`에 아직 병합 안 됨, PR 없음, 라이브 사이트에 배포 안 됨)
+- 로컬 폴더에 커밋하지 않은 작업이 있으면 **먼저 커밋하거나 백업**한 뒤 브랜치를 바꾸세요. 새 폴더에 받는 편이 안전합니다.
+```
+git clone -b claude/jolly-lamport-87eoz8 https://github.com/yxshadxw/tftweb.git
+cd tftweb
+npm install --legacy-peer-deps
+npm run dev
+```
+- `http://localhost:3000` 접속. 테스트용으로 `/?autostart=1&debug=1`을 쓰면 `window.__tft.engine` / `.scene`을 콘솔에서 다룰 수 있습니다.
+
+## 사용자 요청과 목표
+"스킬 모션 TFT와 똑같이 만들어" → "다 해"(연타 피해 나누기 + 스킬 이펙트 맞추기). 세 가지 모두 구현·푸시됨. 다음 단계는 사용자가 직접 플레이해 보고 다른 점을 알려 주면 그 챔피언부터 고치는 것.
+
+## 구조
+| 하고 싶은 일 | 고칠 곳 |
+| --- | --- |
+| 스킬에 쓰는 클립, 타격 시점, 고정 시간 | `tools/castmotion/spec.ts` 수정 → `npx tsx tools/castmotion/generate.ts` (`src/game/castSequenceData.ts`는 자동 생성이라 직접 수정 금지) |
+| 타수, 간격, 피해 | `src/game/engine.ts`의 `castSpell` 챔피언별 분기. `seq(횟수, 초, 타격함수, { start, channel })`, `strikeFocus`, `hurt`, `hurtAll`, `fx` |
+| 이펙트 모양과 색 | `src/game/skillFx.ts`의 `LOOKS[champId]` |
+
+- `seq`로 미룬 타격은 `pendingHits`에 쌓이고 `tickPendingHits`가 처리합니다. `channel: true`는 기절하면 끊기고, 나머지(구역·투사체)는 유지됩니다. 시전자가 죽으면 모두 끝납니다.
+- 지속 피해의 2틱째부터는 `dotTick`으로 마나·중첩 아이템을 다시 올리지 않습니다.
+- 스킬 회복(잭스, 총검)은 `healFromSpellDamage`가 타격마다 계산합니다.
+- 피해 숫자는 `applyDamage`가 0.1초 단위로 모아 `kind: 'number'` 이벤트로 보냅니다.
+- `fx(..., { part })`의 `part`가 이펙트의 단계(`slam`, `zone` 등)를 고릅니다.
+- `skillFx.ts`는 일반 블렌딩을 씁니다. 가산 블렌딩은 밝은 바닥에서 모두 흰색이 됩니다.
+
+## 검증 방법
+```
+npm run lint
+npx tsx tools/castmotion/check.ts
+npm run build
+```
+- `check.ts`: 96명 시전 타이밍, 연타 분산, 기절·사망 중단. 마지막 결과 `champions=96 casts=960 fails=0`.
+- `parity.mts <다른 체크아웃>`: 시전당 총 피해·회복 비교. 연타 분할 전(`72e60b9`)과 `cases=960 diffs=0`.
+- `fxshots.mjs Ahri Yasuo:3`: 실제 게임에서 이펙트 캡처(사용법은 파일 첫머리, Playwright 별도 설치).
+- `/tools/castmotion/preview.html?m=yasuo_truedamage2`: 모션을 프레임별로 보기(개발 서버).
+- `dist/`, `dist-server/`는 git에 포함됩니다. 소스를 바꾸면 빌드 결과도 함께 커밋하세요.
+
+## 확인하지 못한 것과 알려진 차이
+- 실제 TFT 영상과의 비교, 멀티플레이, 모바일, 저사양 기기 성능은 미검증.
+- 원본 이펙트 파일은 구할 수 없어 스킬 설명을 바탕으로 직접 만든 것입니다.
+- 총 피해는 그대로지만 늦게 들어가는 스킬은 약해질 수 있음: 잔나 돌풍(45초, 전투는 기본 32초), 레나타(15초).
+- 엘리스·가렌·럭스·니코·케넨·쉬바나는 공격 클립, 요릭은 특성 발동 클립을 사용. 렐은 두 스킬의 모션이 같음.
+
+---
+
 # HANDOFF.md — TFT 3D Arena (Set 19: 프리즘 투어) 인수인계서
 
 작성일: 2026-12-24

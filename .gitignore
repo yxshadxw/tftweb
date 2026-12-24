@@ -7,3 +7,5 @@ node_modules/
 .video-upload-token
 .ref-frames/
 tft-3d-arena-server.zip
+
+castmotion-shots/

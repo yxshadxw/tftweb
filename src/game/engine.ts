@@ -112,7 +112,13 @@ export interface MultiplayerEngineHooks {
   now?: () => number;
 }
 
+type HeroId = 'Annie' | 'Elise' | 'Kennen' | 'Lillia' | 'Olaf' | 'Renekton' | 'Sett';
+
 interface SimCombatActor {
+  /** Set when a hero augment has turned this champion into its hero form. */
+  hero?: HeroId;
+  /** Hero Renekton sunbathes (and does nothing) until an ally is in danger. */
+  heroWaiting?: boolean;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';
@@ -485,6 +491,7 @@ export class TftGameEngine {
   private heartHp = 0;
   private heartsAligned = 0;
   private gatheringHp = 0;
+  private kennenStacks = 0;
   /** Shops rolled per unlocked champion while the player owns no copy. */
   private ignoredUnlockRolls = new Map<string, number>();
   private hyperpopDamageBank = 0;
@@ -1656,6 +1663,7 @@ export class TftGameEngine {
     this.heartHp = 0;
     this.heartsAligned = 0;
     this.gatheringHp = 0;
+    this.kennenStacks = 0;
     this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
@@ -1795,6 +1803,7 @@ export class TftGameEngine {
     this.heartHp = 0;
     this.heartsAligned = 0;
     this.gatheringHp = 0;
+    this.kennenStacks = 0;
     this.ignoredUnlockRolls.clear();
     this.bitScore = 0;
     this.bitTierIndex = 0;
@@ -3598,6 +3607,7 @@ export class TftGameEngine {
       for (const a of this.combatActors) if (a.team === 'player' && a.row >= 7) a.hp = Math.round(a.maxHp * 0.8);
     }
     this.applyGrowthBonuses();
+    this.applyHeroForms();
     const beachCosts = new Set(
       pBoard.filter((u) => this.instruments.player.some((spot) => hexDistance(spot, u) <= 1)).map((u) => CHAMPIONS[u.champId]?.cost),
     );
@@ -4122,7 +4132,7 @@ export class TftGameEngine {
     let extraRange = 0;
     if (item('DA_Artifact_Fishbones')) extraRange += 2;
     if (item('DA_Artifact_RapidFireCannon')) extraRange += 1 + a.rfcStacks;
-    a.rangeWorld = Math.max(1.85, (defRange + extraRange) * 2.05);
+    a.rangeWorld = Math.max(1.85, ((a.hero === 'Olaf' ? 4 : defRange) + extraRange) * 2.05);
   }
 
   private refreshAllActors(): void {
@@ -4741,7 +4751,7 @@ export class TftGameEngine {
 
     for (const actor of this.combatActors) {
       if (!actor.alive) continue;
-      if (actor.stunTimer > 0) continue;
+      if (actor.stunTimer > 0 || actor.heroWaiting) continue;
       if (actor.castLockTimer > 0) {
         // Held in the real cast animation: no moving or auto-attacking until it finishes.
         actor.castLockTimer = Math.max(0, actor.castLockTimer - dt);
@@ -5376,6 +5386,15 @@ export class TftGameEngine {
         else this.pendingHits.push({ caster, remaining: delay, channel: Boolean(opts.channel), run: () => hit(i) });
       }
     };
+
+    if (caster.hero) {
+      this.showSpellNumbers = true;
+      const dealt = this.castHeroSkill(caster, target, foes);
+      this.showSpellNumbers = false;
+      caster.lastSpellDamage = dealt;
+      this.healFromSpellDamage(caster, dealt);
+      return;
+    }
 
     let targets: SimCombatActor[];
     if (isTwistedFate || isBespokeSpell) {
@@ -6726,6 +6745,7 @@ export class TftGameEngine {
     if (dead.team === 'player' && dead.items.length === 0 && this.hasAugment('DA_GoodForSomethingI') && Math.random() < 0.45) {
       this.gold += 1;
     }
+    if (killer?.hero === 'Kennen') this.kennenStacks += 1;
     if (killer?.team === 'player' && dead.team === 'enemy') {
       if (this.hasAugment('DA_Pilfer') && !this.pilferId && STANDARD_CHAMPION_IDS.includes(dead.champId)) this.pilferId = dead.champId;
       if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === 'DA_InfernalIdol19')) this.rockTakedowns += 1;
@@ -7884,6 +7904,12 @@ export class TftGameEngine {
       case 'DA_LuckyGlovesPlus':
         this.delayedItemGrants.push({ combatsLeft: 4, items: ['DA_Component_SparringGloves'], label: aug.name });
         break;
+      case 'DA_Annie19_HeroAugment':
+        if (!this.unlockedSet19Champs.has('DA_Tibbers19')) {
+          this.unlockedSet19Champs.add('DA_Tibbers19');
+          this.pendingUnlocks.push('DA_Tibbers19');
+        }
+        break;
       case 'DA_PandorasBox':
       case 'DA_Recombobulator':
         this.upgradeBoardChampions();
@@ -8044,6 +8070,160 @@ export class TftGameEngine {
     }
   }
 
+  /** Hero augments: the strongest copy of the champion (stars, then items) takes a new role. */
+  private applyHeroForms(): void {
+    const strongest = (champId: string): SimCombatActor | undefined =>
+      this.combatActors
+        .filter((a) => a.team === 'player' && a.champId === champId)
+        .sort((a, b) => b.star - a.star || b.items.length - a.items.length || b.maxHp - a.maxHp)[0];
+    const tough = (a: SimCombatActor, pct: number) => {
+      const hp = Math.round(a.maxHp * pct);
+      a.maxHp += hp;
+      a.hp += hp;
+    };
+    for (const hero of ['Annie', 'Elise', 'Kennen', 'Lillia', 'Olaf', 'Renekton', 'Sett'] as const) {
+      if (!this.hasAugment(`DA_${hero}19_HeroAugment`)) continue;
+      const a = strongest(`DA_${hero}19`);
+      if (!a) continue;
+      a.hero = hero;
+      if (hero === 'Annie') {
+        const tibbers = strongest('DA_Tibbers19');
+        a.apPct += 0.3;
+        if (tibbers) {
+          tough(tibbers, 0.3);
+          a.untargetableTimer = 999;
+        }
+      } else if (hero === 'Elise' || hero === 'Kennen') {
+        a.apPct += 0.25;
+        a.critChance += 0.15;
+        tough(a, 0.15);
+      } else if (hero === 'Lillia') {
+        tough(a, 0.3);
+        a.baseLifesteal += 0.15;
+      } else if (hero === 'Olaf') {
+        a.adPct += 0.25;
+        this.refreshActorDerived(a);
+        a.rangeWorld = 4 * 2.05;
+      } else if (hero === 'Renekton') {
+        a.adPct += 0.4;
+        tough(a, 0.25);
+        if (this.combatActors.some((o) => o.team === 'player' && o.uid !== a.uid)) {
+          a.heroWaiting = true;
+          a.untargetableTimer = 999;
+        }
+      } else {
+        a.adPct += 0.25;
+        tough(a, 0.2);
+      }
+    }
+  }
+
+  private dashNextTo(caster: SimCombatActor, target: SimCombatActor, color: string): void {
+    const dx = target.x - caster.x;
+    const dz = target.z - caster.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const fromX = caster.x;
+    const fromZ = caster.z;
+    caster.x = Math.max(-6.4, Math.min(6.4, target.x + (dx / len) * 0.9));
+    caster.z = Math.max(-6.2, Math.min(6.2, target.z + (dz / len) * 0.9));
+    caster.facing = Math.atan2(target.x - caster.x, target.z - caster.z);
+    this.lockedTargetUid.set(caster.uid, target.uid);
+    this.bridge?.onVfx({ kind: 'spell', fromX, fromZ, toX: caster.x, toZ: caster.z, color, spellKind: 'shadow_strike' });
+  }
+
+  /** The hero-form skills. Numbers are approximations of the augment text. */
+  private castHeroSkill(caster: SimCombatActor, target: SimCombatActor, foes: SimCombatActor[]): number {
+    const i = Math.max(0, Math.min(2, caster.star - 1));
+    const ap = caster.ap / 100;
+    const living = () => foes.filter((f) => f.alive);
+    const weakest = () => living().sort((a, b) => a.hp - b.hp)[0];
+    const hit = (f: SimCombatActor, amount: number, type: 'physical' | 'magic' | 'true', color: string): number => {
+      this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: f.x, toZ: f.z, color });
+      return this.applyDamage(caster, f, Math.max(1, Math.round(amount)), type, { isSkill: true });
+    };
+    const near = (p: SimCombatActor, radius: number) => living().filter((f) => worldDistance(p.x, p.z, f.x, f.z) <= radius);
+    let total = 0;
+    switch (caster.hero) {
+      case 'Annie':
+        for (const f of near(target, 2.6)) total += hit(f, [260, 390, 620][i] * ap, 'magic', '#ff6b3d');
+        break;
+      case 'Elise':
+        for (let bite = 0; bite < 3; bite++) {
+          const f = weakest();
+          if (!f) break;
+          this.dashNextTo(caster, f, '#b46bff');
+          total += hit(f, [240, 360, 560][i] * ap, 'magic', '#b46bff');
+          if (f.alive) break;
+        }
+        break;
+      case 'Kennen': {
+        const f = weakest() ?? target;
+        this.dashNextTo(caster, f, '#8be9ff');
+        for (const foe of near(f, 1.8)) total += hit(foe, [180, 270, 430][i] * ap, 'magic', '#8be9ff');
+        if (f.alive && this.kennenStacks > 0) total += hit(f, this.kennenStacks * 15, 'true', '#ffffff');
+        break;
+      }
+      case 'Lillia': {
+        const far = living().sort((a, b) => worldDistance(caster.x, caster.z, b.x, b.z) - worldDistance(caster.x, caster.z, a.x, a.z))[0] ?? target;
+        const passed = living().filter((f) => {
+          const dx = far.x - caster.x;
+          const dz = far.z - caster.z;
+          const len2 = dx * dx + dz * dz || 1;
+          const t = Math.max(0, Math.min(1, ((f.x - caster.x) * dx + (f.z - caster.z) * dz) / len2));
+          return Math.hypot(f.x - (caster.x + dx * t), f.z - (caster.z + dz * t)) <= 1.4;
+        });
+        this.dashNextTo(caster, far, '#d96bff');
+        for (const f of passed) total += hit(f, [180, 270, 430][i] * ap, 'magic', '#d96bff');
+        break;
+      }
+      case 'Olaf':
+        total += hit(target, caster.ad * 2 * (1 + 0.3 * (caster.spellCastCount - 1)), 'physical', '#ff6036');
+        break;
+      case 'Renekton':
+        for (const f of near(caster, 2.4)) total += hit(f, caster.ad * 1.8, 'physical', '#36f0e1');
+        this.healActor(caster, caster, caster.maxHp * 0.1, false);
+        break;
+      case 'Sett': {
+        total += hit(target, caster.ad * 3, 'physical', '#ff5f87');
+        if (target.alive && target.hp <= target.maxHp * 0.25) total += hit(target, target.hp + target.shield + 9999, 'true', '#ffd36b');
+        if (!target.alive) this.bridge?.onVfx({ kind: 'spell', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b', text: '처형!' });
+        break;
+      }
+    }
+    return total;
+  }
+
+  private tickHeroForms(dt: number): void {
+    for (const a of this.combatActors) {
+      if (!a.alive || !a.hero) continue;
+      if (a.hero === 'Annie' && a.untargetableTimer > 100) {
+        const mount = this.combatActors.find((o) => o.alive && o.team === a.team && o.champId === 'DA_Tibbers19');
+        if (mount) {
+          a.x = mount.x;
+          a.z = mount.z;
+        } else a.untargetableTimer = 0;
+      } else if (a.hero === 'Lillia' && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) {
+        const power = (12 + 3 * Math.floor(this.combatElapsed)) * (a.ap / 100) * (a.star >= 3 ? 2.2 : a.star === 2 ? 1.5 : 1);
+        for (const f of this.combatActors) {
+          if (f.alive && f.team !== a.team && worldDistance(a.x, a.z, f.x, f.z) <= 2.4) this.applyDamage(a, f, power, 'magic', { isSkill: true, dotTick: true });
+        }
+      } else if (a.hero === 'Renekton' && a.heroWaiting) {
+        const allies = this.combatActors.filter((o) => o.alive && o.team === a.team && o.uid !== a.uid);
+        const inDanger = allies.find((o) => o.hp <= o.maxHp * 0.6);
+        if (!inDanger && allies.length > 0 && this.combatElapsed < 12) continue;
+        a.heroWaiting = false;
+        a.untargetableTimer = 0;
+        a.baseAs *= 1.3;
+        const foes = this.combatActors.filter((o) => o.alive && o.team !== a.team);
+        const at = inDanger ?? a;
+        const threat = foes.sort((x, y) => worldDistance(at.x, at.z, x.x, x.z) - worldDistance(at.x, at.z, y.x, y.z))[0];
+        if (!threat) continue;
+        this.dashNextTo(a, threat, '#36f0e1');
+        for (const f of foes) if (worldDistance(a.x, a.z, f.x, f.z) <= 2.2) this.applyStun(a, f, 1);
+      }
+    }
+  }
+
   /** Income and delayed rewards that arrive at the start of a round. */
   private applyRoundStartEconomy(entry: RoundScheduleEntry): void {
     const pay = (gold: number, label: string) => {
@@ -8128,6 +8308,7 @@ export class TftGameEngine {
 
   /** Timed combat effects from augments (player team only). */
   private tickAugmentTimers(dt: number): void {
+    this.tickHeroForms(dt);
     const crossed = (at: number) => this.combatElapsed >= at && this.combatElapsed - dt < at;
     const allies = this.combatActors.filter((a) => a.alive && a.team === 'player');
     if (crossed(12)) {

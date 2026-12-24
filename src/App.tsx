@@ -144,6 +144,7 @@ export default function App() {
       overlay,
       {
         onSelectUnit: (uid) => engine.selectUnit(uid),
+        onHoverUnit: (uid) => engine.hoverUnit(uid),
         onMoveUnit: (uid, dest) => engine.moveUnit(uid, dest),
         onSellUnit: (uid) => engine.sellUnitByUid(uid),
         onDragStateChange: (uid, overSellZone) => {

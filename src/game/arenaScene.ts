@@ -44,6 +44,7 @@ import {
 
 export interface SceneCallbacks {
   onSelectUnit: (uid: string | null) => void;
+  onHoverUnit?: (uid: string | null) => void;
   onMoveUnit: (uid: string, dest: { location: 'board'; col: number; row: number } | { location: 'bench'; benchIndex: number }) => void;
   onSellUnit?: (uid: string) => void;
   onDragStateChange?: (uid: string | null, overSellZone: boolean) => void;
@@ -2747,6 +2748,10 @@ export class TftArenaScene {
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     if (!this.dragUid) {
       if (this.hoverHexMesh.visible) this.hoverHexMesh.visible = false;
+      // TFT hotkeys (E sell, W bench) act on the unit under the cursor.
+      if (e.pointerType === 'mouse') {
+        this.callbacks.onHoverUnit?.(e.target === this.renderer.domElement ? this.getUnitAtScreenPoint(e.clientX, e.clientY) : null);
+      }
       return;
     }
     const entry = this.unitVisuals.get(this.dragUid);

@@ -205,7 +205,7 @@ export const ShopDock = memo(function ShopDock({
 
           <div className="flex items-center gap-1.5 justify-center">
             <div
-              className="shop-gold-crest -mt-3 h-9 min-w-[78px] sm:min-w-[92px] px-4 flex items-center justify-center gap-1.5"
+              className="shop-gold-crest relative -mt-3 h-9 min-w-[78px] sm:min-w-[92px] px-4 flex items-center justify-center gap-1.5"
               title={incomeTitle}
             >
               <CoinIcon className="w-4 h-4 shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
@@ -227,6 +227,12 @@ export const ShopDock = memo(function ShopDock({
               {hud.interest === 0 && (
                 <span data-testid="interest-value" className="sr-only">+{hud.interest}</span>
               )}
+              {/* One pip per interest gold (10G each, up to 5). */}
+              <span className="absolute left-1/2 -translate-x-1/2 bottom-[3px] flex gap-[3px]" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span key={n} className={`w-[5px] h-[3px] rounded-full ${hud.interest >= n ? 'bg-[#ffd452]' : 'bg-white/15'}`} />
+                ))}
+              </span>
             </div>
 
             <div

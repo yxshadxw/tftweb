@@ -2363,6 +2363,19 @@ export class TftGameEngine {
     this.emitHud(true);
   }
 
+  /** Unit under the mouse; hotkeys prefer it over the clicked selection, as in TFT. */
+  private hoveredUnitUid: string | null = null;
+
+  public hoverUnit(uid: string | null): void {
+    this.hoveredUnitUid = uid;
+  }
+
+  private hotkeyUnit(): OwnedUnit | undefined {
+    return (
+      this.units.find((u) => u.uid === this.hoveredUnitUid) ?? this.units.find((u) => u.uid === this.selectedUnitUid)
+    );
+  }
+
   public selectUnit(uid: string | null): void {
     this.selectedUnitUid = uid;
     this.bridge?.onSelection(uid, this.selectedItemIndex !== null);
@@ -2750,8 +2763,8 @@ export class TftGameEngine {
   }
 
   public toggleSelectedUnitLocation(): void {
-    if (!this.selectedUnitUid || this.phase !== 'planning') return;
-    const unit = this.units.find((u) => u.uid === this.selectedUnitUid);
+    if (this.phase !== 'planning') return;
+    const unit = this.hotkeyUnit();
     if (!unit) return;
     if (unit.location === 'board') {
       const b = findEmptyBenchSlot(this.units);
@@ -2806,8 +2819,8 @@ export class TftGameEngine {
   }
 
   public sellSelectedUnit(): void {
-    if (!this.selectedUnitUid) return;
-    this.sellUnitByUid(this.selectedUnitUid);
+    const unit = this.hotkeyUnit();
+    if (unit) this.sellUnitByUid(unit.uid);
   }
 
   public pickupOrb(orbId: string): void {

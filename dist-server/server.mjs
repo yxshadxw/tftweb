@@ -2493,7 +2493,29 @@ var PARSED_EFFECT_FIXES = {
   DA_SpeedyDoubleKill: { gold: 0 },
   DA_InfinityProtection: { grantItems: [] },
   DA_Swiftstriker19_DeathByAThousandCuts: { gold: 0, completedItems: 0 },
-  DA_MaxBuild: { grantItems: [] }
+  DA_MaxBuild: { grantItems: [] },
+  DA_BlindBoxPlus: { gold: -8 },
+  DA_BlindBoxPlusPlus: { gold: -14 },
+  DA_BlindBoxIIPlus: { gold: -12 },
+  DA_Expedition: { gold: 0 },
+  DA_ItsMeBaby: { gold: 0 },
+  DA_Augment19_Manager_ManagementTrack: { gold: 0, grantItems: [{ itemId: "DA_Manager19_Emblem", count: 1 }] },
+  DA_Augment19_Manager_ManagementTrackPlus: { gold: 0, grantItems: [{ itemId: "DA_Manager19_Emblem", count: 1 }] },
+  DA_TrueDamage19_PainIntoPassion: { gold: 0 },
+  DA_19_PyramidScheme: { gold: 0 },
+  DA_BundleOShroomsGold: { xp: 0, freeRolls: 0 },
+  DA_BundleOShroomsSilver: { xp: 0, freeRolls: 0 },
+  DA_ComponentBuffet: { components: 1 },
+  DA_SoloLeveling: { xp: 0, components: 0 },
+  DA_Staffsmith: { completedItems: 0, grantItems: [] },
+  DA_StaffSmith1: { completedItems: 0, grantItems: [] },
+  DA_Swordsmith: { completedItems: 0, grantItems: [] },
+  DA_SwordSmith1: { completedItems: 0, grantItems: [] },
+  DA_TacticiansKitchen: { grantItems: [] },
+  DA_WovenMagic: { components: 1 },
+  DA_TimeSkip: { xp: 0 },
+  DA_Pinata: { gold: 0, grantItems: [] },
+  DA_ArmorStand: { grantItems: [] }
 };
 var PARSED_AUGMENTS = SET19_RAW.augments.map((raw) => {
   const tier = raw.tier === "prismatic" ? "prismatic" : raw.tier === "gold" ? "gold" : "silver";

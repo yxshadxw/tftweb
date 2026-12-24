@@ -307,6 +307,12 @@ export interface CombatUnitSnapshot {
   maxMana: number;
   alive: boolean;
   items: ItemId[];
+  /** Hero-augment staging: rider height, size, sunbathing pose and being punched off the board. */
+  lift?: number;
+  sizeMul?: number;
+  lying?: boolean;
+  hero?: boolean;
+  launched?: boolean;
   ad?: number;
   ap?: number;
   armor?: number;

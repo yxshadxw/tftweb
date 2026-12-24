@@ -13,6 +13,9 @@ export const DELAYED_ITEM_AUGMENTS: Record<string, { combats: number; items: str
   DA_BandOfThievesII: { combats: 5, items: ['DA_ThiefsGloves'] },
   DA_BandOfThievesIIPlus: { combats: 5, items: ['DA_ThiefsGloves'] },
   DA_BandOfThievesIIPlusPlus: { combats: 3, items: ['DA_ThiefsGloves'] },
+  DA_TankApprentice: { combats: 3, items: ['DA_Component_NegatronCloak'] },
+  DA_TeamBuilding: { combats: 5, items: ['DA_Consumable_LesserDuplicator'] },
+  DA_SpreadingRoots: { combats: 3, items: ['emblem'] },
   DA_SalvageBin: { combats: 8, items: ['component'] },
   DA_SalvageBinPlus: { combats: 4, items: ['component'] },
 };
@@ -71,6 +74,30 @@ export function augmentStatBonus(
       const count = new Set(boardUnits.filter((u) => unlockable.has(u.champId)).map((u) => u.champId)).size;
       return { flatHp: 40 * count, asPct: 0.03 * count };
     }
+    case 'DA_Augment19_Heartsteel_SmallSquad':
+    case 'DA_Augment19_Heartsteel_BigSolo': {
+      if (!CHAMPIONS[unit.champId]?.traits.includes('HEARTSTEEL')) return {};
+      const small = new Set(boardUnits.filter((u) => CHAMPIONS[u.champId]?.traits.includes('HEARTSTEEL')).map((u) => u.champId)).size <= 3;
+      if (augmentId.endsWith('SmallSquad')) return small ? { flatHp: 150, adPct: 0.14, apPct: 0.14 } : {};
+      return { flatHp: 200, adPct: 0.15, apPct: 0.15 };
+    }
+    case 'DA_Jazz19_DigOnThis':
+      return CHAMPIONS[unit.champId]?.traits.includes('재즈') ? { hpPct: 0.22, dmgAmp: 0.11 } : {};
+    case 'DA_PrecisionandGrace':
+      return { asPct: 0.2 };
+    case 'DA_FighterFlight':
+      return (CHAMPIONS[unit.champId]?.range ?? 9) <= 1 ? { asPct: 0.1 } : {};
+    case 'DA_FighterFlightII':
+      return (CHAMPIONS[unit.champId]?.range ?? 9) <= 1 ? { asPct: 0.18 } : {};
+    case 'DA_ItsMeBaby':
+      return unit.row === 7 && unit.col === 6 ? { dmgAmp: 0.15, asPct: 0.15 } : {};
+    case 'DA_URF':
+      return unit.items.some((i) => i === 'DA_Component_Spatula' || i === 'DA_Component_FryingPan') ? { asPct: 0.2, manaRegen: 3 } : {};
+    case 'DA_Augment19_Manager_StakeholderMeeting':
+    case 'DA_Augment19_Manager_StakeholderMeetingLate':
+      return CHAMPIONS[unit.champId]?.traits.includes('매니저') ? { hpPct: 0.1, adPct: 0.03, apPct: 0.03 } : {};
+    case 'DA_TheGoldenDragon':
+      return unit.items.includes('DA_Artifact_MogulsMail') ? { flatHp: 600, durability: 0.15 } : {};
     case 'DA_SoloPlate':
       return unit.items.some((i) => i.startsWith('DA_GargoyleStoneplate')) && !boardUnits.some((u) => u.uid !== unit.uid && u.row === unit.row)
         ? { hpPct: 0.17 }

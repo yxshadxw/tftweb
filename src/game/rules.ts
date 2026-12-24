@@ -325,7 +325,7 @@ export interface MergeResult {
   overflowItems: ItemId[];
 }
 
-export function resolveAutoMerges(initialUnits: OwnedUnit[]): MergeResult {
+export function resolveAutoMerges(initialUnits: OwnedUnit[], maxStar = 4): MergeResult {
   let units = initialUnits.map((u) => ({ ...u, items: [...u.items] }));
   const merged: MergeResult['merged'] = [];
   const overflowItems: ItemId[] = [];
@@ -335,7 +335,7 @@ export function resolveAutoMerges(initialUnits: OwnedUnit[]): MergeResult {
     didMerge = false;
     const byKey = new Map<string, OwnedUnit[]>();
     for (const u of units) {
-      if (u.star >= 4) continue;
+      if (u.star >= maxStar) continue;
       const key = `${u.champId}:${u.star}`;
       const list = byKey.get(key) ?? [];
       list.push(u);

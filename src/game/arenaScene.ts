@@ -176,6 +176,11 @@ void main() {
 `;
 
 interface UnitVisualEntry {
+  lift?: number;
+  sizeMul?: number;
+  lying?: boolean;
+  launchT?: number;
+  heroRing?: THREE.Mesh;
   uid: string;
   champId: string;
   star: 1 | 2 | 3 | 4;
@@ -1590,6 +1595,17 @@ export class TftArenaScene {
         existing.rig.root.visible = true;
         existing.rig.root.rotation.x = 0;
         existing.rig.root.rotation.z = 0;
+        // Clear any hero-augment staging from the fight.
+        existing.lift = 0;
+        existing.sizeMul = 1;
+        existing.lying = false;
+        existing.launchT = undefined;
+        if (existing.heroRing) {
+          existing.rig.root.remove(existing.heroRing);
+          existing.heroRing.geometry.dispose();
+          (existing.heroRing.material as THREE.Material).dispose();
+          existing.heroRing = undefined;
+        }
         this.updateDomItems(existing, u.items);
         this.updateDomStacks(existing, undefined);
         // Do not snap position here: animateScene glides to targetX/targetZ smoothly.
@@ -1712,6 +1728,20 @@ export class TftArenaScene {
       entry.mana = u.mana;
       entry.maxMana = u.maxMana;
       entry.alive = u.alive;
+      entry.lift = u.lift ?? 0;
+      entry.sizeMul = u.sizeMul ?? 1;
+      entry.lying = u.lying;
+      if (u.launched && entry.launchT === undefined) entry.launchT = 0;
+      if (u.hero && !entry.heroRing) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.72, 0.9, 32),
+          new THREE.MeshBasicMaterial({ color: 0xffd452, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.03;
+        entry.rig.root.add(ring);
+        entry.heroRing = ring;
+      }
       if (u.shield > 0.5) this.ensureShieldMesh(entry);
       this.updateDomItems(entry, u.items);
       this.updateDomStacks(entry, u.dynamicStacks);
@@ -3278,7 +3308,8 @@ export class TftArenaScene {
       } else if (this.dragUid !== u.uid) {
         u.rig.root.position.x = THREE.MathUtils.lerp(u.rig.root.position.x, u.targetX, damp);
         u.rig.root.position.z = THREE.MathUtils.lerp(u.rig.root.position.z, u.targetZ, damp);
-        u.rig.root.position.y = THREE.MathUtils.lerp(u.rig.root.position.y, 0.08, damp);
+        u.rig.root.position.y = THREE.MathUtils.lerp(u.rig.root.position.y, 0.08 + (u.lift ?? 0) + (u.lying ? 0.25 : 0), damp);
+        u.rig.root.rotation.x = u.alive ? THREE.MathUtils.lerp(u.rig.root.rotation.x, u.lying ? -Math.PI * 0.45 : 0, damp) : u.rig.root.rotation.x;
         // Smooth shortest-angle yaw interpolation
         let diff = u.targetFacing - u.rig.root.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -3293,6 +3324,14 @@ export class TftArenaScene {
 
       if (!u.alive) {
         if (u.shieldMesh) u.shieldMesh.visible = false;
+        if (u.launchT !== undefined) {
+          // Punched off the board: a high tumbling arc toward the flung position.
+          u.launchT = Math.min(1, u.launchT + dt / 0.9);
+          u.rig.root.position.y = 0.08 + Math.sin(u.launchT * Math.PI) * 3.2;
+          u.rig.root.rotation.x -= dt * 12;
+          if (u.launchT >= 1) u.rig.root.scale.setScalar(0.01);
+          continue;
+        }
         if (u.rig.hasRealAnimation && u.rig.actions?.death) {
           u.rig.playAction('death', 0.12);
         } else {
@@ -3304,7 +3343,7 @@ export class TftArenaScene {
         u.spawnPulse = Math.max(0, (u.spawnPulse ?? 0) - dt * 3.4);
         u.starPulse = Math.max(0, (u.starPulse ?? 0) - dt * 1.9);
         const pop = 1 + (u.spawnPulse ?? 0) * 0.22 + (u.starPulse ?? 0) * 0.3;
-        const targetS = u.rig.baseScale * (u.uid === this.selectedUid ? 1.09 : 1) * pop;
+        const targetS = u.rig.baseScale * (u.uid === this.selectedUid ? 1.09 : 1) * pop * (u.sizeMul ?? 1);
         u.rig.root.scale.lerp(this._vec3.set(targetS, targetS, targetS), damp);
 
         // Hex-pattern shield bubble: visible while the unit carries a shield; opacity tracks shield size.

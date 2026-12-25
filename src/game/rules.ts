@@ -142,9 +142,9 @@ export function separateCombatActors(
   }
 }
 
-export function calcInterest(gold: number): number {
+export function calcInterest(gold: number, max = 5): number {
   if (gold < 10) return 0;
-  return Math.min(5, Math.floor(gold / 10));
+  return Math.min(max, Math.floor(gold / 10));
 }
 
 export function getBaseRoundIncome(roundLabel: string): number {

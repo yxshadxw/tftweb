@@ -1244,7 +1244,8 @@ function parseAugmentEffects(raw: (typeof SET19_RAW.augments)[number]): AugmentE
   for (const m of desc.matchAll(/획득/g)) {
     const idx = m.index ?? 0;
     if (isRecurringBefore(idx)) continue;
-    const chunkStart = Math.max(desc.lastIndexOf('.', idx), desc.lastIndexOf('/', idx), desc.lastIndexOf('  ', idx));
+    // The dots of "B.F. 대검" do not end a sentence.
+    const chunkStart = Math.max(desc.replace(/B\.F\./g, 'BxFx').lastIndexOf('.', idx), desc.lastIndexOf('/', idx), desc.lastIndexOf('  ', idx));
     let work = desc.slice(chunkStart + 1, idx);
     if (!work || work.length > 140) continue;
     if (/무작위/.test(work) && /(?:완성 아이템|조합 아이템|상징|챔피언|유물|아이템)\s*\d*/.test(work)) {
@@ -1533,6 +1534,16 @@ const AUG_TIER_COLOR: Record<AugmentTier, string> = {
 /** Parsed one-off rewards that are wrong for these augments (the gold or items arrive later, or conditionally). */
 const PARSED_EFFECT_FIXES: Record<string, Partial<AugmentDef['effects']>> = {
   DA_Hustler: { gold: 3 },
+  DA_19_AimHigh: { gold: 0 },
+  DA_Kingslayer: { gold: 1 },
+  DA_ComponentQuest: { gold: 1 },
+  DA_IronAssets: { components: 0 },
+  DA_Replication: { components: 0 },
+  DA_WeStickTogether: { completedItems: 0 },
+  DA_ExclusiveCustomization: { completedItems: 0 },
+  DA_19_HeartsteelPrismaticTour: { completedItems: 0 },
+  DA_19_IonicSparkPrismaticTour: { completedItems: 0 },
+  DA_19_PentakillPrismaticTour: { completedItems: 0 },
   DA_LateGameSpecialist: { gold: 0 },
   DA_GoodForSomethingI: { gold: 0 },
   DA_Choreographer19_DanceParty: { gold: 0 },
@@ -1575,7 +1586,7 @@ const PARSED_AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
   return {
     id: raw.apiName,
     name: raw.name,
-    desc: raw.desc.replace(/\n+/g, ' ').trim(),
+    desc: (raw.apiName === 'PrecisionandGrace' ? raw.desc.replace('?초', '4초').replace('?%', '30%') : raw.desc).replace(/\n+/g, ' ').trim(),
     iconUrl: proxiedImgUrl(DDRAGON_TFT_AUGMENT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     tier,
     category: raw.category,

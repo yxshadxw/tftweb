@@ -2414,7 +2414,7 @@ function parseAugmentEffects(raw) {
   for (const m of desc.matchAll(/획득/g)) {
     const idx = m.index ?? 0;
     if (isRecurringBefore(idx)) continue;
-    const chunkStart = Math.max(desc.lastIndexOf(".", idx), desc.lastIndexOf("/", idx), desc.lastIndexOf("  ", idx));
+    const chunkStart = Math.max(desc.replace(/B\.F\./g, "BxFx").lastIndexOf(".", idx), desc.lastIndexOf("/", idx), desc.lastIndexOf("  ", idx));
     let work = desc.slice(chunkStart + 1, idx);
     if (!work || work.length > 140) continue;
     if (/무작위/.test(work) && /(?:완성 아이템|조합 아이템|상징|챔피언|유물|아이템)\s*\d*/.test(work)) {
@@ -2619,6 +2619,16 @@ var AUG_TIER_COLOR = {
 };
 var PARSED_EFFECT_FIXES = {
   DA_Hustler: { gold: 3 },
+  DA_19_AimHigh: { gold: 0 },
+  DA_Kingslayer: { gold: 1 },
+  DA_ComponentQuest: { gold: 1 },
+  DA_IronAssets: { components: 0 },
+  DA_Replication: { components: 0 },
+  DA_WeStickTogether: { completedItems: 0 },
+  DA_ExclusiveCustomization: { completedItems: 0 },
+  DA_19_HeartsteelPrismaticTour: { completedItems: 0 },
+  DA_19_IonicSparkPrismaticTour: { completedItems: 0 },
+  DA_19_PentakillPrismaticTour: { completedItems: 0 },
   DA_LateGameSpecialist: { gold: 0 },
   DA_GoodForSomethingI: { gold: 0 },
   DA_Choreographer19_DanceParty: { gold: 0 },
@@ -2659,7 +2669,7 @@ var PARSED_AUGMENTS = SET19_RAW.augments.map((raw) => {
   return {
     id: raw.apiName,
     name: raw.name,
-    desc: raw.desc.replace(/\n+/g, " ").trim(),
+    desc: (raw.apiName === "PrecisionandGrace" ? raw.desc.replace("?\uCD08", "4\uCD08").replace("?%", "30%") : raw.desc).replace(/\n+/g, " ").trim(),
     iconUrl: proxiedImgUrl(DDRAGON_TFT_AUGMENT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     tier,
     category: raw.category,

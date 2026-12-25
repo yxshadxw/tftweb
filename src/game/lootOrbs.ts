@@ -7,12 +7,12 @@ import type { LootOrb } from './types';
 
 type Rarity = LootOrb['rarity'];
 
-// Grey and blue follow Set 19 footage; gold and prismatic use the same marble in their own colours.
-const LOOK: Record<Rarity, { dark: string; mid: string; glow: string; body: number; prism: number }> = {
+// Grey, blue and gold follow Set 19 footage; prismatic is the same marble in its own colours.
+const LOOK: Record<Rarity, { dark: string; mid: string; glow: string; body: number; prism: number; halo?: string; sheen?: number; size?: number }> = {
   common: { dark: '#2a323b', mid: '#5d6a76', glow: '#f4f8ff', body: 0.5, prism: 0 },
   blue: { dark: '#1b2596', mid: '#2c7dff', glow: '#4ff2ff', body: 1, prism: 0 },
-  gold: { dark: '#8a3d05', mid: '#ffa91c', glow: '#fff2a4', body: 1, prism: 0 },
-  prismatic: { dark: '#3f1c9c', mid: '#d47bff', glow: '#ffffff', body: 1, prism: 1 },
+  gold: { dark: '#8a2c08', mid: '#ff9200', glow: '#ffd800', body: 1, prism: 0, halo: '#ff8410', sheen: 1, size: 1.5 },
+  prismatic: { dark: '#3f1c9c', mid: '#d47bff', glow: '#ffffff', body: 1, prism: 1, size: 1.5 },
 };
 
 const RADIUS = 0.56;
@@ -33,6 +33,8 @@ uniform float uTime;
 uniform vec3 uDark;
 uniform vec3 uMid;
 uniform vec3 uGlow;
+uniform vec3 uHalo;
+uniform float uSheen;
 uniform float uBody;
 uniform float uPrism;
 uniform sampler2D uMark;
@@ -51,12 +53,16 @@ void main() {
   vec3 mid = mix(uMid, rainbow, uPrism);
   vec3 col = mix(uDark, mid, arms * 0.85) + uGlow * edge * 0.28;
   col *= 0.86 + 0.24 * vP.y;
+  // Gold marbles shimmer pink at the top left and mint along the edge.
+  col = mix(col, vec3(0.8, 0.2, 0.5), uSheen * 0.38 * smoothstep(0.05, 0.85, dot(vP, vec2(-0.62, 0.78))));
+  col = mix(col, vec3(0.55, 1.0, 0.72), uSheen * 0.75 * pow(max(0.0, sin(a * 1.5 + 2.2 + uTime * 0.4)), 14.0) * smoothstep(0.55, 0.85, r));
   vec2 m = vP / 1.24 + 0.5;
   float mark = m.x > 0.0 && m.x < 1.0 && m.y > 0.0 && m.y < 1.0 ? texture2D(uMark, m).a : 0.0;
   col = mix(col, uGlow, mark);
   vec3 ring = mix(uGlow, rainbow, uPrism * 0.6);
   col = mix(col, ring, clamp(rim + step(0.98, r), 0.0, 1.0));
-  gl_FragColor = vec4(col, clamp(max(max(body * max(uBody, mark), rim), halo * 0.75), 0.0, 1.0));
+  col = mix(col, uHalo, smoothstep(0.98, 1.12, r));
+  gl_FragColor = vec4(col, clamp(max(max(body * max(uBody, mark), rim), halo * (0.75 + 0.25 * uSheen)), 0.0, 1.0));
 }
 `;
 
@@ -298,6 +304,8 @@ export class LootOrbs {
           uDark: { value: plain(look.dark) },
           uMid: { value: plain(look.mid) },
           uGlow: { value: plain(look.glow) },
+          uHalo: { value: plain(look.halo ?? look.glow) },
+          uSheen: { value: look.sheen ?? 0 },
           uBody: { value: look.body },
           uPrism: { value: look.prism },
           uMark: { value: this.mark },
@@ -309,6 +317,7 @@ export class LootOrbs {
       }),
     );
     marble.renderOrder = 6;
+    marble.scale.setScalar(look.size ?? 1);
     return marble;
   }
 

@@ -182,6 +182,7 @@ export default function App() {
       onOpponentTactician: (visible) => scene.showOpponentTactician(visible),
       onBoardStage: (stage) => scene.setBoardStage(stage),
       onPortal: () => scene.openPortal(),
+      onTruck: () => scene.driveTruck(),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
       onSyncBench: (pu) => scene.syncPlanningUnits(pu, [], true),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),

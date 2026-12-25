@@ -1947,6 +1947,17 @@ CHAMPIONS[INFERNAL_IDOL_ID] = {
   spellPower: 140,
   damageType: "magic"
 };
+var GHOUL_ID = "summon_pentakill_ghoul";
+var MAIDEN_ID = "summon_iron_maiden";
+for (const [id, name, title] of [
+  [GHOUL_ID, "\uD39C\uD0C0\uD0AC \uAD6C\uC6B8", "\uD39C\uD0C0\uD0AC \uD2B9\uC131\uC758 \uC18C\uD658\uC218"],
+  [MAIDEN_ID, "\uC544\uC774\uC5B8 \uBA54\uC774\uB4E0", "\uD39C\uD0C0\uD0AC \uD2B9\uC131\uC758 \uC18C\uD658\uC218"],
+  ["prop_guitar", "\uBE44\uCE58 \uD31D \uAE30\uD0C0", "\uC545\uAE30"],
+  ["prop_maracas", "\uBE44\uCE58 \uD31D \uB9C8\uB77C\uCE74\uC2A4", "\uC545\uAE30"],
+  ["prop_fans", "Ionic Spark \uD32C", "\uD32C"]
+]) {
+  CHAMPIONS[id] = { ...CHAMPIONS.pve_voidspawn, id, apiName: id, name, title, archetype: id === MAIDEN_ID ? "golem" : "minion", maxMana: 0, startMana: 0, ad: id === MAIDEN_ID ? 90 : 45, attackSpeed: 0.7 };
+}
 var DEFAULT_CHAMPION_ID = CHAMPIONS.DA_Gnar19 ? "DA_Gnar19" : Object.keys(CHAMPIONS)[0];
 var PLAYABLE_CHAMPION_IDS = Object.values(CHAMPIONS).filter((c) => !c.isPvE).map((c) => c.id);
 var SERAPHINE_FORM_IDS = ["SeraphineRisingStar", "SeraphineSuperstar"];
@@ -2289,12 +2300,19 @@ var GOLD_ARTIFACT_POOL = [
   "DA_Artifact_GoldCollector",
   "DA_Artifact_MogulsMail"
 ].filter((id) => ITEMS[id]);
+var BIAS_SELECTOR_IDS = ["DA_Consumable_BiasSelector1", "DA_Consumable_BiasSelector2"];
 var MAGNETIC_REMOVER_ID = "DA_Consumable_MagneticRemover";
 var REFORGER_ID = "DA_Consumable_Reforger";
 var LESSER_DUPLICATOR_ID = "DA_Consumable_LesserDuplicator";
 var CHAMPION_DUPLICATOR_ID = "DA_Consumable_ChampionDuplicator";
 var MAGNETIC_REMOVER_ICON_URL = "https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/consumables/tft_item_consumable_itemremover.png";
 var CONSUMABLE_DEFS = [
+  { id: BIAS_SELECTOR_IDS[0], name: "\uCD5C\uC560 \uC120\uD0DD #1", desc: "HEARTSTEEL \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCD5C\uC560\uB85C \uC815\uD558\uACE0 \uC2A4\uD0AC\uC744 \uAC15\uD654\uD569\uB2C8\uB2E4.", color: "#ff5f87" },
+  { id: BIAS_SELECTOR_IDS[1], name: "\uCD5C\uC560 \uC120\uD0DD #2", desc: "\uB2E4\uB978 HEARTSTEEL \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uB450 \uBC88\uC9F8 \uCD5C\uC560\uB85C \uC815\uD558\uACE0 \uC2A4\uD0AC\uC744 \uAC15\uD654\uD569\uB2C8\uB2E4.", color: "#ff9ab4" },
+  { id: "DA_Consumable_FearlessCharm", name: "\uC6A9\uAC10\uD55C \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uACF5\uACA9\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ff8a4a" },
+  { id: "DA_Consumable_PassionCharm", name: "\uC5F4\uC815\uC758 \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uC8FC\uBB38\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#b98bff" },
+  { id: "DA_Consumable_EnergeticCharm", name: "\uD65C\uAE30\uCC2C \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uACF5\uACA9 \uC18D\uB3C4\uB97C 12% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ffd34a" },
+  { id: "DA_Consumable_JoyousCharm", name: "\uAE30\uC068\uC758 \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uCD5C\uB300 \uCCB4\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#7be08a" },
   {
     id: MAGNETIC_REMOVER_ID,
     name: "\uC790\uC11D \uC81C\uAC70\uAE30",

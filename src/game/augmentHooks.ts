@@ -75,13 +75,6 @@ export function augmentStatBonus(
       const count = new Set(boardUnits.filter((u) => unlockable.has(u.champId)).map((u) => u.champId)).size;
       return { flatHp: 40 * count, asPct: 0.03 * count };
     }
-    case 'DA_Augment19_Heartsteel_SmallSquad':
-    case 'DA_Augment19_Heartsteel_BigSolo': {
-      if (!CHAMPIONS[unit.champId]?.traits.includes('HEARTSTEEL')) return {};
-      const small = new Set(boardUnits.filter((u) => CHAMPIONS[u.champId]?.traits.includes('HEARTSTEEL')).map((u) => u.champId)).size <= 3;
-      if (augmentId.endsWith('SmallSquad')) return small ? { flatHp: 150, adPct: 0.14, apPct: 0.14 } : {};
-      return { flatHp: 200, adPct: 0.15, apPct: 0.15 };
-    }
     case 'DA_Jazz19_DigOnThis':
       return CHAMPIONS[unit.champId]?.traits.includes('재즈') ? { hpPct: 0.22, dmgAmp: 0.11 } : {};
     case 'DA_PrecisionandGrace':

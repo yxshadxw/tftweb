@@ -1126,7 +1126,7 @@ export function GameHud({
 
             {hud.selectedUnit.lockedUntil && hud.selectedUnit.location === 'bench' && (
               <div data-testid="unit-lock-note" className="text-[10px] font-bold text-[#ffb86b]">
-                🔒 스테이지 {hud.selectedUnit.lockedUntil}부터 배치할 수 있습니다
+                🔒 시작 조우자 보상 · 스테이지 {hud.selectedUnit.lockedUntil}부터 배치할 수 있습니다
               </div>
             )}
 

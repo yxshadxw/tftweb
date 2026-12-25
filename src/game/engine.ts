@@ -12,6 +12,10 @@ import {
   PURE_AD_SKILLS,
   ROLE_ATTACK_MANA,
   INFERNAL_IDOL_ID,
+  GHOUL_ID,
+  MAIDEN_ID,
+  BIAS_SELECTOR_IDS,
+  CHARMS,
   COMPLETED_ITEM_IDS,
   COMPONENT_ITEM_IDS,
   DEFAULT_CHAMPION_ID,
@@ -121,7 +125,49 @@ export interface MultiplayerEngineHooks {
 
 type HeroId = 'Annie' | 'Elise' | 'Kennen' | 'Lillia' | 'Olaf' | 'Renekton' | 'Sett';
 
+/**
+ * Riot shows no numbers for these prismatic effects and no guide lists them, so they are estimates.
+ * Everything else about the bands comes from the live tables.
+ */
+const PRISM_GUESS = {
+  truckDamage: 0.15, truckStun: 1.5, moshDamage: 0.03, moshHeal: 0.03, fanDamage: 90, fanHp: 400, beat: 2, beatDamage: 0.03, giantHeal: 0.06,
+};
+/** HEARTSTEEL rides in: the truck hits the enemies, then the band jumps out. */
+const TRUCK_HIT = 1.9;
+const TRUCK_OUT = 2.9;
+const HEARTSTEEL_QUEST = { physical: 125000, magic: 75000, mitigated: 130000, healed: 32000 };
+/** Left end of the front row, next to the stage: Ionic Spark members sign the album here. */
+const FANSIGN_HEX: HexCoord = { col: 0, row: 4 };
+
+/** What the bands remember between fights. */
+const freshBands = () => ({
+  bias: [null, null] as Array<string | null>,
+  biasGiven: [false, false],
+  charms: {} as Record<string, ItemId[]>,
+  deliveryFights: 0,
+  bundles: [] as ItemId[],
+  signed: [] as string[],
+  heartsteel: { physical: 0, magic: 0, mitigated: 0, healed: 0 },
+  lightbringer: null as string | null,
+  lightKills: 0,
+  instruments: [] as HexCoord[],
+  prismatic: [] as TraitId[],
+});
+
 interface SimCombatActor {
+  /** Chosen as a HEARTSTEEL Bias: the ability upgrade is on. */
+  bias?: boolean;
+  /** Bias Kayn below 70% health. */
+  shadowForm?: boolean;
+  /** Already got this fight's personal gift from the Ionic Spark fans. */
+  gifted?: boolean;
+  /** Fell to the Pentakill execution: a ghoul (or the Iron Maiden) rises here. */
+  executed?: 'ghoul' | 'maiden';
+  /** Iron Maiden: enemies fallen since she rose; she screams once. */
+  maidenKills?: number;
+  screamed?: boolean;
+  giant?: boolean;
+  ascended?: boolean;
   /** Set when a hero augment has turned this champion into its hero form. */
   hero?: HeroId;
   /** Hero Renekton sunbathes (and does nothing) until an ally is in danger. */
@@ -365,6 +411,8 @@ export interface EngineSceneBridge {
   onBoardStage?: (stage: BoardStage) => void;
   /** The visiting team steps out of a portal as the fight begins. */
   onPortal?: () => void;
+  /** Prismatic HEARTSTEEL: the truck crosses the board. */
+  onTruck?: () => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   /** Bench changes made while a fight is on screen; the fighting champions stay untouched. */
   onSyncBench?: (playerUnits: OwnedUnit[]) => void;
@@ -579,10 +627,9 @@ export class TftGameEngine {
   private corruptionTimer = 0;
   private ascensionTimer = 0;
   private ascensionGiven = false;
-  private heartsteelDamageDealt = 0;
-  private hsMitigated = 0;
-  private hsHealed = 0;
-  private pentaMaxLevel = 0;
+  private bands = freshBands();
+  /** Kills per Pentakill champion this fight: the first to reach five becomes the Lightbringer. */
+  private pentaKills = new Map<string, number>();
   private roundResult: GameHudSnapshot['roundResult'] = null;
   private roundResultTimer = 0;
   private combatDealt = 0;
@@ -1133,24 +1180,6 @@ export class TftGameEngine {
       parts.push('+1G');
     }
     this.showToast(`${label} (합 ${sum}): ${parts.join(', ')}`);
-  }
-
-  /** K/DA 21★: K/DA champions ascend to 4★ (permanent for this match). */
-  private checkKdaAscension(): void {
-    if (this.phase === 'combat' || this.phase === 'resolution' || this.phase === 'augment') return;
-    const board = this.units.filter((u) => u.location === 'board');
-    if (getKdaStarTotal(board) < 21) return;
-    let changed = false;
-    this.units = this.units.map((u) => {
-      if (u.location !== 'board' || u.star >= 4) return u;
-      if (!getUnitTraits(u).includes('K/DA')) return u;
-      changed = true;
-      return { ...u, star: 4 as const };
-    });
-    if (!changed) return;
-    audio.levelUp();
-    this.showBanner('K/DA 21★', 'K/DA 챔피언이 4성으로 승급했습니다!', 'gold', 3.0);
-    this.showToast('K/DA 21★: K/DA 챔피언 4성 승급');
   }
 
   /** Seraphine Indie: transforms between Indie / Rising Star / Superstar on 3-star champions. */
@@ -1869,10 +1898,7 @@ export class TftGameEngine {
     this.corruptionTimer = 0;
     this.ascensionTimer = 0;
     this.ascensionGiven = false;
-    this.heartsteelDamageDealt = 0;
-    this.hsMitigated = 0;
-    this.hsHealed = 0;
-    this.pentaMaxLevel = 0;
+    this.bands = freshBands();
     this.freeRerolls = 0;
     this.roundResult = null;
     this.roundResultTimer = 0;
@@ -2012,10 +2038,7 @@ export class TftGameEngine {
     this.corruptionTimer = 0;
     this.ascensionTimer = 0;
     this.ascensionGiven = false;
-    this.heartsteelDamageDealt = 0;
-    this.hsMitigated = 0;
-    this.hsHealed = 0;
-    this.pentaMaxLevel = 0;
+    this.bands = freshBands();
     this.freeRerolls = 0;
     this.roundResult = null;
     this.roundResultTimer = 0;
@@ -2594,7 +2617,7 @@ export class TftGameEngine {
     if (res.merged.length > 0) {
       this.onUnitsMerged(res.merged.map((m) => ({ champId: m.champId, newStar: m.newStar })));
     }
-    this.checkKdaAscension();
+    this.updateBands();
   }
 
   private xpDiscount(): number {
@@ -2676,6 +2699,7 @@ export class TftGameEngine {
   }
 
   public selectUnit(uid: string | null): void {
+    if (uid?.startsWith('instrument_')) uid = null;
     this.selectedUnitUid = uid;
     this.bridge?.onSelection(uid, this.selectedItemIndex !== null);
     this.emitHud(true);
@@ -2947,6 +2971,35 @@ export class TftGameEngine {
       return;
     }
 
+    if (BIAS_SELECTOR_IDS.includes(itemId) || CHARMS[itemId]) {
+      const target = this.units[idx];
+      const slot = BIAS_SELECTOR_IDS.indexOf(itemId);
+      const need = slot >= 0 ? 'HEARTSTEEL' : 'Ionic Spark';
+      const name = CHAMPIONS[target.champId]?.name ?? '';
+      // Only a real member can be a Bias: an emblem holder has no upgrade to unlock.
+      if (!(slot >= 0 ? CHAMPIONS[target.champId]?.traits ?? [] : getUnitTraits(target)).includes(need)) {
+        this.showToast(`${need} 챔피언에게만 사용할 수 있습니다.`);
+        return;
+      }
+      if (slot >= 0) {
+        if (this.bands.bias[1 - slot] === target.champId) {
+          this.showToast(`${name}은(는) 이미 최애입니다. 다른 챔피언을 고르세요.`);
+          return;
+        }
+        this.bands.bias[slot] = target.champId;
+        this.showToast(`최애 선택: ${name}의 스킬이 강화됩니다`);
+      } else {
+        (this.bands.charms[target.champId] ??= []).push(itemId);
+        this.showToast(`${name}에게 ${ITEMS[itemId].name} 사용`);
+      }
+      this.itemBench.splice(itemIndex, 1);
+      this.selectedItemIndex = null;
+      audio.equip();
+      this.bridge?.onSelection(this.selectedUnitUid, false);
+      this.emitHud(true);
+      return;
+    }
+
     const res = equipItemOnUnit(this.units[idx], itemId);
     if (!res.consumed) {
       this.showToast('이 챔피언은 이미 아이템 3개를 장착했습니다.');
@@ -3001,6 +3054,18 @@ export class TftGameEngine {
     uid: string,
     dest: { location: 'board'; col: number; row: number } | { location: 'bench'; benchIndex: number },
   ): void {
+    if (uid.startsWith('instrument_player_')) {
+      if (dest.location === 'board' && !this.isFighting() && !this.units.some((u) => u.location === 'board' && u.col === dest.col && u.row === dest.row)) {
+        const i = Number(uid.slice(-1));
+        const other = this.bands.instruments.findIndex((h, n) => n !== i && h.col === dest.col && h.row === dest.row);
+        if (other >= 0) this.bands.instruments[other] = this.bands.instruments[i];
+        this.bands.instruments[i] = { col: dest.col, row: dest.row };
+        audio.place();
+      }
+      this.pushScenePlanning();
+      this.emitHud(true);
+      return;
+    }
     const unit = this.units.find((u) => u.uid === uid);
     if (!unit) return;
     if (this.isFighting() && (unit.location !== 'bench' || dest.location !== 'bench')) {
@@ -3018,6 +3083,9 @@ export class TftGameEngine {
       const occupant = this.units.find(
         (u) => u.uid !== uid && u.location === 'board' && u.col === dest.col && u.row === dest.row,
       );
+      // Dropping a champion on an instrument swaps the two.
+      const prop = this.bands.instruments.findIndex((h) => h.col === dest.col && h.row === dest.row);
+      if (prop >= 0 && unit.location === 'board') this.bands.instruments[prop] = { col: unit.col, row: unit.row };
       const boardCount = countTeamSlots(this.units.filter((u) => u.location === 'board'));
       const boardCap = this.boardCap(unit);
       const slotsAfter = boardCount + countTeamSlots([unit]) - (occupant ? countTeamSlots([occupant]) : 0);
@@ -3487,26 +3555,26 @@ export class TftGameEngine {
     const QUEST_DEFS: Record<string, { trait: TraitId; goal: number; unit: string; desc: string }> = {
       DA_19_HeartsteelPrismaticTour: {
         trait: 'HEARTSTEEL',
-        goal: 30000,
-        unit: '누적 기여도',
+        goal: 100,
+        unit: '%',
         desc: 'HEARTSTEEL을 활성화한 상태에서 HEARTSTEEL 아군으로 피해를 입히고, 피해를 막고 체력을 회복하세요!',
       },
       DA_19_HeartsteelPrismaticTourPlus: {
         trait: 'HEARTSTEEL',
-        goal: 30000,
-        unit: '누적 기여도',
+        goal: 100,
+        unit: '%',
         desc: 'HEARTSTEEL을 활성화한 상태에서 HEARTSTEEL 아군으로 피해를 입히고, 피해를 막고 체력을 회복하세요!',
       },
       DA_19_IonicSparkPrismaticTour: {
         trait: 'Ionic Spark',
-        goal: 10,
-        unit: '라운드',
+        goal: 11,
+        unit: '사인',
         desc: 'Ionic Spark를 활성화하고 10라운드 동안 앨범 사인을 수집하세요!',
       },
       DA_19_IonicSparkPrismaticTourPlus: {
         trait: 'Ionic Spark',
-        goal: 10,
-        unit: '라운드',
+        goal: 11,
+        unit: '사인',
         desc: 'Ionic Spark를 활성화하고 10라운드 동안 앨범 사인을 수집하세요!',
       },
       DA_19_KDAPrismaticTour: {
@@ -3523,14 +3591,14 @@ export class TftGameEngine {
       },
       DA_19_PentakillPrismaticTour: {
         trait: '펜타킬',
-        goal: 10,
-        unit: '레벨',
+        goal: 56,
+        unit: '처치',
         desc: '펜타킬이 활성화된 상태에서 10레벨에 도달하세요!',
       },
       DA_19_PentakillPrismaticTourPlus: {
         trait: '펜타킬',
-        goal: 10,
-        unit: '레벨',
+        goal: 56,
+        unit: '처치',
         desc: '펜타킬이 활성화된 상태에서 10레벨에 도달하세요!',
       },
       DA_19_TrueDamagePrismaticTour: {
@@ -3587,30 +3655,23 @@ export class TftGameEngine {
       }
     }
     this.runAutoMerges();
-    this.updateQuestProgress(null);
+    this.updateQuestProgress();
     this.showToast(`프리즘 퀘스트 시작: ${quest.traitName} — ${quest.desc}`);
   }
 
-  private hasHeartsteelQuest(): boolean {
-    return this.quests.some((q) => !q.done && q.trait === 'HEARTSTEEL');
+  /** The HEARTSTEEL quest only counts while seven are fielded. */
+  private countsForHeartsteel(a: SimCombatActor): boolean {
+    return a.team === 'player' && a.traits.includes('HEARTSTEEL') && this.traitCount('player', 'HEARTSTEEL') >= 7
+      && this.quests.some((q) => !q.done && q.trait === 'HEARTSTEEL');
   }
 
   private completeQuest(q: AugmentQuest): void {
     if (q.done) return;
     q.done = true;
     q.progress = q.goal;
-    if (q.trait === 'True Damage') {
-      this.record.prismatic = true;
-      audio.questComplete();
-      this.showBanner('프리즘 퀘스트 완료!', 'True Damage 프리즘: 추가 고정 피해 99% · A면 블링 2배 · B면 처치 시 골드', 'gold', 3.4);
-      this.hudDirty = true;
-      return;
-    }
-    this.gold += 8;
-    this.freeRerolls += 2;
-    if (this.itemBench.length < this.maxItemBench && COMPLETED_ITEM_IDS.length > 0) {
-      this.itemBench.push(COMPLETED_ITEM_IDS[Math.floor(Math.random() * COMPLETED_ITEM_IDS.length)]);
-    }
+    // The reward is the prismatic tier itself.
+    if (q.trait === 'True Damage') this.record.prismatic = true;
+    if (!this.bands.prismatic.includes(q.trait)) this.bands.prismatic.push(q.trait);
     audio.questComplete();
     this.bridge?.onVfx({
       kind: 'quest',
@@ -3624,49 +3685,49 @@ export class TftGameEngine {
     });
     this.showBanner(
       '프리즘 퀘스트 완료!',
-      `${q.traitName} 프리즘 퀘스트 완성 — 보상 +8G · 완성 아이템 · 무료 새로고침 +2`,
+      {
+        'K/DA': 'K/DA 멤버가 전투 중 차례로 4성으로 승천합니다',
+        펜타킬: '(7) 펜타킬: 모시핏이 매초 적을 공격하고 멤버를 치유합니다',
+        HEARTSTEEL: 'HEARTSTEEL 컴백! 전투마다 트럭을 타고 등장합니다',
+        'Ionic Spark': '(10) Ionic Spark: 팬들이 무대로 난입합니다',
+        'True Damage': '추가 고정 피해 99% · A면 KNOW MY NAME · B면 GIANTS',
+      }[q.trait as string] ?? `${q.traitName} 프리즘 단계`,
       'gold',
       3.4,
     );
     this.hudDirty = true;
   }
 
-  private updateQuestProgress(roundResult: { won: boolean; activeTraits: Set<string> } | null): void {
-    if (this.quests.length === 0) {
-      this.resetQuestCombatStats();
-      return;
-    }
+  private updateQuestProgress(): void {
+    if (this.quests.length === 0) return;
     for (const q of this.quests) {
       if (q.done) continue;
+      const b = this.bands;
       if (q.trait === 'K/DA') {
-        const sum = getKdaStarTotal(this.units.filter((u) => u.location === 'board'));
-        q.progress = Math.min(q.goal, sum);
-      } else if (roundResult) {
-        const isActive = roundResult.activeTraits.has(q.trait);
-        if (q.trait === 'Ionic Spark') {
-          // Collecting album signatures: one round counts each round (simplified from trait-gated play).
-          q.progress += 1;
-        } else if (q.trait === '펜타킬') {
-          if (isActive) this.pentaMaxLevel = Math.max(this.pentaMaxLevel, this.level);
-          q.progress = Math.min(q.goal, this.pentaMaxLevel);
-        } else if (q.trait === 'True Damage') {
-          // Followed in settleRecord, which only sees player combats.
-        } else if (q.trait === 'HEARTSTEEL') {
-          if (isActive) {
-            q.progress += Math.round(this.heartsteelDamageDealt + this.hsMitigated + this.hsHealed);
-          }
-        }
+        q.progress = Math.min(q.goal, getKdaStarTotal(this.units.filter((u) => u.location === 'board')));
+      } else if (q.trait === 'Ionic Spark') {
+        // Ten signatures, then ten members on the board.
+        const fielded = new Set(this.units.filter((u) => u.location === 'board' && getUnitTraits(u).includes('Ionic Spark')).map((u) => u.champId)).size;
+        q.progress = Math.min(10, b.signed.length) + (b.signed.length >= 10 && fielded >= 10 ? 1 : 0);
+        q.desc = b.signed.length >= 10
+          ? 'Ionic Spark 챔피언 10명을 배치하세요!'
+          : '(7) 활성화 후 2성 Ionic Spark 챔피언을 별 모양 칸에 세우고 전투를 시작해 사인 10개를 모으세요!';
+      } else if (q.trait === '펜타킬') {
+        q.progress = Math.min(55, b.lightKills) + (this.level >= 10 ? 1 : 0);
+        q.desc = b.lightbringer
+          ? `(7) 활성화 상태에서 빛의 인도자 ${CHAMPIONS[b.lightbringer]?.name ?? ''} 처치 ${Math.min(55, b.lightKills)}/55 · 레벨 ${Math.min(10, this.level)}/10`
+          : '(7) 활성화 상태에서 펜타킬 챔피언 한 명이 한 전투에 적 5명을 처치하면 빛의 인도자가 됩니다!';
+      } else if (q.trait === 'HEARTSTEEL') {
+        const share = (k: keyof typeof HEARTSTEEL_QUEST) => Math.min(1, b.heartsteel[k] / HEARTSTEEL_QUEST[k]);
+        const part = (label: string, k: keyof typeof HEARTSTEEL_QUEST) =>
+          `${label} ${(Math.min(b.heartsteel[k], HEARTSTEEL_QUEST[k]) / 1000).toFixed(1)}/${HEARTSTEEL_QUEST[k] / 1000}k`;
+        q.progress = Math.floor(25 * (share('physical') + share('magic') + share('mitigated') + share('healed')));
+        q.desc = `(7) 활성화 시: ${part('물리 피해', 'physical')} · ${part('마법 피해', 'magic')} · ${part('피해 감소', 'mitigated')} · ${part('회복', 'healed')}`;
       }
+      // True Damage is followed in settleRecord, which only sees player combats.
       if (!q.done && q.progress >= q.goal) this.completeQuest(q);
     }
-    if (roundResult) this.resetQuestCombatStats();
     this.hudDirty = true;
-  }
-
-  private resetQuestCombatStats(): void {
-    this.heartsteelDamageDealt = 0;
-    this.hsMitigated = 0;
-    this.hsHealed = 0;
   }
 
   public scoutPlayer(id: string | null): void {
@@ -3677,7 +3738,7 @@ export class TftGameEngine {
       const target = this.players.find((p) => p.id === id);
       if (target) {
         this.bridge?.onSyncPlanning(target.boardUnits, []);
-        this.bridge?.onBoardStage?.({ count: null, beach: [], spark: null, kda: false });
+        this.bridge?.onBoardStage?.({ count: null, beach: [], spark: { player: false, enemy: false }, fansign: null, mosh: null, gold: false, kda: false });
         this.showToast(`${target.name}의 전장을 정찰 중 (Space: 복귀)`);
       }
     }
@@ -3820,12 +3881,13 @@ export class TftGameEngine {
     this.applyQuestBonuses();
     this.applyHeroForms();
     const beachCosts = new Set(
-      pBoard.filter((u) => this.instruments.player.some((spot) => hexDistance(spot, u) <= 1)).map((u) => CHAMPIONS[u.champId]?.cost),
+      pBoard.filter((u) => this.instruments.player.some((spot) => hexDistance(spot, u) === 1)).map((u) => CHAMPIONS[u.champId]?.cost),
     );
     if ([1, 2, 3, 4, 5].every((cost) => beachCosts.has(cost))) this.unlockStats.beachEveryCost = true;
     if (pBoard.filter((u) => u.row <= 5).length === 1) this.unlockStats.loneFrontline = true;
     this.spawnInfernalIdol('player', pBoard, playerLevelCtx);
     this.spawnInfernalIdol('enemy', this.currentEnemyUnits, enemyLevelCtx);
+    this.startBands();
     // Eternal Pact: bond each wearer to the highest-max-HP ally on the same team.
     for (const a of this.combatActors) {
       if (!a.items.includes('DA_Artifact_EternalPact')) continue;
@@ -3987,6 +4049,304 @@ export class TftGameEngine {
     }
   }
 
+  /** A band's prismatic tier: its quest is done and enough of it is fielded. */
+  private isPrismatic(team: 'player' | 'enemy', trait: TraitId, need: number): boolean {
+    return team === 'player' && this.bands.prismatic.includes(trait) && this.traitCount(team, trait) >= need;
+  }
+
+  private isSummon(a: SimCombatActor): boolean {
+    return a.champId === GHOUL_ID || a.champId === MAIDEN_ID || a.champId === INFERNAL_IDOL_ID || a.champId === 'pve_voidspawn' || !!a.isClone || this.isBot(a);
+  }
+
+  private isRidingTruck(a: SimCombatActor): boolean {
+    return this.combatElapsed < TRUCK_OUT && this.phase === 'combat' && a.traits.includes('HEARTSTEEL') && this.isPrismatic(a.team, 'HEARTSTEEL', 7);
+  }
+
+  private bandVfx(champId: string, from: { x: number; z: number }, to: { x: number; z: number }, color: string, part?: string): void {
+    this.bridge?.onVfx({ kind: 'spell', champId, part, fromX: from.x, fromZ: from.z, toX: to.x, toZ: to.z, color });
+  }
+
+  /** Big Solo: Biases get 150% more of the bonuses. Small Squad: three or fewer members get 140% more. */
+  private heartsteelBonus(u: OwnedUnit, board: OwnedUnit[]): number {
+    if (!getUnitTraits(u).includes('HEARTSTEEL')) return 0;
+    let bonus = 0;
+    if (this.hasAugment('DA_Augment19_Heartsteel_BigSolo') && this.activeBiases(board).includes(u.champId)) bonus += 1.5;
+    if (this.hasAugment('DA_Augment19_Heartsteel_SmallSquad')) {
+      const members = new Set(board.filter((x) => getUnitTraits(x).includes('HEARTSTEEL')).map((x) => x.champId));
+      if (members.size <= 3) bonus += 1.4;
+    }
+    return bonus;
+  }
+
+  /** The Biases whose tier is active: the first at 3 HEARTSTEEL, the second at 5. */
+  private activeBiases(board: OwnedUnit[]): string[] {
+    const count = new Set(board.filter((u) => getUnitTraits(u).includes('HEARTSTEEL')).map((u) => u.champId)).size;
+    return this.bands.bias.filter((id, i): id is string => !!id && count >= (i ? 5 : 3));
+  }
+
+  /** Keeps what depends on the roster up to date: Bias selectors appear with 3 and 5 HEARTSTEEL. */
+  private updateBands(): void {
+    if (this.screen !== 'playing' || this.isFighting()) return;
+    const b = this.bands;
+    const board = this.units.filter((u) => u.location === 'board');
+    const count = new Set(board.filter((u) => getUnitTraits(u).includes('HEARTSTEEL')).map((u) => u.champId)).size;
+    for (const i of [0, 1]) {
+      // Selling a Bias frees the choice again.
+      if (b.bias[i] && !this.units.some((u) => u.champId === b.bias[i])) {
+        b.bias[i] = null;
+        b.biasGiven[i] = false;
+      }
+      if (!b.biasGiven[i] && count >= (i ? 5 : 3) && this.grantItemToBench(BIAS_SELECTOR_IDS[i])) {
+        b.biasGiven[i] = true;
+        this.showToast(`최애를 고르세요: ${ITEMS[BIAS_SELECTOR_IDS[i]].name}을 HEARTSTEEL 챔피언에게 사용`);
+      }
+    }
+  }
+
+  /** Everything the bands do as a fight starts. */
+  private startBands(): void {
+    this.pentaKills.clear();
+    const b = this.bands;
+    const best = (list: SimCombatActor[]) => [...list].sort((x, y) => y.items.length - x.items.length || y.star - x.star || (CHAMPIONS[y.champId]?.cost ?? 0) - (CHAMPIONS[x.champId]?.cost ?? 0));
+    for (const team of ['player', 'enemy'] as const) {
+      const allies = this.combatActors.filter((a) => a.team === team && !this.isSummon(a));
+      const members = allies.filter((a) => CHAMPIONS[a.champId]?.traits.includes('HEARTSTEEL'));
+      const count = this.traitCount(team, 'HEARTSTEEL');
+      // Opponents simply favour their best-equipped members.
+      const biases = team === 'player'
+        ? b.bias.filter((id, i) => id && count >= (i ? 5 : 3)).map((id) => best(members.filter((a) => a.champId === id))[0])
+        : best(members).slice(0, count >= 5 ? 2 : count >= 3 ? 1 : 0);
+      for (const a of biases) {
+        if (!a) continue;
+        a.bias = true;
+        if (a.champId === 'DA_Aphelios19') a.throwables = Math.max(5, a.throwables ?? 0);
+        if (a.champId === 'DA_KSante19') {
+          a.baseArmor += 25;
+          a.baseMr += 25;
+        }
+      }
+    }
+
+    const extraHp = (a: SimCombatActor, hp: number) => {
+      a.maxHp += hp;
+      a.baseMaxHp += hp;
+      a.hp += hp;
+    };
+    const eternal = this.hasAugment('DA_IonicSpark19_ForeverBurningBrighter') ? 0.01 * Math.floor(this.unlockStats.ionicCheers / 50) : 0;
+    const fans = this.isPrismatic('player', 'Ionic Spark', 10);
+    const giants = this.record.side === 'B' && this.isPrismatic('player', 'True Damage', 5);
+    const ride = this.isPrismatic('player', 'HEARTSTEEL', 7);
+    for (const a of this.combatActors) {
+      if (a.team !== 'player' || this.isBot(a)) continue;
+      if (a.traits.includes('Ionic Spark')) {
+        a.adPct += eternal;
+        a.apPct += eternal;
+        for (const id of b.charms[a.champId] ?? []) {
+          const c = CHARMS[id];
+          a.adPct += c.ad ?? 0;
+          a.apPct += c.ap ?? 0;
+          a.asPct += c.as ?? 0;
+          if (c.hp) extraHp(a, Math.round(a.baseMaxHp * c.hp));
+        }
+        if (fans) extraHp(a, PRISM_GUESS.fanHp);
+      }
+      if (giants && a.traits.includes('True Damage')) {
+        a.giant = true;
+        extraHp(a, 2000);
+      }
+      if (ride && a.traits.includes('HEARTSTEEL')) {
+        a.untargetableTimer = Math.max(a.untargetableTimer, TRUCK_OUT);
+        a.invulnTimer = Math.max(a.invulnTimer, TRUCK_OUT);
+        a.castLockTimer = Math.max(a.castLockTimer, TRUCK_OUT);
+      }
+      this.refreshActorDerived(a);
+    }
+    if (ride) this.bridge?.onTruck?.();
+
+    // A 2-star Ionic Spark member on the fansign hex signs the album (creep rounds count too).
+    if (this.traitCount('player', 'Ionic Spark') >= 7 && this.quests.some((q) => !q.done && q.trait === 'Ionic Spark')) {
+      const signer = this.units.find((u) => u.location === 'board' && u.col === FANSIGN_HEX.col && u.row === FANSIGN_HEX.row && u.star >= 2 && getUnitTraits(u).includes('Ionic Spark'));
+      if (signer && !b.signed.includes(signer.champId)) {
+        b.signed.push(signer.champId);
+        this.showToast(`${CHAMPIONS[signer.champId].name}의 사인 획득! (${b.signed.length}/10)`);
+        this.updateQuestProgress();
+      }
+    }
+  }
+
+  private tickBands(dt: number): void {
+    const t = this.combatElapsed;
+    const every = (s: number, from = 0) => t > from && Math.floor((t - from) / s) > Math.floor((t - dt - from) / s);
+    const living = (team: 'player' | 'enemy', trait?: string) => this.combatActors.filter((a) => a.alive && a.team === team && (!trait || a.traits.includes(trait)));
+
+    for (const a of this.combatActors) {
+      if (!a.alive || !a.bias) continue;
+      if (a.champId === 'DA_Sett19' && every(4)) this.healActor(a, a, a.maxHp * 0.04 * (2 - a.hp / Math.max(1, a.maxHp)));
+      if (a.champId === 'DA_Kayn19' && !a.shadowForm && a.hp <= a.maxHp * 0.7) {
+        a.shadowForm = true;
+        a.untargetableTimer = Math.max(a.untargetableTimer, 0.8);
+        this.bandVfx('fx_shadow', a, a, '#7a3aff');
+      }
+    }
+
+    // Ionic Spark: every 4 seconds a letter for each member, and from 5 a personal gift for one of them.
+    if (every(4)) {
+      for (const team of ['player', 'enemy'] as const) {
+        const count = this.traitCount(team, 'Ionic Spark');
+        if (count < 3) continue;
+        const stage = { x: team === 'player' ? -9.6 : 9.6, z: team === 'player' ? -1.2 : -2.6 };
+        const members = living(team, 'Ionic Spark');
+        let gifts = members.length;
+        for (const a of members) {
+          this.healActor(null, a, a.maxHp * 0.02, false);
+          a.asPct += 0.07;
+          this.bandVfx('fx_letter', stage, a, '#ff9ad8');
+        }
+        const lucky = count >= 5
+          ? members.filter((a) => !a.gifted).sort((x, y) => y.items.length - x.items.length || y.star - x.star || (CHAMPIONS[y.champId]?.cost ?? 0) - (CHAMPIONS[x.champId]?.cost ?? 0))[0]
+          : undefined;
+        if (lucky) {
+          lucky.gifted = true;
+          gifts += 1;
+          const kind = CHAMPIONS[lucky.champId]?.roleDamage;
+          if (kind === 'ad' || kind === 'hybrid') lucky.adPct += 0.25;
+          else lucky.apPct += 0.25;
+          this.bandVfx('fx_gift', stage, lucky, '#ffd23a');
+        }
+        if (team === 'player') this.unlockStats.ionicCheers += gifts;
+      }
+    }
+
+    // Prismatic tiers.
+    const foes = living('enemy');
+    const hurt = (by: SimCombatActor | undefined, amount: (f: SimCombatActor) => number, type: 'physical' | 'magic' | 'true') => {
+      if (by) for (const f of foes) if (f.alive) this.applyDamage(by, f, amount(f), type, { isSkill: true, dotTick: true, echo: true });
+    };
+    if (this.isPrismatic('player', 'Ionic Spark', 10) && every(1.5)) {
+      for (const f of foes) this.bandVfx('fx_fanrush', { x: f.x - 2.2, z: f.z + 0.8 }, f, '#ff7ac8');
+      hurt(living('player', 'Ionic Spark')[0], () => PRISM_GUESS.fanDamage, 'magic');
+    }
+    if (this.isPrismatic('player', '펜타킬', 7) && every(1)) {
+      const band = living('player', '펜타킬');
+      hurt(band[0], (f) => f.maxHp * PRISM_GUESS.moshDamage, 'physical');
+      for (const a of band) this.healActor(null, a, a.maxHp * PRISM_GUESS.moshHeal, false);
+    }
+    if (this.isPrismatic('player', 'True Damage', 5) && every(PRISM_GUESS.beat)) {
+      const band = living('player', 'True Damage');
+      if (this.record.side === 'A') {
+        if (band[0]) for (const f of foes) this.bandVfx('fx_knowmyname', band[0], f, '#36e0c8');
+        hurt(band[0], (f) => f.maxHp * PRISM_GUESS.beatDamage, 'true');
+      } else for (const a of band) this.healActor(null, a, a.maxHp * PRISM_GUESS.giantHeal);
+    }
+    if (this.isPrismatic('player', 'HEARTSTEEL', 7)) {
+      const band = living('player', 'HEARTSTEEL');
+      if (t >= TRUCK_HIT && t - dt < TRUCK_HIT) {
+        const cx = foes.reduce((n, f) => n + f.x, 0) / Math.max(1, foes.length);
+        for (const f of foes) {
+          this.applyStun(null, f, PRISM_GUESS.truckStun);
+          this.bandVfx('fx_truckhit', { x: cx, z: f.z }, f, '#ffb03a');
+        }
+        hurt(band[0], (f) => f.maxHp * PRISM_GUESS.truckDamage, 'physical');
+      }
+      if (t >= TRUCK_OUT && t - dt < TRUCK_OUT) {
+        for (const a of band) {
+          a.adPct += 0.75;
+          a.apPct += 0.75;
+          a.baseArmor += 75;
+          a.baseMr += 75;
+          a.baseAs *= 1.5;
+          this.refreshActorDerived(a);
+          this.bandVfx('fx_summon', a, a, '#ff5f87');
+        }
+      }
+    }
+    // K/DA 21★: the band ascends to 4 stars one by one, cheapest first.
+    if (this.bands.prismatic.includes('K/DA') && this.kdaStars.player >= 21 && every(2.5)) {
+      const next = living('player', 'K/DA').filter((a) => !a.ascended && a.star < 4).sort((x, y) => (CHAMPIONS[x.champId]?.cost ?? 0) - (CHAMPIONS[y.champId]?.cost ?? 0))[0];
+      if (next) this.ascendToFour(next);
+    }
+    this.pushMosh(dt);
+  }
+
+  /** The mosh pit follows the band around. */
+  private pushMosh(dt: number): void {
+    if (this.isPrismatic('player', '펜타킬', 7) && Math.floor(this.combatElapsed * 4) > Math.floor((this.combatElapsed - dt) * 4)) this.pushBoardStage();
+  }
+
+  /** Four stars are worth half again a three-star's health and attack damage; lower stars catch up first. */
+  private ascendToFour(a: SimCombatActor): void {
+    const def = CHAMPIONS[a.champId];
+    const at = (list: number[] | undefined, base: number, steps: number[], star: number) => (list?.[Math.min(3, star) - 1] ?? base * steps[Math.min(3, star) - 1]) * (star >= 4 ? 1.5 : 1);
+    const hp = at(def.hpByStar, def.hp, [1, 1.8, 3.24], 4) / Math.max(1, at(def.hpByStar, def.hp, [1, 1.8, 3.24], a.star));
+    const ad = at(def.adByStar, def.ad, [1, 1.5, 2.25], 4) / Math.max(1, at(def.adByStar, def.ad, [1, 1.5, 2.25], a.star));
+    a.ascended = true;
+    a.star = 4;
+    const gain = Math.round(a.maxHp * (hp - 1));
+    a.maxHp += gain;
+    a.baseMaxHp += gain;
+    a.hp += gain;
+    a.baseAd *= ad;
+    this.refreshActorDerived(a);
+    audio.levelUp();
+    this.bandVfx('fx_ascend', a, a, '#ffd36b');
+  }
+
+  /** Pentakill bookkeeping on every death: risen summons, the Iron Maiden's scream and the Lightbringer. */
+  private settlePentakillDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    for (const m of [...this.combatActors]) {
+      if (m.champId !== MAIDEN_ID || m.team === dead.team || m.screamed) continue;
+      m.maidenKills = (m.maidenKills ?? 0) + 1;
+      if (m.maidenKills < 5) continue;
+      m.screamed = true;
+      m.alive = true;
+      m.hp = m.maxHp;
+      for (const a of this.combatActors) if (a.alive && a.team === m.team) a.asPct += 0.3;
+      this.bandVfx('fx_scream', m, m, '#5fffd0');
+    }
+    if (dead.executed) this.raiseFallen(dead);
+    if (killer?.team !== 'player' || dead.team !== 'enemy' || !killer.traits.includes('펜타킬')) return;
+    if (this.traitCount('player', '펜타킬') < 7 || ROUND_SCHEDULE[this.scheduleIndex]?.type !== 'pvp') return;
+    if (!this.quests.some((q) => !q.done && q.trait === '펜타킬')) return;
+    const b = this.bands;
+    if (b.lightbringer === killer.champId) b.lightKills += 1;
+    else if (!b.lightbringer) {
+      const kills = (this.pentaKills.get(killer.uid) ?? 0) + 1;
+      this.pentaKills.set(killer.uid, kills);
+      if (kills >= 5) {
+        b.lightbringer = killer.champId;
+        this.showBanner('펜타킬!', `${CHAMPIONS[killer.champId]?.name}이(가) 빛의 인도자가 되었습니다`, 'gold', 2.4);
+      }
+    }
+  }
+
+  /** An executed enemy rises as a ghoul, or as the Iron Maiden for the first one at 7 Pentakill. */
+  private raiseFallen(dead: SimCombatActor): void {
+    const team = dead.team === 'player' ? 'enemy' : 'player';
+    const maiden = dead.executed === 'maiden';
+    const stage = Math.max(1, Math.min(6, ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1));
+    const unit: OwnedUnit = {
+      uid: `penta_${team}_${this.combatActors.length}`, champId: maiden ? MAIDEN_ID : GHOUL_ID, star: 1, location: 'board', col: dead.col, row: dead.row, benchIndex: -1, items: [],
+    };
+    const risen = this.spawnCombatActor(unit, team, [], [], [], this.level, this.playerHp);
+    risen.x = dead.x;
+    risen.z = dead.z;
+    risen.maxHp = risen.baseMaxHp = risen.hp = (maiden ? [1000, 1200, 1300, 1750, 2500, 3000] : [300, 300, 400, 500, 650, 800])[stage - 1];
+    if (!maiden) this.tempBuff(risen, 4, 2, 0, true);
+    this.refreshActorDerived(risen);
+    this.combatActors.push(risen);
+    this.bandVfx('fx_raise', risen, risen, '#5fffd0', maiden ? 'maiden' : undefined);
+  }
+
+  /** Ionic Spark 7: every second player combat brings 5 gold and a charm; the four bundles come in random order. */
+  private settleDeliveries(): void {
+    const b = this.bands;
+    if (this.traitCount('player', 'Ionic Spark') < 7 || ++b.deliveryFights % 2) return;
+    if (b.bundles.length === 0) b.bundles = Object.keys(CHARMS).sort(() => Math.random() - 0.5);
+    const charm = b.bundles.pop() as ItemId;
+    this.gold += 5;
+    this.showToast(`팬들의 배송: 5G${this.grantItemToBench(charm) ? ` + ${ITEMS[charm].name}` : ''}`);
+  }
+
   /** Rock 5: a piercing blast through the most enemies. Rock 7: two bolts every 3s echoing 18% of Rock damage. */
   private tickInfernalIdols(dt: number): void {
     for (const [uid, state] of this.idols) {
@@ -4032,19 +4392,46 @@ export class TftGameEngine {
     }
   }
 
+  private traitCount(team: 'player' | 'enemy', id: string): number {
+    return (team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === id)?.count ?? 0;
+  }
+
   /**
-   * Beach Pop 3/5 grants 1/2 placeable instruments. There is no placement UI yet, so each goes where it
-   * reaches the most allies (on a Beach Pop champion's hex).
+   * Beach Pop 3/5 brings 1/2 instruments. Each fills a hex of its own; the player drags them where they
+   * like, and one whose hex is missing or taken moves to the free hex next to the most allies.
    */
   private placeInstruments(team: 'player' | 'enemy', board: OwnedUnit[]): void {
-    const traits = team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits;
-    const count = traits.find((t) => t.id === '비치 팝')?.count ?? 0;
-    const reach = (u: OwnedUnit) => board.filter((o) => hexDistance(o, u) <= 1).length;
-    this.instruments[team] = count < 3 ? [] : board
-      .filter((u) => getUnitTraits(u).includes('비치 팝'))
-      .sort((a, b) => reach(b) - reach(a))
-      .slice(0, count >= 5 ? 2 : 1)
-      .map((u) => ({ col: u.col, row: u.row }));
+    const count = this.traitCount(team, '비치 팝');
+    const want = count >= 5 ? 2 : count >= 3 ? 1 : 0;
+    const spots: HexCoord[] = [];
+    const free = (h: HexCoord) => !board.some((u) => u.col === h.col && u.row === h.row) && !spots.some((s) => s.col === h.col && s.row === h.row);
+    const reach = (h: HexCoord) => board.reduce(
+      (n, u) => n + (hexDistance(u, h) === 1 && !spots.some((s) => hexDistance(u, s) === 1) ? (getUnitTraits(u).includes('비치 팝') ? 2 : 1) : 0), 0);
+    const rows = team === 'player' ? [4, 5, 6, 7] : [3, 2, 1, 0];
+    for (let i = 0; i < want; i++) {
+      const kept = team === 'player' ? this.bands.instruments[i] : undefined;
+      if (kept && free(kept)) {
+        spots.push(kept);
+        continue;
+      }
+      let best: HexCoord | null = null;
+      for (const row of rows) {
+        for (let col = 0; col < BOARD_COLS; col++) {
+          const h = { col, row };
+          if (free(h) && (!best || reach(h) > reach(best))) best = h;
+        }
+      }
+      if (best) spots.push(best);
+    }
+    this.instruments[team] = spots;
+    if (team === 'player' && want > 0) this.bands.instruments = spots;
+  }
+
+  /** Instruments as things the scene can draw (and the player can drag). */
+  private instrumentUnits(team: 'player' | 'enemy'): OwnedUnit[] {
+    return this.instruments[team].map((h, i) => ({
+      uid: `instrument_${team}_${i}`, champId: i ? 'prop_maracas' : 'prop_guitar', star: 1, location: 'board', col: h.col, row: h.row, benchIndex: -1, items: [],
+    }));
   }
 
   private itemSuits(itemId: ItemId, champId: string): boolean {
@@ -4095,6 +4482,7 @@ export class TftGameEngine {
       unitSide: team,
       pvpCombats: this.pvpCombatsPlayed,
       malzaharInstruments: team === 'player' ? this.malzaharInstruments : 0,
+      heartsteelBonus: team === 'player' ? this.heartsteelBonus(u, boardUnits) : 0,
     });
     const hasPlayerAug = (id: string): boolean => team === 'player' && augs.some((a) => a.id === id);
     const excessShieldCap = team === 'player'
@@ -4441,7 +4829,9 @@ export class TftGameEngine {
       songShield: this.kdaStars[a.team] >= 5 && a.traits.includes('K/DA') && this.combatElapsed < 16,
       hero: !!a.hero,
       lift: this.isMounted(a) ? 1.15 : 0,
-      sizeMul: this.isMounted(a) ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
+      hidden: this.isRidingTruck(a),
+      giant: !!a.giant,
+      sizeMul: a.giant ? 1.55 : this.isMounted(a) ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
       lying: a.hero === 'Renekton' && !!a.heroWaiting,
       launched: !!a.launched,
     }));
@@ -4988,7 +5378,7 @@ export class TftGameEngine {
         if (discoCount >= 1) {
           this.healActor(a, a, a.maxHp * 0.008 * dt, false);
         }
-        if (beachCount >= 3 && this.instruments[team].some((spot) => hexDistance(spot, { col: a.col, row: a.row }) <= 1)) {
+        if (beachCount >= 3 && this.instruments[team].some((spot) => hexDistance(spot, { col: a.col, row: a.row }) === 1)) {
           a.beachTimer += dt;
           if (a.beachTimer >= 3) {
             a.beachTimer -= 3;
@@ -5034,12 +5424,9 @@ export class TftGameEngine {
     this.combatElapsed += dt;
     this.tickAugmentTimers(dt);
     this.unlockStats.captivatedSeconds += dt * this.combatActors.filter((a) => a.alive && a.team === 'enemy' && this.captivated.has(a.uid)).length;
-    // Ionic Spark fans cheer each member every 4s.
-    if (Math.floor(this.combatElapsed / 4) > Math.floor((this.combatElapsed - dt) / 4) && (this.combatPlayerTraits.find((t) => t.id === 'Ionic Spark')?.count ?? 0) >= 3) {
-      this.unlockStats.ionicCheers += this.combatActors.filter((a) => a.alive && a.team === 'player' && a.traits.includes('Ionic Spark')).length;
-    }
     this.tickInfernalIdols(dt);
     this.tickKda(dt);
+    this.tickBands(dt);
     this.tickSpellNumbers(dt);
 
     for (const actor of this.combatActors) {
@@ -5416,7 +5803,7 @@ export class TftGameEngine {
         // The projectile leaves the hand now; everything the skill does waits for it to arrive.
         const aim = this.thrownSkillTarget(caster, target, foes);
         const flight = flightTime(caster, aim, speed);
-        const big = caster.champId === 'DA_Ezreal19' && (caster.spellCastCount + 1) % 3 === 0;
+        const big = caster.champId === 'DA_Ezreal19' && caster.bias && (caster.spellCastCount + 1) % 3 === 0;
         this.bridge?.onVfx({
           kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: aim.x, toZ: aim.z,
           color: CHAMPIONS[caster.champId]?.palette.glow ?? '#ffffff', flight, part: big ? 'big' : undefined,
@@ -6320,6 +6707,13 @@ export class TftGameEngine {
           for (const f of usePool) totalDealt += this.applyDamage(caster, f, per, 'magic', { isSkill: true });
         }
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: target.x, toZ: target.z, color: '#ff86a4', text: '스포트라이트!' });
+        if (caster.bias) {
+          const blast = Math.max(1, Math.round([35, 52, 72][starIdx] * scale));
+          seq(5, 0.6, (i) => {
+            const at = focusTarget();
+            return at ? shoot(at, blast, 'magic', '#ff86a4', 16, { hit: i, hits: 5, part: 'blast' }) : 0;
+          }, { start: 0.25, lasting: true });
+        }
       } else if (caster.champId === 'DA_Aurora19') {
         const hi = Math.max(1, Math.round([320, 480, 2000][starIdx] * scale));
         const lo = Math.max(1, Math.round([95, 145, 1500][starIdx] * scale));
@@ -6472,7 +6866,13 @@ export class TftGameEngine {
           return shoot(xt, fDmg, 'physical', '#ffd86b', 0, { hit: i, hits: feathers }, { flight: gather + flightTime(caster, xt, 22) });
         }, { channel: true });
       } else if (caster.champId === 'DA_Yone19') {
-        const strikes = starIdx >= 2 ? 30 : 10;
+        const strikes = (starIdx >= 2 ? 30 : 10) + (caster.bias ? 2 : 0);
+        const pierce = (f: SimCombatActor) => {
+          if (!caster.bias) return;
+          f.armorShredPct = Math.max(f.armorShredPct, 0.3);
+          f.armorShredTimer = Math.max(f.armorShredTimer, 0.3);
+          this.refreshActorDerived(f);
+        };
         const sDmg = Math.max(1, Math.round([42, 63, 350][starIdx] * scale));
         seq(strikes, 0.95, (i) => {
           const pool = enemiesByDistance(caster).slice(0, 3);
@@ -6480,6 +6880,7 @@ export class TftGameEngine {
           const others = pool.filter((f) => f !== primary);
           const yf = i % 5 < 3 || others.length === 0 ? primary : others[i % others.length];
           if (!yf) return 0;
+          pierce(yf);
           fx(yf, i % 2 === 0 ? '#ff5f87' : '#6fb8ff', { hit: i, hits: strikes });
           return hurt(yf, sDmg, 'physical');
         }, { channel: true });
@@ -6488,10 +6889,7 @@ export class TftGameEngine {
           const ct = focusTarget();
           if (!ct) return 0;
           fx(ct, '#ff5f87', { part: 'cleave', isCrit: true });
-          if (caster.traits.includes('HEARTSTEEL')) {
-            ct.armorShredPct = Math.max(ct.armorShredPct, 0.3);
-            ct.armorShredTimer = Math.max(ct.armorShredTimer, 1);
-          }
+          pierce(ct);
           return hurt(ct, cleave, 'physical', true);
         }, { start: 1.0, channel: true });
       } else if (caster.champId === 'DA_Yorick19') {
@@ -6727,9 +7125,10 @@ export class TftGameEngine {
         totalDealt += this.applyDamage(caster, topFoe, Math.max(1, Math.round([90, 135, 200][starIdx] * scale)), 'magic', { isSkill: true });
         this.bridge?.onVfx({ kind: 'spell', champId: caster.champId, fromX: caster.x, fromZ: caster.z, toX: topFoe.x, toZ: topFoe.z, color: '#66e3ff', text: '고치!' });
       } else if (caster.champId === 'DA_Ezreal19') {
-        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([230, 345, 530][starIdx] * scale)), 'physical', { isSkill: true });
-        const rad = caster.spellCastCount % 3 === 0 ? 3.6 : 2.2;
-        const spl = Math.max(1, Math.round([76, 114, 175][starIdx] * scale));
+        const boom = scale * (caster.bias ? 1.25 : 1);
+        totalDealt += this.applyDamage(caster, target, Math.max(1, Math.round([230, 345, 530][starIdx] * boom)), 'physical', { isSkill: true });
+        const rad = caster.bias && caster.spellCastCount % 3 === 0 ? 3.6 : 2.2;
+        const spl = Math.max(1, Math.round([76, 114, 175][starIdx] * boom));
         for (const f of foes.filter((x) => x.alive && x.uid !== target.uid && worldDistance(target.x, target.z, x.x, x.z) <= rad)) {
           totalDealt += this.applyDamage(caster, f, spl, 'physical', { isSkill: true });
         }
@@ -7203,6 +7602,9 @@ export class TftGameEngine {
           this.bridge?.onVfx({ kind: 'spell', champId: a.champId, fromX: a.x, fromZ: a.z, toX: target.x, toZ: target.z, color: '#d96bff' });
         }
         break;
+      case 'DA_KSante19':
+        if (a.bias) physical(target, [50, 75, 120][si] * this.skillScale(a));
+        break;
       case 'DA_Aphelios19':
         if (a.throwables) physical(target, a.throwables * [9, 14, 200][si] * (a.ad / Math.max(1, a.baseAd)));
         if (n % 4 === 0) a.throwables = Math.min(15, (a.throwables ?? 0) + 1);
@@ -7258,9 +7660,7 @@ export class TftGameEngine {
     }
     if (target.champId === 'DA_Garen19' && target.traits.includes('신스웨이브')) target.synthShieldBank += healed;
     if (healed > 0) {
-      if (source && source.team === 'player' && this.hasHeartsteelQuest() && CHAMPIONS[source.champId]?.traits.includes('HEARTSTEEL')) {
-        this.hsHealed += healed;
-      }
+      if (source && this.countsForHeartsteel(source)) this.bands.heartsteel.healed += healed;
       if (showVfx) {
         this.bridge?.onVfx({
           kind: 'heal',
@@ -7351,6 +7751,7 @@ export class TftGameEngine {
   }
 
   private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    this.settlePentakillDeath(dead, killer);
     if (dead.team === 'player' && !this.isBot(dead) && dead.items.length === 0 && this.hasAugment('DA_GoodForSomethingI') && Math.random() < 0.45) {
       this.gold += 1;
     }
@@ -7376,8 +7777,7 @@ export class TftGameEngine {
     }
     if (killer?.team === 'player' && dead.team === 'enemy') {
       if (this.hasAugment('DA_Pilfer') && !this.pilferId && STANDARD_CHAMPION_IDS.includes(dead.champId)) this.pilferId = dead.champId;
-      if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === 'DA_InfernalIdol19')) this.rockTakedowns += 1;
-      if (this.hasAugment('DA_Pentakill19_GatheringStorm') && killer.traits.includes('펜타킬')) this.gatheringHp += 6;
+      if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === INFERNAL_IDOL_ID)) this.rockTakedowns += 1;
       if (this.hasAugment('DA_DeadlierBlades') && killer.items.includes('DA_Deathblade')) this.takedownBonus.ad += 0.01;
       if (this.hasAugment('DA_DeadlierCaps') && killer.items.includes('DA_RabadonsDeathcap')) this.takedownBonus.ap += 0.01;
     }
@@ -7745,11 +8145,11 @@ export class TftGameEngine {
     if (attacker.team === 'player') {
       this.combatDealt += dealt;
       this.combatDamageByUid.set(attacker.uid, (this.combatDamageByUid.get(attacker.uid) ?? 0) + dealt);
-      if (this.hasHeartsteelQuest() && attacker.traits.includes('HEARTSTEEL')) this.heartsteelDamageDealt += dealt;
+      if (damageType !== 'true' && this.countsForHeartsteel(attacker)) this.bands.heartsteel[damageType] += dealt;
     }
     if (target.team === 'player') {
       this.combatTaken += dealt;
-      if (this.hasHeartsteelQuest() && target.traits.includes('HEARTSTEEL')) this.hsMitigated += dealt;
+      if (this.countsForHeartsteel(target)) this.bands.heartsteel.mitigated += Math.max(0, rawAmount - finalDmg) + absorbed;
     }
     if (dealt > 0) {
       // Collab (3/5) & Sona unlock: every 8 hits dealt or taken triggers Inspiration.
@@ -7938,16 +8338,16 @@ export class TftGameEngine {
       this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
     }
 
-    // Pentakill execution: enemies at 10% HP or less are executed (2/3/4 times per combat).
-    if (target.alive && attacker.traits.includes('펜타킬')) {
-      const pentaCount = (attacker.team === 'player' ? this.combatPlayerTraits : this.combatEnemyTraits).find((t) => t.id === '펜타킬')?.count ?? 0;
-      if (pentaCount >= 3) {
-        const limit = pentaCount >= 7 ? 4 : pentaCount >= 5 ? 3 : 2;
-        if (target.hp > 0 && target.hp / Math.max(1, target.maxHp) <= 0.1 && this.teamExecutions[attacker.team] < limit) {
-          target.hp = 0;
-          this.teamExecutions[attacker.team] += 1;
-          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
-        }
+    // Pentakill (3/5/7): the first 2/3/4 enemies below 10% health are executed and rise again on the other side.
+    if (target.alive && target.hp <= target.maxHp * 0.1 && !target.executed && !this.isSummon(target)) {
+      const pentas = this.traitCount(attacker.team, '펜타킬');
+      const n = this.teamExecutions[attacker.team];
+      if (pentas >= 3 && n < (pentas >= 7 ? 4 : pentas >= 5 ? 3 : 2)) {
+        this.teamExecutions[attacker.team] += 1;
+        target.hp = 0;
+        target.executed = pentas >= 7 && n === 0 ? 'maiden' : 'ghoul';
+        if (attacker.team === 'player' && this.hasAugment('DA_Pentakill19_GatheringStorm')) this.gatheringHp += 6;
+        this.bridge?.onVfx({ kind: 'spell', champId: 'fx_execute', fromX: attacker.x, fromZ: attacker.z, toX: target.x, toZ: target.z, color: '#ff5252' });
       }
     }
 
@@ -7966,6 +8366,7 @@ export class TftGameEngine {
       }
     }
 
+    if (attacker.shadowForm && !opts.echo && dealt > 0 && target.alive && target.hp > 0) this.applyDamage(attacker, target, dealt * 0.35, 'magic', { echo: true, isSkill: opts.isSkill });
     if (target.hp <= 0 && target.alive) this.olafLastStand(target);
     if (target.hp <= 0 && target.alive) {
       target.hp = 0;
@@ -8290,6 +8691,7 @@ export class TftGameEngine {
           this.showToast(`8비트 고득점 갱신: ${bitThresholds[this.bitTierIndex - 1].toLocaleString()}점 → +5G`);
         }
       }
+      if (!isPvE) this.settleDeliveries();
       if (!isPvE) this.settleTraitCounters(playerWon, playerWon ? Math.max(0, damageToOpponent) : 0);
       if (!isPvE) this.settleQuests(playerWon, this.currentEnemyId ?? 'shadow', playerWon ? damageToOpponent : 0);
       if (!isPvE) this.settleAugmentsAfterCombat(playerWon, this.players.find((p) => p.id === this.currentEnemyId)?.hp ?? 0);
@@ -8426,14 +8828,9 @@ export class TftGameEngine {
 
     // Set 19 trait quest progress uses the board's active traits, then the Tactician reacts:
     // our Little Legend celebrates a win; after a loss the opponent's Tactician runs in and taunts.
-    const playerActiveTraits = new Set(
-      computeActiveTraits(this.units.filter((u) => u.location === 'board'))
-        .filter((t) => t.tier > 0)
-        .map((t) => t.id),
-    );
-    this.updateQuestProgress({ won: playerWon, activeTraits: playerActiveTraits });
+    this.updateQuestProgress();
     this.bridge?.onTacticianEmote(playerWon ? 'victory' : 'defeat');
-    this.bridge?.onBoardStage?.({ count: null, beach: [], spark: null, kda: false });
+    this.bridge?.onBoardStage?.({ count: null, beach: [], spark: { player: false, enemy: false }, fansign: null, mosh: null, gold: false, kda: false });
     const strike = playerWon ? damageToOpponent : hpLost;
     if (strike > 0 && !(isPvE && playerWon)) {
       const winners = this.combatActors.filter((a) => a.alive && a.team === (playerWon ? 'player' : 'enemy'));
@@ -9266,7 +9663,7 @@ export class TftGameEngine {
         this.healActor(caster, caster, caster.maxHp * 0.1, false);
         break;
       case 'Sett': {
-        total += hit(target, caster.ad * 3, 'physical', '#ff5f87');
+        total += hit(target, caster.ad * 3 * (caster.bias && CHAMPIONS[target.champId]?.role === 'tank' ? 1.45 : 1), 'physical', '#ff5f87');
         if (target.alive && target.hp <= target.maxHp * 0.25) total += hit(target, target.hp + target.shield + 9999, 'true', '#ffd36b', 'execute');
         if (!target.alive) {
           const dx = target.x - caster.x;
@@ -9471,7 +9868,7 @@ export class TftGameEngine {
     if (this.hasAugment('DA_HeartOfSteel') && every(10) && allies.some((a) => a.items.some((i) => i.startsWith('DA_SteadfastHeart')))) {
       this.heartHp += 18;
     }
-    if (this.hasAugment('DA_DemonVision19_RockAllNite') && every(2) && allies.some((a) => a.champId === 'DA_InfernalIdol19')) {
+    if (this.hasAugment('DA_DemonVision19_RockAllNite') && every(2) && allies.some((a) => a.champId === INFERNAL_IDOL_ID)) {
       for (const a of allies) if (a.traits.includes('락')) {
         a.adPct += 0.01;
         a.apPct += 0.01;
@@ -9895,7 +10292,7 @@ export class TftGameEngine {
   }
 
   private syncHumanSummary(): void {
-    this.checkKdaAscension();
+    this.updateBands();
     this.updateSeraphineForm();
     const human = this.players.find((p) => p.isHuman);
     if (!human) return;
@@ -9905,7 +10302,7 @@ export class TftGameEngine {
     human.streak = this.streak;
     human.boardUnits = this.units.filter((u) => u.location === 'board');
     // Keep live quest counters (K/DA star total) in sync whenever the roster changes.
-    this.updateQuestProgress(null);
+    this.updateQuestProgress();
     this.pushMpState();
   }
 
@@ -9915,7 +10312,12 @@ export class TftGameEngine {
       this.bridge?.onSyncBench?.(this.units.filter((u) => u.location === 'bench'));
       return;
     }
-    this.bridge?.onSyncPlanning(this.units, this.currentEnemyUnits);
+    const board = this.units.filter((u) => u.location === 'board');
+    this.combatPlayerTraits = computeActiveTraits(board);
+    this.combatEnemyTraits = computeActiveTraits(this.currentEnemyUnits);
+    this.placeInstruments('player', board);
+    this.placeInstruments('enemy', this.currentEnemyUnits);
+    this.bridge?.onSyncPlanning([...this.units, ...this.instrumentUnits('player')], [...this.currentEnemyUnits, ...this.instrumentUnits('enemy')]);
     this.pushBoardStage();
   }
 
@@ -9935,20 +10337,21 @@ export class TftGameEngine {
     if (shown && spots.length > 0) {
       for (let row = 0; row < BOARD_ROWS; row++) {
         for (let col = 0; col < BOARD_COLS; col++) {
-          if (spots.some((s) => hexDistance(s, { col, row }) <= 1)) beach.push({ col, row });
+          if (spots.some((s) => s.row >= 4 === row >= 4 && hexDistance(s, { col, row }) === 1)) beach.push({ col, row });
         }
       }
     }
-    let spark: { x: number; z: number } | null = null;
-    if (shown && count('Ionic Spark') >= 3) {
-      const at = board.filter((u) => getUnitTraits(u).includes('Ionic Spark')).map((u) => hexToWorld(u.col, u.row));
-      if (at.length > 0) spark = { x: at.reduce((s, p) => s + p.x, 0) / at.length, z: at.reduce((s, p) => s + p.z, 0) / at.length };
-    }
+    const sparks = count('Ionic Spark');
+    const pentas = this.phase === 'combat' && this.isPrismatic('player', '펜타킬', 7)
+      ? this.combatActors.filter((a) => a.alive && a.team === 'player' && a.traits.includes('펜타킬')) : [];
     const enemyStars = this.combatEnemyTraits.find((t) => t.id === 'K/DA')?.count ?? 0;
     this.bridge.onBoardStage({
       count: shown && this.phase === 'planning' ? { fielded: countTeamSlots(board), cap: this.boardCap() } : null,
       beach,
-      spark,
+      spark: { player: shown && sparks >= 3, enemy: shown && fighting && this.traitCount('enemy', 'Ionic Spark') >= 3 },
+      fansign: shown && !fighting && sparks >= 7 && this.quests.some((q) => !q.done && q.trait === 'Ionic Spark') ? FANSIGN_HEX : null,
+      mosh: pentas.length > 0 ? { x: pentas.reduce((n, a) => n + a.x, 0) / pentas.length, z: pentas.reduce((n, a) => n + a.z, 0) / pentas.length } : null,
+      gold: this.phase === 'combat' && this.record.side === 'B' && this.isPrismatic('player', 'True Damage', 5),
       kda: this.phase === 'combat' && Math.max(count('K/DA'), enemyStars) >= 15,
     });
   }
@@ -10073,6 +10476,7 @@ export class TftGameEngine {
             unitSide: 'player',
             pvpCombats: this.pvpCombatsPlayed,
             malzaharInstruments: this.malzaharInstruments,
+            heartsteelBonus: this.heartsteelBonus(u, boardUnits),
           });
           // Star-scaled base stats without items / traits / augments (for the base-vs-bonus tooltip).
           const baseSt = computeUnitStats({ ...u, items: [] }, [], [], { playerLevel: this.level, playerHp: this.playerHp, boardUnits, unitSide: 'player', pvpCombats: this.pvpCombatsPlayed });

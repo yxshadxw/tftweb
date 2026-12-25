@@ -302,6 +302,10 @@ export interface PlayerSummary {
 export interface CombatUnitSnapshot {
   /** K/DA's song shield is a dark crimson dome instead of the usual pale bubble. */
   songShield?: boolean;
+  /** Off the board for a moment (HEARTSTEEL riding in on their truck). */
+  hidden?: boolean;
+  /** True Damage's GIANTS: huge and made of blue light. */
+  giant?: boolean;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';

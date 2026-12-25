@@ -26,7 +26,7 @@ import {
 } from './championModels';
 import type { CastVariant } from './castTimings';
 import { SkillFx } from './skillFx';
-import { BoardFx } from './boardFx';
+import { BoardFx, buildInstrument } from './boardFx';
 import type { BoardStage } from './boardFx';
 import {
   DEFAULT_PENGU_CUSTOMIZATION,
@@ -204,6 +204,8 @@ void main() {
 `;
 
 interface UnitVisualEntry {
+  hidden?: boolean;
+  giant?: boolean;
   lift?: number;
   sizeMul?: number;
   lying?: boolean;
@@ -804,7 +806,15 @@ export class TftArenaScene {
     this.setupPostProcessing(width, height);
 
     this.skillFx.prewarm();
-    this.boardFx = new BoardFx(this.scene);
+    this.boardFx = new BoardFx(this.scene, (id) => {
+      const rig = buildChampionRig(id, 1, 'player', this.textures.contactShadow);
+      rig.root.traverse((o) => { o.raycast = () => {}; });
+      return {
+        root: rig.root,
+        get mixer() { return rig.mixer; },
+        play: (state) => rig.playAction(state),
+      };
+    });
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -1343,6 +1353,10 @@ export class TftArenaScene {
     this.boardFx.setStage(stage);
   }
 
+  public driveTruck(): void {
+    this.boardFx.driveTruck();
+  }
+
   public openPortal(): void {
     this.boardFx.openPortal();
   }
@@ -1687,6 +1701,8 @@ export class TftArenaScene {
         // Clear any hero-augment staging from the fight.
         existing.lift = 0;
         existing.sizeMul = 1;
+        existing.hidden = false;
+        existing.giant = false;
         existing.lying = false;
         existing.launchT = undefined;
         if (existing.heroRing) {
@@ -1706,6 +1722,10 @@ export class TftArenaScene {
 
       const def = CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
       const rig = buildChampionRig(u.champId, u.star, team, this.textures.contactShadow);
+      if (u.champId === 'prop_guitar' || u.champId === 'prop_maracas') {
+        rig.body.visible = false;
+        rig.root.add(buildInstrument(u.champId));
+      }
       // New champions drop onto the board/bench from above with a little spawn pop (real TFT buy-in).
       rig.root.position.set(pos.x, 1.7, pos.z);
       rig.root.rotation.y = facing;
@@ -1821,6 +1841,20 @@ export class TftArenaScene {
       entry.lift = u.lift ?? 0;
       entry.sizeMul = u.sizeMul ?? 1;
       entry.lying = u.lying;
+      entry.giant = u.giant;
+      if (entry.hidden && !u.hidden) {
+        // Jumps down from the truck.
+        entry.rig.root.visible = true;
+        entry.rig.root.position.set(u.x, 3.4, u.z);
+      }
+      entry.hidden = u.hidden;
+      if (u.hidden) entry.rig.root.visible = false;
+      if (u.star !== entry.star) {
+        entry.star = u.star;
+        entry.rig.baseScale = getChampionBaseScale(CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID], u.star);
+        entry.starPulse = 1;
+        this.updateDomBarStars(entry);
+      }
       if (u.launched && entry.launchT === undefined) entry.launchT = 0;
       if (u.hero && !entry.heroRing) {
         const ring = new THREE.Mesh(
@@ -1844,7 +1878,7 @@ export class TftArenaScene {
 
     // Hide bench units during combat check? Keep bench visible, only remove gone combat ghosts
     for (const [uid, entry] of this.unitVisuals) {
-      if (entry.location === 'board' && !seen.has(uid)) {
+      if (entry.location === 'board' && !seen.has(uid) && !uid.startsWith('instrument_')) {
         this.removeUnitVisual(uid);
       }
     }
@@ -2553,6 +2587,7 @@ export class TftArenaScene {
     bar.style.width = `${60 + entry.star * 6}px`;
     bar.style.transform = 'translate(-50%, -100%)';
     bar.style.pointerEvents = 'none';
+    if (entry.champId.startsWith('prop_')) bar.style.visibility = 'hidden';
 
     const itemRow = document.createElement('div');
     itemRow.style.display = 'none';
@@ -2969,7 +3004,7 @@ export class TftArenaScene {
     }
 
     // Drag-to-sell onto the shop dock (works on both mobile touch and desktop mouse).
-    if (this.isPointInSellZone(e.clientX, e.clientY) && this.callbacks.onSellUnit) {
+    if (this.isPointInSellZone(e.clientX, e.clientY) && this.callbacks.onSellUnit && !uid.startsWith('instrument_')) {
       this.dragUid = null;
       this.callbacks.onSellUnit(uid);
       return;
@@ -3614,7 +3649,9 @@ export class TftArenaScene {
         const glowHex = new THREE.Color(CHAMPIONS[u.champId]?.palette.glow ?? '#7cf5f0').getHex();
         u.rig.setTint(glowHex, p * 0.1);
       } else if (u.flashTimer <= 0) {
-        u.rig.setTint(0, 0);
+        // GIANTS glow like blue crystal.
+        if (u.giant) u.rig.setTint(0x2f8dff, 0.75);
+        else u.rig.setTint(0, 0);
       }
     }
 
@@ -3776,7 +3813,7 @@ export class TftArenaScene {
 
     for (const u of this.unitVisuals.values()) {
       if (!u.domBar) continue;
-      if (!showBars || !u.alive || (u.location === 'bench' && this.currentPhase === 'combat')) {
+      if (!showBars || !u.alive || u.hidden || (u.location === 'bench' && this.currentPhase === 'combat')) {
         if (u.domBar.style.display !== 'none') u.domBar.style.display = 'none';
         continue;
       }

@@ -2425,6 +2425,20 @@ export const LOOKS: Record<string, Look> = {
   summon_infernal_idol: (f, c) => { f.streak(c.from, c.to, '#ff5a1e', { headColor: '#ffe0a0', size: 0.8, width: 0.4, time: 0.2, tail: 0.6, lift: 0.6, land: () => f.explosion(c.to, '#ff5a1e', '#ffd98a', 1.4) }); f.rise(c.from, '#ff8a3a', 'glow', 4, 1); },
 
   // ---- Items, traits and transformations ----
+  fx_letter: (f, c) => f.streak(c.from, c.to, '#ff8ad0', { head: 'heart', headColor: '#ffd1ec', size: 0.55, width: 0.2, time: 0.55, tail: 0.6, lift: 1.4, land: () => { f.rise(c.to, '#ff9ad8', 'heart', 3, 0.6, 0.6); } }),
+  fx_gift: (f, c) => f.streak(c.from, c.to, '#ffd23a', { head: 'star', headColor: '#fff0b0', size: 0.95, width: 0.4, time: 0.6, tail: 0.7, lift: 1.8, land: () => { f.burst(c.to, '#ffd23a', 1.5); f.rise(c.to, '#ff8ad0', 'star', 6, 0.9, 0.9); f.pillar(c.to, '#ff9ad8', 0.5, 4, 0.4); } }),
+  fx_fanrush: (f, c) => f.streak(c.from, c.to, '#ff5ab8', { head: 'heart', headColor: '#ffc0e6', size: 0.7, width: 0.35, time: 0.2, tail: 0.6, lift: 0.4, land: () => { f.burst(c.to, '#ff7ac8', 1.4); f.scatter(c.to, 'star', '#ffb0e0', 5, 1.3, 0.35, 0.45); } }),
+  fx_knowmyname: (f, c) => { f.ring(c.to, '#36e0c8', 1.5, 0.35); f.burst(c.to, '#8ffff0', 1.1); f.rise(c.to, '#5ff0dc', 'note', 2, 0.6, 0.6); },
+  fx_shadow: (f, c) => { f.dust(c.to, '#2a1040', 7, 1.3, 0.9); f.brush(c.to, '#8a3aff', 1.6, 0.6, 1.3, 0.3); f.ring(c.to, '#7a3aff', 1.6, 0.4, true); },
+  fx_truckhit: (f, c) => { f.impact(c.to, '#ffcf6a', 1.6); f.dust(c.to, '#b8a890', 5, 1.3, 0.7); f.scatter(c.to, 'rock', '#8a7a68', 4, 1.4, 0.3, 0.5); f.quake(0.2); },
+  fx_raise: (f, c) => {
+    const big = c.part === 'maiden';
+    f.ring(c.to, '#3affc0', big ? 2.6 : 1.4, 0.5);
+    f.dust(c.to, '#1f4a3c', big ? 9 : 5, big ? 1.9 : 1.1, 0.8);
+    f.pillar(c.to, '#5fffd0', big ? 1.1 : 0.5, big ? 7 : 4, 0.6);
+    if (big) f.quake(0.25);
+  },
+  fx_scream: (f, c) => { for (const i of [0, 1, 2]) f.after(i * 0.14, () => f.ring(c.to, i % 2 ? '#b07aff' : '#5fffd0', 5 + i, 0.6)); f.burst(c.to, '#dffff4', 2.4); f.quake(0.35); },
   fx_gold: (f, c) => { f.rise(c.to, '#ffffff', 'coin', 3, 0.5, 0.7); f.glow(c.to, '#ffcf4a', 1, 0.25); },
   fx_power: (f, c) => { f.rise(c.to, '#8f7bff', 'glow', 5, 0.7, 0.8); f.ring(c.to, '#7a6aff', 1, 0.45, true); },
   fx_shield: (f, c) => { f.ring(c.to, '#bfe8ff', 1, 0.3); },

@@ -8,14 +8,31 @@ export interface BoardStage {
   count: { fielded: number; cap: number } | null;
   /** Hexes a Beach Pop instrument reaches. */
   beach: HexCoord[];
-  /** Middle of the Ionic Spark group; fans gather beside the board. */
-  spark: { x: number; z: number } | null;
+  /** Ionic Spark's star stage with its fans: on the left bank for the player, on the right for the opponent. */
+  spark: { player: boolean; enemy: boolean };
+  /** Hex where Ionic Spark members sign the album. */
+  fansign: HexCoord | null;
+  /** Middle of the prismatic Pentakill mosh pit. */
+  mosh: { x: number; z: number } | null;
+  /** Prismatic True Damage, side B: the whole floor is covered in coins. */
+  gold: boolean;
   /** K/DA's big songs frame the whole board in violet light. */
   kda: boolean;
 }
 
 const EDGE_X = 7.35;
 const EDGE_Z = 7.0;
+
+/** A real model standing in the scenery, as the arena builds it. */
+export interface StageProp {
+  root: THREE.Object3D;
+  mixer?: THREE.AnimationMixer;
+  play: (state: 'idle' | 'run' | 'cast') => void;
+}
+const BANKS = [
+  { side: 'player', x: -9.6, z: -1.2 },
+  { side: 'enemy', x: 9.6, z: -2.6 },
+] as const;
 
 const flat = <T extends THREE.BufferGeometry>(g: T): T => {
   g.rotateX(-Math.PI / 2);
@@ -43,6 +60,54 @@ const starPath = (g: CanvasRenderingContext2D, x: number, y: number, r: number, 
   g.closePath();
 };
 
+/** Beach Pop's instruments, as tall as a champion: a wooden guitar on its end and a pair of maracas. */
+export function buildInstrument(kind: string): THREE.Group {
+  const g = new THREE.Group();
+  const mat = (color: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    g.add(mesh);
+    return mesh;
+  };
+  if (kind === 'prop_guitar') {
+    const wood = mat('#d98a3c');
+    const edge = mat('#7a3f1a');
+    const black = mat('#2a1a14');
+    for (const [r, y] of [[0.62, 0.68], [0.46, 1.38]] as const) {
+      add(new THREE.CylinderGeometry(r, r, 0.3, 28), edge, 0, y, 0).rotation.x = Math.PI / 2;
+      add(new THREE.CylinderGeometry(r * 0.93, r * 0.93, 0.33, 28), wood, 0, y, 0).rotation.x = Math.PI / 2;
+    }
+    add(new THREE.CylinderGeometry(0.17, 0.17, 0.35, 20), black, 0, 1.15, 0).rotation.x = Math.PI / 2;
+    add(new THREE.BoxGeometry(0.5, 0.08, 0.38), black, 0, 0.55, 0);
+    add(new THREE.BoxGeometry(0.17, 1.3, 0.12), edge, 0, 2.3, 0.1);
+    add(new THREE.BoxGeometry(0.28, 0.4, 0.12), black, 0, 3.05, 0.1);
+    for (const x of [-0.05, 0, 0.05]) add(new THREE.BoxGeometry(0.012, 2.3, 0.01), mat('#f4ead0'), x, 1.75, 0.18);
+    g.rotation.set(-0.12, 0.35, 0.14);
+  } else {
+    for (const [x, lean, color] of [[-0.42, 0.22, '#e8583a'], [0.42, -0.22, '#2fb5a8']] as const) {
+      const one = new THREE.Group();
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 1, 12), mat('#c98a4a'));
+      stick.position.y = 0.5;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 16), mat(color));
+      head.scale.y = 1.2;
+      head.position.y = 1.4;
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 8, 24), mat('#ffe08a'));
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 1.4;
+      for (const m of [stick, head, band]) {
+        m.castShadow = true;
+        one.add(m);
+      }
+      one.position.x = x;
+      one.rotation.z = lean;
+      g.add(one);
+    }
+  }
+  return g;
+}
+
 export class BoardFx {
   private readonly root = new THREE.Group();
   private readonly owned: Array<{ dispose: () => void }> = [];
@@ -65,8 +130,15 @@ export class BoardFx {
   private readonly beachDisc: THREE.BufferGeometry;
   private beachKey = '';
 
-  private readonly spark: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  private readonly fans = new THREE.Group();
+  private readonly sparkMat: THREE.MeshBasicMaterial;
+  private readonly sparks: Array<{ group: THREE.Group; fans: StageProp[] }> = [];
+  private readonly fansign: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private readonly mosh = new THREE.Group();
+  private readonly moshRings: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+  private readonly moshers: StageProp[] = [];
+  private readonly coins: THREE.InstancedMesh;
+  private readonly truck = new THREE.Group();
+  private truckAge = -1;
 
   private readonly frame = new THREE.Group();
   private readonly frameLine: THREE.MeshBasicMaterial;
@@ -75,7 +147,7 @@ export class BoardFx {
   private readonly shards: THREE.Mesh[] = [];
   private frameAge = -1;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, private readonly makeProp: (id: string) => StageProp) {
     scene.add(this.root);
 
     // Unit count painted on the floor.
@@ -175,34 +247,114 @@ export class BoardFx {
       g.stroke();
     });
     this.keep(stage);
-    this.spark = new THREE.Mesh(
-      this.keep(flat(new THREE.PlaneGeometry(5.6, 5.6))),
-      this.keep(new THREE.MeshBasicMaterial({ map: stage, transparent: true, depthWrite: false })),
-    );
-    this.spark.position.y = 0.07;
-    this.spark.visible = false;
-    this.root.add(this.spark);
-
-    // Their fans: small round heads waving light sticks on the left bank.
-    const head = this.keep(new THREE.SphereGeometry(0.3, 14, 10));
-    const stick = this.keep(new THREE.CapsuleGeometry(0.045, 0.4, 3, 6));
-    const skins = ['#c9b2ac', '#d08fae', '#a88fc8'].map((c) => this.keep(new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 })));
-    const bow = this.keep(new THREE.MeshBasicMaterial({ color: '#ff5f9a' }));
-    const glow = this.keep(new THREE.MeshBasicMaterial({ color: '#ffd23a' }));
-    for (let i = 0; i < 9; i++) {
-      const fan = new THREE.Group();
-      const body = new THREE.Mesh(head, skins[i % skins.length]);
-      const ribbon = new THREE.Mesh(head, bow);
-      ribbon.scale.setScalar(0.32);
-      ribbon.position.set(0.1, 0.3, 0);
-      const light = new THREE.Mesh(stick, glow);
-      light.position.set(0.32, 0.3, 0);
-      fan.add(body, ribbon, light);
-      fan.position.set(-9.1 - (i % 3) * 0.75, 0.6, -3.4 + Math.floor(i / 3) * 0.95 + (i % 3) * 0.3);
-      this.fans.add(fan);
+    this.sparkMat = this.keep(new THREE.MeshBasicMaterial({ map: stage, transparent: true, depthWrite: false }));
+    const stageGeo = this.keep(flat(new THREE.PlaneGeometry(4.6, 4.6)));
+    for (const bank of BANKS) {
+      const group = new THREE.Group();
+      group.position.set(bank.x, 0, bank.z);
+      const floor = new THREE.Mesh(stageGeo, this.sparkMat);
+      floor.position.y = 0.4;
+      group.add(floor);
+      group.visible = false;
+      this.root.add(group);
+      this.sparks.push({ group, fans: [] });
     }
-    this.fans.visible = false;
-    this.root.add(this.fans);
+
+    // Fansign hex: a glowing star on the floor.
+    const star = this.keep(canvas(256, 256, (g) => {
+      g.shadowColor = '#ff7ac8';
+      g.shadowBlur = 26;
+      starPath(g, 128, 134, 100);
+      g.fillStyle = 'rgba(255,120,205,0.55)';
+      g.fill();
+      g.strokeStyle = '#ffe27a';
+      g.lineWidth = 11;
+      g.stroke();
+    }));
+    this.fansign = new THREE.Mesh(
+      this.keep(flat(new THREE.PlaneGeometry(HEX_RADIUS * 2, HEX_RADIUS * 2))),
+      this.keep(new THREE.MeshBasicMaterial({ map: star, transparent: true, depthWrite: false })),
+    );
+    this.fansign.visible = false;
+    this.root.add(this.fansign);
+
+    // Pentakill's mosh pit: two orange and purple swirls turning against each other.
+    for (const [main, second, size] of [['255,122,40', '255,200,90', 8.4], ['150,60,255', '230,90,255', 7]] as const) {
+      const swirl = this.keep(canvas(512, 512, (g) => {
+        g.lineCap = 'round';
+        for (let arm = 0; arm < 16; arm++) {
+          const from = (arm * Math.PI) / 8;
+          const r = 178 + (arm % 4) * 15;
+          for (let i = 0; i < 12; i++) {
+            g.strokeStyle = `rgba(${arm % 3 ? main : second},${(0.75 * (i + 1)) / 12})`;
+            g.lineWidth = 3 + i * 1.5;
+            g.beginPath();
+            g.arc(256, 256, r - i * 1.4, from + i * 0.07, from + (i + 1) * 0.07);
+            g.stroke();
+          }
+        }
+      }));
+      const ring = new THREE.Mesh(
+        this.keep(flat(new THREE.PlaneGeometry(size, size))),
+        this.keep(new THREE.MeshBasicMaterial({ map: swirl, transparent: true, depthWrite: false })),
+      );
+      ring.position.y = 0.13 + this.moshRings.length * 0.03;
+      this.mosh.add(ring);
+      this.moshRings.push(ring);
+    }
+    this.mosh.visible = false;
+    this.root.add(this.mosh);
+
+    // Coins all over the floor.
+    this.coins = this.keep(new THREE.InstancedMesh(
+      this.keep(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14)),
+      this.keep(new THREE.MeshStandardMaterial({ color: '#e8a818', emissive: '#6a3c00', emissiveIntensity: 0.35, metalness: 0.35, roughness: 0.55 })),
+      420,
+    ));
+    const at = new THREE.Object3D();
+    for (let i = 0; i < 420; i++) {
+      // Golden-ratio spread: even cover without a visible grid.
+      at.position.set(((i * 0.618034) % 1) * 13.6 - 6.8, 0.11 + (i % 5) * 0.025, ((i + 0.5) / 420) * 13 - 6.5);
+      at.rotation.set(Math.sin(i * 7.1) * 0.45, i, Math.cos(i * 3.7) * 0.45);
+      at.updateMatrix();
+      this.coins.setMatrixAt(i, at.matrix);
+    }
+    this.coins.visible = false;
+    this.root.add(this.coins);
+
+    // HEARTSTEEL's open truck, navy with gold trim.
+    const navy = this.keep(new THREE.MeshStandardMaterial({ color: '#1d2a5c', metalness: 0.45, roughness: 0.4 }));
+    const gold = this.keep(new THREE.MeshStandardMaterial({ color: '#f0b440', metalness: 0.7, roughness: 0.3, emissive: '#6a4000', emissiveIntensity: 0.5 }));
+    const dark = this.keep(new THREE.MeshStandardMaterial({ color: '#15151d', roughness: 0.8 }));
+    const lamp = this.keep(new THREE.MeshBasicMaterial({ color: '#fff0b8' }));
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material): void => {
+      const mesh = new THREE.Mesh(this.keep(new THREE.BoxGeometry(w, h, d)), m);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      this.truck.add(mesh);
+    };
+    box(3.4, 0.35, 2, -0.9, 0.8, 0, navy);
+    for (const z of [-0.95, 0.95]) {
+      box(3.4, 0.6, 0.12, -0.9, 1.25, z, navy);
+      box(3.5, 0.1, 0.18, -0.9, 1.6, z, gold);
+    }
+    box(0.12, 0.6, 2, -2.6, 1.25, 0, navy);
+    box(1.4, 1.5, 2, 1.55, 1.4, 0, navy);
+    box(0.08, 0.6, 1.6, 2.27, 1.75, 0, dark);
+    box(1.1, 0.75, 1.9, 2.75, 1, 0, navy);
+    box(0.16, 0.5, 1.7, 3.35, 0.95, 0, gold);
+    for (const z of [-0.7, 0.7]) box(0.12, 0.24, 0.3, 3.42, 1.25, z, lamp);
+    const wheel = this.keep(new THREE.CylinderGeometry(0.55, 0.55, 0.35, 18));
+    for (const x of [-1.8, 2.4]) {
+      for (const z of [-1, 1]) {
+        const w = new THREE.Mesh(wheel, dark);
+        w.rotation.x = Math.PI / 2;
+        w.position.set(x, 0.55, z);
+        this.truck.add(w);
+      }
+    }
+    this.truck.visible = false;
+    this.root.add(this.truck);
 
     // K/DA: a violet light frame standing round the board.
     this.frameLine = this.keep(new THREE.MeshBasicMaterial({ color: '#d870ff', transparent: true, depthWrite: false }));
@@ -282,11 +434,46 @@ export class BoardFx {
       }
     }
 
-    this.spark.visible = this.fans.visible = !!s.spark;
-    if (s.spark) this.spark.position.set(s.spark.x, 0.07, s.spark.z);
+    BANKS.forEach((bank, i) => {
+      const stage = this.sparks[i];
+      stage.group.visible = s.spark[bank.side];
+      while (stage.group.visible && stage.fans.length < 6) {
+        const n = stage.fans.length;
+        const fan = this.makeProp('prop_fans');
+        fan.root.position.set((n % 2) * 1.1 - 0.55, 0.4, Math.floor(n / 2) * 1.2 - 1.2);
+        fan.root.scale.setScalar(0.75);
+        // They face the fight.
+        fan.root.rotation.y = bank.side === 'player' ? Math.PI / 2 : -Math.PI / 2;
+        stage.group.add(fan.root);
+        stage.fans.push(fan);
+      }
+    });
+
+    this.fansign.visible = !!s.fansign;
+    if (s.fansign) {
+      const p = hexToWorld(s.fansign.col, s.fansign.row);
+      this.fansign.position.set(p.x, 0.1, p.z);
+    }
+
+    this.mosh.visible = !!s.mosh;
+    if (s.mosh) {
+      this.mosh.position.set(s.mosh.x, 0, s.mosh.z);
+      while (this.moshers.length < 5) {
+        const ghoul = this.makeProp('summon_pentakill_ghoul');
+        ghoul.play('run');
+        this.mosh.add(ghoul.root);
+        this.moshers.push(ghoul);
+      }
+    }
+    this.coins.visible = s.gold;
 
     if (s.kda && this.frameAge < 0) this.frameAge = 0;
     else if (!s.kda) this.frameAge = -1;
+  }
+
+  /** The truck comes in from the left and runs across the enemy half. */
+  public driveTruck(): void {
+    this.truckAge = 0;
   }
 
   public openPortal(): void {
@@ -329,12 +516,38 @@ export class BoardFx {
     } else this.portal.visible = false;
 
     this.beachMat.opacity = 0.78 + Math.sin(this.time * 2.4) * 0.16;
-    if (this.spark.visible) {
-      this.spark.material.opacity = 0.86 + Math.sin(this.time * 4) * 0.12;
-      this.fans.children.forEach((fan, i) => {
-        fan.position.y = 0.6 + Math.abs(Math.sin(this.time * 5 + i * 0.8)) * 0.26;
-        fan.rotation.z = Math.sin(this.time * 5 + i * 0.8) * 0.16;
+    this.sparkMat.opacity = 0.86 + Math.sin(this.time * 4) * 0.12;
+    for (const { group, fans } of this.sparks) {
+      if (!group.visible) continue;
+      fans.forEach((fan, i) => {
+        fan.mixer?.update(dt);
+        fan.root.position.y = 0.4 + Math.abs(Math.sin(this.time * 5 + i * 0.8)) * 0.2;
       });
+    }
+    this.fansign.material.opacity = 0.75 + Math.sin(this.time * 3) * 0.25;
+    if (this.mosh.visible) {
+      // One beat a second.
+      const beat = 1 - (this.time % 1);
+      this.moshRings.forEach((ring, i) => {
+        ring.rotation.y = this.time * (i ? 1.7 : -1.3);
+        ring.scale.setScalar(1 + beat * beat * 0.1);
+        ring.material.opacity = 0.55 + beat * 0.45;
+      });
+      this.moshers.forEach((g, i) => {
+        const a = this.time * 1.5 + (i * Math.PI * 2) / this.moshers.length;
+        g.root.position.set(Math.cos(a) * 3.1, 0.1 + Math.abs(Math.sin(this.time * 7 + i)) * 0.25, Math.sin(a) * 3.1);
+        g.root.rotation.y = -a;
+        g.mixer?.update(dt);
+      });
+    }
+    if (this.truckAge >= 0) {
+      this.truckAge += dt;
+      // In at 1.1s, across the middle of the enemy half at 1.9s, gone by 2.7s.
+      const way = (this.truckAge - 1.1) / 1.6;
+      this.truck.visible = way > 0 && way < 1;
+      this.truck.position.set(-13 + way * 26, 0.05 + Math.abs(Math.sin(this.truckAge * 17)) * 0.12, -3.3);
+      this.truck.rotation.z = Math.sin(this.truckAge * 23) * 0.03;
+      if (way >= 1) this.truckAge = -1;
     }
 
     // The frame shoots up with a violet flash two seconds into the fight, then settles to a glowing edge.

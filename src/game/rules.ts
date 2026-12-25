@@ -497,6 +497,8 @@ export interface UnitStatContext {
   /** Completed PvP combats (used by scaling augments like Early Learnings). */
   pvpCombats?: number;
   malzaharInstruments?: number;
+  /** Extra share of the HEARTSTEEL bonuses this champion gets (Big Solo, Small Squad). */
+  heartsteelBonus?: number;
 }
 
 export interface ComputedUnitStats {
@@ -777,7 +779,7 @@ export function computeUnitStats(
     if (members.has('아펠리오스')) hsAs += 0.06;
     if (members.has('소나')) hsHeal += 0.05;
     hsDur += 0.03 * emblemCount;
-    const hsMult = (traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.4 : 1) * (unit.items.includes('DA_Heartsteel19_Emblem') ? 1.25 : 1);
+    const hsMult = ((traitCount('HEARTSTEEL') >= 7 && hasTrait('HEARTSTEEL') ? 2.4 : 1) + (hasTrait('HEARTSTEEL') ? ctx.heartsteelBonus ?? 0 : 0)) * (unit.items.includes('DA_Heartsteel19_Emblem') ? 1.25 : 1);
     flatHp += hsHp * hsMult;
     adPct += hsAd * hsMult;
     apPct += hsAp * hsMult;

@@ -658,6 +658,19 @@ CHAMPIONS[INFERNAL_IDOL_ID] = {
   damageType: 'magic',
 };
 
+/** Pentakill summons (health by stage comes from the live tables) and the props some bands bring along. */
+export const GHOUL_ID = 'summon_pentakill_ghoul';
+export const MAIDEN_ID = 'summon_iron_maiden';
+for (const [id, name, title] of [
+  [GHOUL_ID, '펜타킬 구울', '펜타킬 특성의 소환수'],
+  [MAIDEN_ID, '아이언 메이든', '펜타킬 특성의 소환수'],
+  ['prop_guitar', '비치 팝 기타', '악기'],
+  ['prop_maracas', '비치 팝 마라카스', '악기'],
+  ['prop_fans', 'Ionic Spark 팬', '팬'],
+] as const) {
+  CHAMPIONS[id] = { ...CHAMPIONS.pve_voidspawn, id, apiName: id, name, title, archetype: id === MAIDEN_ID ? 'golem' : 'minion', maxMana: 0, startMana: 0, ad: id === MAIDEN_ID ? 90 : 45, attackSpeed: 0.7 };
+}
+
 export const DEFAULT_CHAMPION_ID = CHAMPIONS.DA_Gnar19 ? 'DA_Gnar19' : Object.keys(CHAMPIONS)[0];
 
 export const PLAYABLE_CHAMPION_IDS = Object.values(CHAMPIONS)
@@ -1095,6 +1108,14 @@ export const RADIANT_LUCKY_CHEST_ID: ItemId = 'DA_RadiantLuckyItemChest';
 export const MASTERWORK_UPGRADE_ID: ItemId = 'DA_MasterworkUpgrade';
 
 // TFT Set 19 consumables (loot drops from orbs).
+export const BIAS_SELECTOR_IDS: ItemId[] = ['DA_Consumable_BiasSelector1', 'DA_Consumable_BiasSelector2'];
+/** Ionic Spark deliveries: one charm per bundle, used on a member for good. */
+export const CHARMS: Record<ItemId, { ad?: number; ap?: number; as?: number; hp?: number }> = {
+  DA_Consumable_FearlessCharm: { ad: 0.15 },
+  DA_Consumable_PassionCharm: { ap: 0.15 },
+  DA_Consumable_EnergeticCharm: { as: 0.12 },
+  DA_Consumable_JoyousCharm: { hp: 0.15 },
+};
 export const MAGNETIC_REMOVER_ID: ItemId = 'DA_Consumable_MagneticRemover';
 export const REFORGER_ID: ItemId = 'DA_Consumable_Reforger';
 export const LESSER_DUPLICATOR_ID: ItemId = 'DA_Consumable_LesserDuplicator';
@@ -1104,6 +1125,12 @@ export const FRYING_PAN_ID: ItemId = 'DA_Component_FryingPan';
 const MAGNETIC_REMOVER_ICON_URL =
   'https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/consumables/tft_item_consumable_itemremover.png';
 const CONSUMABLE_DEFS: Array<{ id: ItemId; name: string; desc: string; color: string; iconEnv?: string }> = [
+  { id: BIAS_SELECTOR_IDS[0], name: '최애 선택 #1', desc: 'HEARTSTEEL 챔피언에게 사용하면 최애로 정하고 스킬을 강화합니다.', color: '#ff5f87' },
+  { id: BIAS_SELECTOR_IDS[1], name: '최애 선택 #2', desc: '다른 HEARTSTEEL 챔피언에게 사용하면 두 번째 최애로 정하고 스킬을 강화합니다.', color: '#ff9ab4' },
+  { id: 'DA_Consumable_FearlessCharm', name: '용감한 부적', desc: 'Ionic Spark 챔피언에게 사용해 공격력을 15% 부여합니다.', color: '#ff8a4a' },
+  { id: 'DA_Consumable_PassionCharm', name: '열정의 부적', desc: 'Ionic Spark 챔피언에게 사용해 주문력을 15% 부여합니다.', color: '#b98bff' },
+  { id: 'DA_Consumable_EnergeticCharm', name: '활기찬 부적', desc: 'Ionic Spark 챔피언에게 사용해 공격 속도를 12% 부여합니다.', color: '#ffd34a' },
+  { id: 'DA_Consumable_JoyousCharm', name: '기쁨의 부적', desc: 'Ionic Spark 챔피언에게 사용해 최대 체력을 15% 부여합니다.', color: '#7be08a' },
   {
     id: MAGNETIC_REMOVER_ID,
     name: '자석 제거기',

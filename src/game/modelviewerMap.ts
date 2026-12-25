@@ -103,6 +103,10 @@ export const MODELVIEWER_SET19_MAP: Readonly<Record<string, string>> = {
   sru_chaosminionmelee: 'tft19_chaosminionmelee_base0',
   sru_krug: 'tft19_krug_base0',
   sru_voidspawn: 'tft19_tft_voidspawn_base',
+  // Trait summons and stage props
+  summon_pentakill_ghoul: 'tft19_yorickghoulmelee_pentakillactiii',
+  summon_iron_maiden: 'tft19_yorickbigghoul_pentakilliiilostchapter',
+  prop_fans: 'tft19_ionicsparkfans_base',
 };
 
 export function getModelViewerId(apiName: string): string | null {

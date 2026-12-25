@@ -203,7 +203,7 @@ export default function App() {
       onMergeSuck: (uid, champId, newStar, target, sources) =>
         scene.playMergeSuck(uid, champId, newStar, target, sources),
       onCarouselSuck: (offerId) => scene.playCarouselSuck(offerId),
-      onOrbSuck: (orbId) => scene.playOrbSuck(orbId),
+      onOrbOpen: (orbId, items, gold) => scene.openLootOrb(orbId, items, gold),
       onEquipSuck: (uid, color) => scene.playEquipSuck(uid, color),
     });
 

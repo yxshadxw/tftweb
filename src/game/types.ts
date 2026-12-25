@@ -279,6 +279,11 @@ export interface LootOrb {
   champId?: string;
   champIds?: string[];
   /** Component orb / component anvil / completed item anvil info for the loot popup. */
+  /** Where a slain monster's orb lands, and where it was thrown from. */
+  x?: number;
+  z?: number;
+  fromX?: number;
+  fromZ?: number;
   orbKind?: 'component' | 'component_anvil' | 'completed_anvil' | 'orb';
   collected: boolean;
 }
@@ -505,6 +510,7 @@ export interface GameHudSnapshot {
   augmentChoices: AugmentDef[];
   /** Component Buffet: the four components on offer, or null. */
   anvilChoice: ItemId[] | null;
+  benchUnits: OwnedUnit[];
   managerHexes: boolean;
   augmentRerolls: number;
   augmentSlotRerolls: number[];

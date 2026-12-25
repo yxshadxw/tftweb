@@ -25,6 +25,7 @@ import {
   getChampionBaseScale,
 } from './championModels';
 import type { CastVariant } from './castTimings';
+import { LootOrbs } from './lootOrbs';
 import { SkillFx } from './skillFx';
 import { BoardFx, buildInstrument } from './boardFx';
 import type { BoardStage } from './boardFx';
@@ -153,26 +154,6 @@ void main() {
   float glow = fres * 0.82 + edges * (0.08 + flow * 0.12) + 0.025;
   vec3 col = mix(uColor, vec3(1.0), clamp(fres * 0.5 + edges * 0.35, 0.0, 1.0));
   gl_FragColor = vec4(col * (0.72 + glow * 0.45), clamp(glow * uOpacity + uFill * (0.55 + fres), 0.0, 1.0));
-}
-`;
-
-// Loot orb aura: fresnel shell with swirling energy bands and prismatic sparkle.
-const ORB_AURA_FRAGMENT = `
-uniform float uTime;
-uniform vec3 uColor;
-uniform float uOpacity;
-varying vec3 vLocal;
-varying vec3 vNormalW;
-varying vec3 vViewDir;
-void main() {
-  float ndv = clamp(abs(dot(normalize(vNormalW), normalize(vViewDir))), 0.0, 1.0);
-  float fres = pow(1.0 - ndv, 1.7);
-  float ang = atan(vLocal.x, vLocal.z);
-  float swirl = 0.5 + 0.5 * sin(vLocal.y * 7.5 + ang * 3.0 + uTime * 2.6);
-  float spark = pow(0.5 + 0.5 * sin(ang * 5.0 - uTime * 1.9 + vLocal.y * 4.0), 4.0);
-  float glow = fres * 0.85 + swirl * 0.22 + spark * 0.35 + 0.08;
-  vec3 col = mix(uColor, vec3(1.0), clamp(fres * 0.5 + spark * 0.5 + swirl * 0.15, 0.0, 1.0));
-  gl_FragColor = vec4(col * (0.7 + glow * 0.6), clamp(glow * uOpacity, 0.0, 1.0));
 }
 `;
 
@@ -374,11 +355,10 @@ export class TftArenaScene {
 
   private unitVisuals = new Map<string, UnitVisualEntry>();
   private suckAnims: SuckAnim[] = [];
-  private orbVisuals = new Map<string, { group: THREE.Group; rarity: LootOrb['rarity']; mat: THREE.MeshStandardMaterial; ringMat: THREE.MeshBasicMaterial; auraMat: THREE.ShaderMaterial }>();
+  private lootOrbs!: LootOrbs;
   private interestOrbsPlayer: THREE.Mesh[] = [];
   private interestLitCount = 0;
   private scuttleGroup: THREE.Group | null = null;
-  private orbCollectedGuard = new Set<string>();
   private carouselItemTexCache = new Map<string, THREE.Texture>();
   private dragUid: string | null = null;
   private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.4);
@@ -639,6 +619,7 @@ export class TftArenaScene {
     this.itemHoverRing.visible = false;
     this.scene.add(this.itemHoverRing);
 
+    this.lootOrbs = new LootOrbs(this.scene);
     this.skillFx = new SkillFx(
       this.scene,
       (x, y, z, color, count) => this.spawnBurst(x, y, z, color, count),
@@ -1879,152 +1860,7 @@ export class TftArenaScene {
   }
 
   public syncLootOrbs(orbs: LootOrb[]): void {
-    const activeIds = new Set<string>();
-    for (const orb of orbs) {
-      if (orb.collected) continue;
-      activeIds.add(orb.id);
-      if (this.orbVisuals.has(orb.id)) continue;
-
-      const group = new THREE.Group();
-      const pos = hexToWorld(orb.col, orb.row);
-      // Authentic TFT loot orb palette: Gray(Common) / Blue(Rare) / Gold(Epic) / Prismatic(Iridescent)
-      const palette =
-        orb.rarity === 'prismatic'
-          ? { color: '#7cf5f0', emissive: '#d678ff', ring: '#ffe066', ei: 0.95, beam: 0.28 }
-          : orb.rarity === 'gold'
-            ? { color: '#ffd24c', emissive: '#ff9d1a', ring: '#ffe88a', ei: 0.85, beam: 0.22 }
-            : orb.rarity === 'blue'
-              ? { color: '#4db3ff', emissive: '#1470f0', ring: '#88d0ff', ei: 0.72, beam: 0.16 }
-              : { color: '#dde5ee', emissive: '#8fa0b5', ring: '#d8e0ea', ei: 0.52, beam: 0.1 };
-
-      // Translucent glossy crystal orb shell (matches real TFT glowing glass orb look)
-      const sphereMat = new THREE.MeshStandardMaterial({
-        color: palette.color,
-        emissive: palette.emissive,
-        emissiveIntensity: palette.ei,
-        roughness: 0.08,
-        metalness: 0.28,
-        transparent: true,
-        opacity: 0.76,
-      });
-      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), sphereMat);
-      sphere.position.y = 0.56;
-
-      // Bright incandescent inner energy core
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(0.22, 16, 12),
-        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.88 }),
-      );
-      core.position.y = 0.56;
-
-      // Ground halo pool & crisp rarity ring
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: palette.ring,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.72, 32), ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.08;
-
-      const glowPool = new THREE.Mesh(
-        new THREE.CircleGeometry(0.86, 28),
-        new THREE.MeshBasicMaterial({
-          color: palette.emissive,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.24,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      glowPool.rotation.x = -Math.PI / 2;
-      glowPool.position.y = 0.06;
-
-      // Soft vertical rarity light beacon so orbs read immediately across the board
-      const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.34, orb.rarity === 'prismatic' ? 2.6 : orb.rarity === 'gold' ? 2.1 : 1.5, 16, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: palette.ring,
-          transparent: true,
-          opacity: palette.beam,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      beam.position.y = orb.rarity === 'prismatic' ? 1.38 : orb.rarity === 'gold' ? 1.12 : 0.84;
-
-      group.add(sphere, core, ring, glowPool, beam);
-
-      // Swirling fresnel aura shell (custom shader) around the core sphere.
-      const auraMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uColor: { value: new THREE.Color(palette.ring) },
-          uOpacity: { value: orb.rarity === 'prismatic' ? 0.68 : 0.48 },
-        },
-        vertexShader: FRESNEL_VERTEX,
-        fragmentShader: ORB_AURA_FRAGMENT,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const aura = new THREE.Mesh(new THREE.SphereGeometry(0.62, 24, 18), auraMat);
-      aura.position.y = 0.56;
-      aura.renderOrder = 4;
-      group.add(aura);
-
-      if (orb.rarity === 'blue' || orb.rarity === 'gold' || orb.rarity === 'prismatic') {
-        const outerHalo = new THREE.Mesh(
-          new THREE.TorusGeometry(0.56, 0.032, 10, 32),
-          new THREE.MeshBasicMaterial({ color: palette.ring, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-        );
-        outerHalo.position.y = 0.56;
-        outerHalo.rotation.x = Math.PI * 0.36;
-        group.add(outerHalo);
-      }
-      if (orb.rarity === 'gold' || orb.rarity === 'prismatic') {
-        const secondHalo = new THREE.Mesh(
-          new THREE.TorusGeometry(0.66, 0.022, 10, 32),
-          new THREE.MeshBasicMaterial({ color: orb.rarity === 'prismatic' ? '#d678ff' : '#fff0a8', transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }),
-        );
-        secondHalo.position.y = 0.56;
-        secondHalo.rotation.x = -Math.PI * 0.32;
-        secondHalo.rotation.z = Math.PI * 0.2;
-        group.add(secondHalo);
-      }
-
-      // Generous invisible hitbox (opacity: 0, NOT visible: false so Raycaster detects it!)
-      const hitbox = new THREE.Mesh(
-        new THREE.SphereGeometry(1.15, 10, 8),
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-        }),
-      );
-      hitbox.position.y = 0.55;
-      group.add(hitbox);
-
-      group.position.set(pos.x, 0.08, pos.z);
-      group.traverse((ch) => {
-        ch.userData = { kind: 'orb', orbId: orb.id };
-      });
-      this.scene.add(group);
-      this.orbVisuals.set(orb.id, { group, rarity: orb.rarity, mat: sphereMat, ringMat, auraMat });
-    }
-
-    for (const [id, entry] of this.orbVisuals) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(entry.group);
-        this.orbVisuals.delete(id);
-        this.orbCollectedGuard.delete(id);
-      }
-    }
+    this.lootOrbs.sync(orbs);
   }
 
   public emitCombatEvent(ev: CombatEventVfx): void {
@@ -2364,33 +2200,8 @@ export class TftArenaScene {
     pull(cu.itemMesh, true);
   }
 
-  /** Loot orb pickup: the orb flies into the Tactician and pops. */
-  public playOrbSuck(orbId: string): void {
-    const entry = this.orbVisuals.get(orbId);
-    if (!entry) return;
-    this.orbVisuals.delete(orbId);
-    const color = `#${entry.mat.color.getHexString()}`;
-    const anim: SuckAnim = {
-      obj: entry.group,
-      t: 0,
-      duration: 0.42,
-      from: entry.group.position.clone(),
-      toX: 0,
-      toZ: 0,
-      toY: 1.0,
-      followTactician: true,
-      spiral: 0.45,
-      arc: 1.2,
-      spin: 20,
-      startScale: 1,
-      endScale: 0.06,
-      color,
-      onDone: () => {
-        this.spawnBurst(this.tactician.position.x, 1.1, this.tactician.position.z, color, 18);
-        this.spawnRing(this.tactician.position.x, this.tactician.position.z, color, 2.0);
-      },
-    };
-    this.suckAnims.push(anim);
+  public openLootOrb(orbId: string, items: string[], gold: number): void {
+    this.lootOrbs.open(orbId, items, gold, this.tactician);
   }
 
   /** Item equip: the item is pulled into the champion's chest with an absorb flash. */
@@ -2806,20 +2617,6 @@ export class TftArenaScene {
       return;
     }
 
-    // 2. Loot orbs picking
-    if (this.orbVisuals.size > 0) {
-      const orbObjs = Array.from(this.orbVisuals.values()).map((o) => o.group);
-      const hits = this._raycaster.intersectObjects(orbObjs, true);
-      for (const h of hits) {
-        if (h.object.userData?.kind === 'orb' && h.object.userData.orbId) {
-          const pos = this.orbVisuals.get(h.object.userData.orbId)?.group.position;
-          if (pos) this.tacticianTarget.set(pos.x, 0, pos.z);
-          this.callbacks.onPickupOrb(h.object.userData.orbId);
-          return;
-        }
-      }
-    }
-
     // 3. Unit picking / dragging / item equipping
     const unitRoots = Array.from(this.unitVisuals.values())
       .filter((u) => u.alive)
@@ -2857,24 +2654,18 @@ export class TftArenaScene {
       return;
     }
 
-    // 4. Tactician move click on ground plane during idle planning (plus generous near-orb pickup!)
-    if (this.currentPhase === 'planning' && this._raycaster.ray.intersectPlane(this.dragPlane, this._hitPoint)) {
+    // 4. The Tactician walks to a click on the ground, during fights as well.
+    const walking = this.currentPhase === 'planning' || this.currentPhase === 'combat' || this.currentPhase === 'resolution';
+    if (walking && this._raycaster.ray.intersectPlane(this.dragPlane, this._hitPoint)) {
       this.callbacks.onSelectUnit(null);
       if (Math.abs(this._hitPoint.x) < 9 && Math.abs(this._hitPoint.z) < 9.5) {
-        const tx = THREE.MathUtils.clamp(this._hitPoint.x, -8.2, 8.2);
-        const tz = THREE.MathUtils.clamp(this._hitPoint.z, -7.8, 8.6);
-        this.tacticianTarget.set(tx, 0, tz);
-
-        // If the player clicked near any loot orb, trigger immediate pickup too
-        for (const [orbId, orbEntry] of this.orbVisuals) {
-          if (this.orbCollectedGuard.has(orbId)) continue;
-          const d = Math.hypot(orbEntry.group.position.x - tx, orbEntry.group.position.z - tz);
-          if (d < 1.45) {
-            this.orbCollectedGuard.add(orbId);
-            this.callbacks.onPickupOrb(orbId);
-            return;
-          }
-        }
+        // A click close to an orb goes right to it.
+        const orb = this.lootOrbs.near(this._hitPoint.x, this._hitPoint.z, 1.1);
+        this.tacticianTarget.set(
+          THREE.MathUtils.clamp(orb?.x ?? this._hitPoint.x, -8.2, 8.2),
+          0,
+          THREE.MathUtils.clamp(orb?.z ?? this._hitPoint.z, -7.8, 8.6),
+        );
       }
     }
   };
@@ -3352,19 +3143,10 @@ export class TftArenaScene {
         }
       }
 
-      // Auto-collect any loot orb within generous proximity of the Tactician (just like real TFT!)
-      if (!this.isTitleScreen && !this.carouselActive && this.orbVisuals.size > 0) {
-        for (const [orbId, orbEntry] of this.orbVisuals) {
-          if (this.orbCollectedGuard.has(orbId)) continue;
-          const d = Math.hypot(
-            orbEntry.group.position.x - this.tactician.position.x,
-            orbEntry.group.position.z - this.tactician.position.z,
-          );
-          if (d < 1.85) {
-            this.orbCollectedGuard.add(orbId);
-            this.callbacks.onPickupOrb(orbId);
-          }
-        }
+      // The Tactician bursts any orb it walks over.
+      if (!this.isTitleScreen && !this.carouselActive) {
+        const orb = this.lootOrbs.near(this.tactician.position.x, this.tactician.position.z, 1);
+        if (orb) this.callbacks.onPickupOrb(orb.id);
       }
     }
 
@@ -3675,24 +3457,7 @@ export class TftArenaScene {
       orb.rotation.y = this.elapsed * 1.1 + i;
     }
 
-    // 5. Float loot orbs gently + shimmer prismatic orbs across cyan -> magenta -> gold
-    let oi = 0;
-    for (const entry of this.orbVisuals.values()) {
-      oi += 1;
-      entry.group.position.y = 0.1 + Math.sin(this.elapsed * 3.2 + oi) * 0.14;
-      entry.group.rotation.y += dt * (entry.rarity === 'prismatic' ? 2.4 : 1.5);
-      entry.auraMat.uniforms.uTime.value = this.elapsed;
-      if (entry.rarity === 'prismatic') {
-        const hue = (this.elapsed * 0.28 + oi * 0.2) % 1;
-        entry.mat.color.setHSL(hue, 0.85, 0.72);
-        entry.mat.emissive.setHSL((hue + 0.14) % 1, 0.9, 0.56);
-        entry.ringMat.color.setHSL((hue + 0.5) % 1, 0.9, 0.72);
-        (entry.auraMat.uniforms.uColor.value as THREE.Color).setHSL((hue + 0.25) % 1, 0.95, 0.68);
-      } else {
-        (entry.auraMat.uniforms.uColor.value as THREE.Color).copy(entry.ringMat.color);
-      }
-    }
-
+    this.lootOrbs.update(dt, this.camera);
     this.skillFx.update(dt);
     this.boardFx.update(dt);
 
@@ -3909,6 +3674,7 @@ export class TftArenaScene {
       this.scene.remove(a.obj);
     }
     this.suckAnims = [];
+    this.lootOrbs.dispose();
     this.skillFx.dispose();
     this.boardFx.dispose();
     this.textures.dispose();

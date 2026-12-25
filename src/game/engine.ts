@@ -467,7 +467,7 @@ export interface EngineSceneBridge {
     sources: Array<{ x: number; z: number }>,
   ) => void;
   onCarouselSuck?: (offerId: string) => void;
-  onOrbSuck?: (orbId: string) => void;
+  onOrbOpen?: (orbId: string, items: ItemId[], gold: number) => void;
   onEquipSuck?: (uid: string, color: string) => void;
 }
 
@@ -528,7 +528,13 @@ export class TftGameEngine {
   private overtime = false;
   /** Real TFT overtime: once the round timer expires both boards keep fighting under overtime rules for this long. */
   private readonly overtimeSeconds = 15;
+  /** Tier of every augment round so far; the whole lobby shares it. */
+  private augmentTiers: AugmentTier[] = [];
+  private matchSeed = Math.random();
   private lootOrbs: LootOrb[] = [];
+  /** Monsters slain this fight, and how much of the round's loot they have dropped. */
+  private pveSlain = 0;
+  private pveDropped = 0;
   private players: PlayerSummary[] = [];
   private scoutingId: string | null = null;
 
@@ -751,6 +757,14 @@ export class TftGameEngine {
     const itemList = orb.itemIds && orb.itemIds.length > 0 ? orb.itemIds : orb.itemId ? [orb.itemId] : [];
     for (const itemId of itemList) {
       if (!ITEMS[itemId]) continue;
+      // An anvil lets you pick one of four instead of handing the item over.
+      const pool = orb.orbKind === 'component_anvil' ? COMPONENT_ITEM_IDS : orb.orbKind === 'completed_anvil' ? this.completedPool() : [];
+      if (pool.includes(itemId)) {
+        const rest = [...pool].sort(() => Math.random() - 0.5).filter((id) => id !== itemId);
+        this.quest.anvils.push([itemId, ...rest.slice(0, 3)]);
+        parts.push(orb.orbKind === 'component_anvil' ? '조합 아이템 모루' : '완성 아이템 모루');
+        continue;
+      }
       if (this.itemBench.length < this.maxItemBench) {
         this.itemBench.push(itemId);
         parts.push(ITEMS[itemId].name);
@@ -929,7 +943,8 @@ export class TftGameEngine {
       });
       return true;
     }
-    const boardSlot = findBestBoardSlot(this.units, champId);
+    // Nobody joins a fight that is already going on.
+    const boardSlot = this.isFighting() ? null : findBestBoardSlot(this.units, champId);
     if (boardSlot) {
       this.units.push({
         uid: this.nextUid('u'),
@@ -1816,6 +1831,8 @@ export class TftGameEngine {
     this.augments = [];
     this.augmentChoices = [];
     this.lootOrbs = [];
+    this.augmentTiers = [];
+    this.matchSeed = Math.random();
     this.scoutingId = null;
     this.endGame = null;
     this.combatActors = [];
@@ -2112,6 +2129,8 @@ export class TftGameEngine {
     this.augments = [];
     this.augmentChoices = [];
     this.lootOrbs = [];
+    this.augmentTiers = [];
+    this.matchSeed = Math.random();
     this.scoutingId = null;
     this.endGame = null;
     this.combatActors = [];
@@ -2760,13 +2779,10 @@ export class TftGameEngine {
   public equipItemIndexOnUnit(itemIndex: number, uid: string): void {
     const itemId = this.itemBench[itemIndex];
     if (!itemId) return;
+    // A clone stands for the champion it was made from.
+    uid = uid.replace(/_bb\d$/, '');
     const idx = this.units.findIndex((u) => u.uid === uid);
     if (idx === -1) return;
-    // Item equip on fielded champions waits for planning; bench units are allowed during combat.
-    if (this.phase !== 'planning' && this.units[idx].location === 'board') {
-      this.showToast('전투 중에는 대기석 챔피언에게만 아이템을 사용할 수 있습니다.');
-      return;
-    }
 
     // Consumable: Magnetic Remover / Item Remover unequips every item from the target champion.
     if (itemId === MAGNETIC_REMOVER_ID || itemId === ITEM_REMOVER_EXTRA_ID) {
@@ -3055,7 +3071,9 @@ export class TftGameEngine {
       this.showToast('이 챔피언은 이미 아이템 3개를 장착했습니다.');
       return;
     }
+    const before = this.units[idx];
     this.units[idx] = res.unit;
+    this.equipInCombat(before, res.unit);
     this.itemBench.splice(itemIndex, 1);
     this.selectedItemIndex = null;
     audio.equip();
@@ -3076,6 +3094,35 @@ export class TftGameEngine {
     this.syncHumanSummary();
     this.pushScenePlanning();
     this.emitHud(true);
+  }
+
+  /**
+   * An item put on a fighting champion works from that moment on. Whatever only happens when the
+   * fight starts (opening shields, starting mana, Quicksilver's timer) waits for the next one.
+   */
+  private equipInCombat(before: OwnedUnit, after: OwnedUnit): void {
+    const actor = this.phase === 'combat' && after.location === 'board' ? this.combatActors.find((a) => a.uid === after.uid) : undefined;
+    if (!actor?.alive) return;
+    const board = this.units.filter((u) => u.location === 'board');
+    const make = (u: OwnedUnit): SimCombatActor =>
+      this.spawnCombatActor(u, 'player', this.combatPlayerTraits, this.augments, board, this.level, this.playerHp);
+    const was = make(before);
+    const now = make(after);
+    const added = [
+      'maxHp', 'baseMaxHp', 'maxMana', 'adPct', 'apPct', 'asPct', 'baseArmor', 'baseMr', 'critChance', 'critMultiplier', 'baseLifesteal',
+      'manaRegen', 'durability', 'dmgAmp', 'healShieldPower', 'trueDmgBonus', 'skillDurability',
+    ] as const;
+    const stats = actor as unknown as Record<string, number>;
+    for (const key of added) stats[key] += (now as unknown as Record<string, number>)[key] - (was as unknown as Record<string, number>)[key];
+    actor.hp = Math.min(actor.maxHp, actor.hp + Math.max(0, now.maxHp - was.maxHp));
+    const flags = actor as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(now)) if (/^has[A-Z]/.test(key) && typeof value === 'boolean') flags[key] = value;
+    actor.precision ||= now.precision;
+    actor.ccImmune ||= now.ccImmune;
+    actor.items = now.items;
+    actor.traits = [...new Set([...actor.traits, ...now.traits])];
+    this.refreshActorDerived(actor);
+    this.bridge?.onSyncCombat(this.toCombatSnapshots());
   }
 
   public moveUnit(
@@ -3227,29 +3274,11 @@ export class TftGameEngine {
   public pickupOrb(orbId: string): void {
     const orb = this.lootOrbs.find((o) => o.id === orbId && !o.collected);
     if (!orb) return;
-    this.bridge?.onOrbSuck?.(orbId);
+    const [benched, gold] = [this.itemBench.length, this.gold];
+    this.collectOrbLoot(orb);
     audio.orbPickup();
-    const parts = this.collectOrbLoot(orb);
+    this.bridge?.onOrbOpen?.(orbId, this.itemBench.slice(benched), Math.max(0, this.gold - gold));
     this.runAutoMerges();
-    const pos = hexToWorld(orb.col, orb.row);
-    const orbColor =
-      orb.rarity === 'prismatic'
-        ? '#e478ff'
-        : orb.rarity === 'gold'
-          ? '#ffd24c'
-          : orb.rarity === 'blue'
-            ? '#3ea6ff'
-            : '#d0d8e2';
-    this.bridge?.onVfx({
-      kind: 'merge',
-      fromX: pos.x,
-      fromZ: pos.z,
-      toX: pos.x,
-      toZ: pos.z,
-      color: orbColor,
-      text: parts.join(' '),
-    });
-    this.showToast(`전리품 획득: ${parts.join(', ')}`);
     this.syncHumanSummary();
     this.bridge?.onSyncOrbs(this.lootOrbs);
     this.pushScenePlanning();
@@ -3802,6 +3831,8 @@ export class TftGameEngine {
     const eTraits = computeActiveTraits(this.currentEnemyUnits);
     this.combatPlayerTraits = pTraits;
     this.combatEnemyTraits = eTraits;
+    this.pveSlain = 0;
+    this.pveDropped = 0;
     this.teamDiscoCasts = { player: 0, enemy: 0 };
     this.teamExecutions = { player: 0, enemy: 0 };
     this.teamCollabHits = { player: 0, enemy: 0 };
@@ -3809,12 +3840,13 @@ export class TftGameEngine {
     const stage = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
     const playerLevelCtx = this.level;
     const enemyLevelCtx = Math.max(1, stage + 1);
+    const enemyAugments = this.botAugments(this.currentEnemyId);
     this.combatActors = [
       ...pBoard.map((u) =>
         this.spawnCombatActor(u, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp),
       ),
       ...this.currentEnemyUnits.map((u) =>
-        this.spawnCombatActor(u, 'enemy', eTraits, [], this.currentEnemyUnits, enemyLevelCtx, 100),
+        this.spawnCombatActor(u, 'enemy', eTraits, enemyAugments, this.currentEnemyUnits, enemyLevelCtx, 100),
       ),
     ];
 
@@ -4543,9 +4575,7 @@ export class TftGameEngine {
       heartsteelBonus: team === 'player' ? this.heartsteelBonus(u, boardUnits) : 0,
     });
     const hasPlayerAug = (id: string): boolean => team === 'player' && augs.some((a) => a.id === id);
-    const excessShieldCap = team === 'player'
-      ? augs.reduce((sum, a) => sum + (a.effects.excessHealShield ?? 0), 0)
-      : 0;
+    const excessShieldCap = augs.reduce((sum, a) => sum + (a.effects.excessHealShield ?? 0), 0);
     const pos = hexToWorld(u.col, u.row);
     const traitsOfUnit = getUnitTraits(combatUnit);
     const items = [...combatUnit.items];
@@ -8031,7 +8061,42 @@ export class TftGameEngine {
     return true;
   }
 
+  /** The loot of a monster round, orb by orb. */
+  private pveLoot(): PveLootSpec[] {
+    const entry = ROUND_SCHEDULE[this.scheduleIndex];
+    if (entry?.type !== 'pve') return [];
+    const rounds = entry.stage === 1 ? 3 : 1;
+    const plan = this.getPveLootPlan(entry.stage, rounds);
+    const at = entry.stage === 1 ? Math.max(0, Math.min(2, entry.round - 2)) : 0;
+    return plan[Math.min(at, plan.length - 1)] ?? [];
+  }
+
+  private lootOrb(spec: PveLootSpec, col: number, row: number): LootOrb {
+    return { ...spec, itemIds: spec.itemIds?.slice(), champIds: spec.champIds?.slice(), id: this.nextUid('orb'), col, row, collected: false };
+  }
+
+  /** Orbs fall as the monsters do, spread evenly over them, and can be picked up during the fight. */
+  private dropMonsterLoot(dead: SimCombatActor): void {
+    const loot = this.pveLoot();
+    if (loot.length === 0 || !this.currentEnemyUnits.some((u) => u.uid === dead.uid)) return;
+    this.pveSlain += 1;
+    const due = Math.min(loot.length, Math.floor((loot.length * this.pveSlain) / this.currentEnemyUnits.length));
+    if (due <= this.pveDropped) return;
+    for (; this.pveDropped < due; this.pveDropped++) {
+      const angle = this.pveDropped * 2.4;
+      this.lootOrbs.push({
+        ...this.lootOrb(loot[this.pveDropped], dead.col, dead.row),
+        x: Math.max(-6, Math.min(6, dead.x + Math.cos(angle) * 1.3)),
+        z: Math.max(-6, Math.min(6, dead.z + Math.sin(angle) * 1.3)),
+        fromX: dead.x,
+        fromZ: dead.z,
+      });
+    }
+    this.bridge?.onSyncOrbs(this.lootOrbs);
+  }
+
   private handleUnitDeath(dead: SimCombatActor, killer: SimCombatActor | null): void {
+    if (dead.team === 'enemy') this.dropMonsterLoot(dead);
     this.settlePentakillDeath(dead, killer);
     if (dead.team === 'player' && !this.isBot(dead) && dead.items.length === 0 && this.hasAugment('DA_GoodForSomethingI') && Math.random() < 0.45) {
       this.gold += 1;
@@ -8918,25 +8983,9 @@ export class TftGameEngine {
 
       // Set 19 PvE loot: real orb tier distribution per stage, distributed across the stage's PvE rounds.
       if (isPvE) {
-        const pveRoundsInStage = entry.stage === 1 ? 3 : 1;
-        const plan = this.getPveLootPlan(entry.stage, pveRoundsInStage);
-        const roundIdx = entry.stage === 1 ? Math.max(0, Math.min(2, entry.round - 2)) : 0;
-        const specs = plan[Math.min(roundIdx, plan.length - 1)] ?? [];
-        specs.forEach((spec, i) => {
-          this.lootOrbs.push({
-            id: this.nextUid('orb'),
-            rarity: spec.rarity,
-            col: Math.min(6, 1 + i),
-            row: 3,
-            gold: spec.gold,
-            itemId: spec.itemId,
-            itemIds: spec.itemIds ? [...spec.itemIds] : undefined,
-            champId: spec.champId,
-            champIds: spec.champIds ? [...spec.champIds] : undefined,
-            orbKind: spec.orbKind,
-            collected: false,
-          });
-        });
+        // Whatever the monsters have not dropped yet.
+        const loot = this.pveLoot();
+        for (; this.pveDropped < loot.length; this.pveDropped++) this.lootOrbs.push(this.lootOrb(loot[this.pveDropped], Math.min(6, 1 + this.pveDropped), 3));
         if (this.encounter?.scuttleParty) {
           // Scuttle Party: extra loot-bearing scuttlers scatter across the stage every PvE round.
           const compPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
@@ -9187,6 +9236,28 @@ export class TftGameEngine {
   }
 
   // Set 19 default augment tier odds (TFT Flow, patch 19.1): 1st, 2nd, 3rd augment.
+  /** Augments the bots pick from: those whose whole effect is on the champions' stats. */
+  private static readonly BOT_AUGMENTS = [
+    'DA_CelestialBlessingI', 'DA_CelestialBlessingII', 'DA_CelestialBlessingIII', 'DA_GiantAndMighty', 'DA_TonsOfStatsI', 'DA_TonsOfStatsII',
+    'DA_JeweledLotus_I', 'DA_JeweledLotus_II', 'DA_HoldTheLine', 'DA_VerticalityI', 'DA_VerticalityII', 'DA_VerticalityIII',
+    'DA_MakeshiftArmorI', 'DA_MakeshiftArmorII', 'DA_StrangeDuet', 'DA_StrangeDuetII', 'DA_StrangeDuetIII', 'DA_GroupHugI', 'DA_GroupHugII',
+  ];
+
+  /** Bots take one augment at every augment round, of the same tier as everyone else's. */
+  private botAugments(id: string | null): AugmentDef[] {
+    const bot = this.players.find((p) => p.id === id);
+    if (!bot || bot.isHuman || this.mpHumanIds.has(bot.id)) return [];
+    const out: AugmentDef[] = [];
+    this.augmentTiers.forEach((tier, i) => {
+      const family = (x: string): string => x.replace(/_?I*$/, '');
+      const pool = AUGMENTS.filter((a) => a.tier === tier && TftGameEngine.BOT_AUGMENTS.includes(a.id) && !out.some((o) => family(o.id) === family(a.id)));
+      const rng = mulberry32(hashSeed(`${this.mpRoomCode ?? this.matchSeed}:aug:${bot.id}:${i}`));
+      const pick = this.pickRandom(pool, rng);
+      if (pick) out.push(pick);
+    });
+    return out;
+  }
+
   private pickBaselineAugmentTier(ordinal: number): AugmentTier {
     const tables: Array<Array<[AugmentTier, number]>> = [
       [['gold', 65.1], ['silver', 25.7], ['prismatic', 9.2]],
@@ -9194,7 +9265,7 @@ export class TftGameEngine {
       [['gold', 60.7], ['silver', 35.7], ['prismatic', 3.6]],
     ];
     const table = tables[Math.min(2, Math.max(0, ordinal))];
-    let r = Math.random() * 100;
+    let r = (this.mpRoomCode ? mulberry32(hashSeed(`${this.mpRoomCode}:augtier:${ordinal}`))() : Math.random()) * 100;
     for (const [tier, weight] of table) {
       r -= weight;
       if (r < 0) return tier;
@@ -10310,6 +10381,7 @@ export class TftGameEngine {
     const owned = new Set(this.augments.map((a) => a.id));
     if (excludeCurrent) for (const a of this.augmentChoices) owned.add(a.id);
     const tier = this.currentAugmentTier();
+    this.augmentTiers[this.getAugmentRoundOrdinal()] ??= tier;
     let pool = this.offerableAugments().filter((a) => a.tier === tier && !owned.has(a.id));
     if (pool.length === 0) pool = this.offerableAugments().filter((a) => !owned.has(a.id));
     const shuffled = [...pool];
@@ -10920,12 +10992,13 @@ export class TftGameEngine {
       ownedCounts,
       activeTraits,
       itemBench: [...this.itemBench],
-      anvilChoice: this.quest.anvils[0] ?? null,
+      anvilChoice: this.phase === 'carousel' ? null : this.quest.anvils[0] ?? null,
+      benchUnits: this.units.filter((u) => u.location === 'bench'),
       managerHexes: this.hasManagerHexes(),
       selectedItemIndex: this.selectedItemIndex,
       selectedUnitUid: this.selectedUnitUid,
       selectedUnit,
-      augments: [...this.augments],
+      augments: this.scoutingId ? this.botAugments(this.scoutingId) : [...this.augments],
       augmentChoices: [...this.augmentChoices],
       augmentRerolls: this.augmentRerolls,
       augmentSlotRerolls: [...this.augmentSlotRerolls],

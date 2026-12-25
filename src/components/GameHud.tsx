@@ -361,7 +361,7 @@ export function GameHud(props: GameHudProps) {
 
   // What dropping the item here would make.
   const self = hud.players.find((p) => p.isHuman);
-  const over = drag?.moved ? self?.boardUnits.find((u) => u.uid === drag.hoverUid) : undefined;
+  const over = drag?.moved ? [...(self?.boardUnits ?? []), ...hud.benchUnits].find((u) => u.uid === drag.hoverUid) : undefined;
   const crafted = over && drag ? over.items.map((it) => combineItems(it, drag.itemId)).find((id) => id && ITEMS[id]) : undefined;
 
   const traitRows = allTraits ? hud.activeTraits : hud.activeTraits.slice(0, TRAIT_ROWS);

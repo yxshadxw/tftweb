@@ -32,6 +32,7 @@ import {
   saveSession,
 } from './game/account';
 import { TftArenaScene } from './game/arenaScene';
+import { warmChampionModels } from './game/sknLoader';
 import { TftGameEngine } from './game/engine';
 import { MultiplayerClient } from './game/multiplayerClient';
 import {
@@ -142,6 +143,12 @@ export default function App() {
     }
     void mp.listPublicRooms().then(setPublicRooms);
 
+    // Shop odds decide the order: what can turn up first is fetched first, the first rounds' monsters before all.
+    void warmChampionModels(
+      Object.values(CHAMPIONS)
+        .sort((a, b) => (a.isPvE ? 0 : a.cost) - (b.isPvE ? 0 : b.cost))
+        .map((d) => d.apiName),
+    );
     const scene = new TftArenaScene(
       mount,
       overlay,

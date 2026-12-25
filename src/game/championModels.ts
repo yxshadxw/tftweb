@@ -571,6 +571,8 @@ export function buildChampionRig(
   for (const child of procKids) procGroup.add(child);
   if (haloMesh && star >= 3 && !def.isPvE) body.add(haloMesh);
   procGroup.scale.setScalar(PROC_MODEL_SCALE);
+  // The stand-in shape only shows when there turns out to be no real model, never while one is on its way.
+  procGroup.visible = false;
   body.add(procGroup);
 
   root.scale.setScalar(baseScale);
@@ -724,8 +726,11 @@ export function buildChampionRig(
 
   // Asynchronously load the REAL Riot .skn / modelviewer.lol 3D mesh + textures for this champion
   const targetH = SHORT_CHAMPIONS[def.apiName] ?? (def.cost === 7 ? 2.4 : def.isPvE && def.archetype === 'golem' ? 2.1 : def.isPvE ? 1.3 : 1.88);
-  loadChampionModelGroup(def.apiName, targetH, pal.primary).then((loaded) => {
-    if (!loaded) return;
+  void loadChampionModelGroup(def.apiName, targetH, pal.primary).catch(() => null).then((loaded) => {
+    if (!loaded) {
+      procGroup.visible = true;
+      return;
+    }
     const keepHalo = star >= 3 && !def.isPvE ? haloMesh : undefined;
     const removeList = [...body.children];
     for (const child of removeList) {

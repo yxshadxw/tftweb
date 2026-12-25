@@ -1773,8 +1773,9 @@ for (const c of SET19_RAW.champions) {
     cost: c.cost,
     traits,
     archetype,
-    portraitUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()] ?? c.iconUrl),
-    fallbackPortraitUrl: getDDragonPortraitUrl(c.apiName) ?? proxiedImgUrl(c.iconUrl),
+    // Square face of this set's skin. The wide splash is only for shop cards: cut to a square it loses the face.
+    portraitUrl: proxiedImgUrl(c.iconUrl),
+    fallbackPortraitUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()]) ?? getDDragonPortraitUrl(c.apiName),
     shopSplashUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()]) ?? getDDragonCenteredUrl(c.apiName),
     palette: pal,
     hp: c.stats.hp,
@@ -4193,8 +4194,32 @@ async function start() {
   const MV_ID_RE = /^tft19_[a-z0-9_]+$/;
   const MV_FILE_RE = /^(model\.json|model\.glb|tft\.json|textures\/[a-zA-Z0-9._-]+\.tex|clips\/\d+\.clip)$/;
   const MV_MAX_BYTES = 16 * 1024 * 1024;
-  const MV_CACHE_MAX = 180;
-  const mvCache = /* @__PURE__ */ new Map();
+  const MV_CACHE_DIR = path.join(ACCOUNT_DATA_DIR, "mv-cache");
+  const mvPending = /* @__PURE__ */ new Map();
+  const loadMvAsset = async (id, relPath) => {
+    const file = path.join(MV_CACHE_DIR, id, relPath.replace("/", "_"));
+    const onDisk = await fs.promises.readFile(file).catch(() => null);
+    if (onDisk) return { status: 200, buf: onDisk };
+    const up = await fetch(`https://assets.modelviewer.lol/tft/set19/models/${id}/${relPath}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(15e3),
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; TFT3DArena/1.0)"
+      }
+    });
+    if (!up.ok) return { status: up.status === 404 ? 404 : 502 };
+    if (Number(up.headers.get("content-length") ?? 0) > MV_MAX_BYTES) return { status: 413 };
+    const buf = Buffer.from(await up.arrayBuffer());
+    if (buf.byteLength > MV_MAX_BYTES) return { status: 413 };
+    try {
+      const part = `${file}.${crypto2.randomBytes(4).toString("hex")}.part`;
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(part, buf);
+      await fs.promises.rename(part, file);
+    } catch {
+    }
+    return { status: 200, buf };
+  };
   app.get(/^\/api\/mv\/([^/]+)\/(.+)$/, async (req, res) => {
     const id = req.params[0] ?? "";
     const relPath = req.params[1] ?? "";
@@ -4203,52 +4228,23 @@ async function start() {
       return;
     }
     const cacheKey = `${id}/${relPath}`;
-    const hit = mvCache.get(cacheKey);
-    if (hit && Date.now() <= hit.expiresAt) {
-      mvCache.delete(cacheKey);
-      mvCache.set(cacheKey, hit);
-      res.setHeader("Content-Type", hit.contentType);
-      res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Cache-Control", "public, max-age=86400");
-      res.status(200).send(hit.buf);
-      return;
-    }
-    const upstream = `https://assets.modelviewer.lol/tft/set19/models/${id}/${relPath}`;
     try {
-      const up = await fetch(upstream, {
-        method: "GET",
-        signal: AbortSignal.timeout(15e3),
-        headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; TFT3DArena/1.0)"
-        }
-      });
-      if (!up.ok) {
-        res.status(up.status === 404 ? 404 : 502).json({ error: "Model asset unavailable" });
+      let pending = mvPending.get(cacheKey);
+      if (!pending) {
+        pending = loadMvAsset(id, relPath).finally(() => mvPending.delete(cacheKey));
+        mvPending.set(cacheKey, pending);
+      }
+      const { status, buf } = await pending;
+      if (!buf) {
+        res.status(status).json({ error: status === 413 ? "Model asset too large" : "Model asset unavailable" });
         return;
       }
-      const declaredLen = Number(up.headers.get("content-length") ?? 0);
-      if (declaredLen > MV_MAX_BYTES) {
-        res.status(413).json({ error: "Model asset too large" });
-        return;
-      }
-      const arr = await up.arrayBuffer();
-      if (arr.byteLength > MV_MAX_BYTES) {
-        res.status(413).json({ error: "Model asset too large" });
-        return;
-      }
-      const buf = Buffer.from(arr);
-      const contentType = relPath.endsWith(".json") ? "application/json; charset=utf-8" : relPath.endsWith(".glb") ? "model/gltf-binary" : "application/octet-stream";
-      if (buf.byteLength <= 4 * 1024 * 1024) {
-        while (mvCache.size >= MV_CACHE_MAX) {
-          const oldest = mvCache.keys().next().value;
-          if (!oldest) break;
-          mvCache.delete(oldest);
-        }
-        mvCache.set(cacheKey, { buf, contentType, expiresAt: Date.now() + CACHE_TTL_MS });
-      }
-      res.setHeader("Content-Type", contentType);
+      res.setHeader(
+        "Content-Type",
+        relPath.endsWith(".json") ? "application/json; charset=utf-8" : relPath.endsWith(".glb") ? "model/gltf-binary" : "application/octet-stream"
+      );
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", "public, max-age=604800");
       res.status(200).send(buf);
     } catch {
       res.status(502).json({ error: "Model upstream failed" });

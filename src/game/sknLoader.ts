@@ -932,7 +932,54 @@ export function preloadChampionModel(apiName: string): void {
   });
 }
 
+let modelsOnTheWay = 0;
+let warming = false;
+
+/**
+ * Fetches the files of every given model in the background, so that a champion is complete the moment it appears.
+ * Works through them one by one and steps aside while a model that is already on the board is loading.
+ */
+export async function warmChampionModels(apiNames: string[]): Promise<void> {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (warming || connection?.saveData) return;
+  warming = true;
+  for (const apiName of apiNames) {
+    const mvId = LOCAL_MODEL_OVERRIDES[apiName.toLowerCase()] ? null : getModelViewerId(apiName);
+    if (!mvId) continue;
+    while (modelsOnTheWay > 0) await new Promise((r) => setTimeout(r, 150));
+    const [gltf, look] = await Promise.all([
+      loadGltfCached(`/api/mv/${encodeURIComponent(mvId)}/model.glb`),
+      loadMvLookCached(mvId),
+    ]);
+    const files = new Set((look?.materials ?? []).map(pickMvDiffuseFile).filter((f): f is string => !!f));
+    await Promise.all([
+      gltf ? loadMvClipsCached(mvId, gltf) : null,
+      // Only into the browser's cache: decoded, the textures of the whole set would take hundreds of megabytes.
+      ...[...files].map((file) =>
+        mvTexCache.has(`${mvId}/${file}`)
+          ? null
+          : fetch(`/api/mv/${encodeURIComponent(mvId)}/textures/${encodeURIComponent(file)}`)
+              .then((res) => res.arrayBuffer())
+              .catch(() => null),
+      ),
+    ]);
+  }
+}
+
 export async function loadChampionModelGroup(
+  apiName: string,
+  targetHeight = 1.65,
+  fallbackColor = '#b0c0d4',
+): Promise<LoadedChampionModel | null> {
+  modelsOnTheWay += 1;
+  try {
+    return await loadModelGroup(apiName, targetHeight, fallbackColor);
+  } finally {
+    modelsOnTheWay -= 1;
+  }
+}
+
+async function loadModelGroup(
   apiName: string,
   targetHeight = 1.65,
   fallbackColor = '#b0c0d4',

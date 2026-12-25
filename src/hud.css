@@ -66,7 +66,7 @@
   color: #fff; background: linear-gradient(180deg, #3b2a78, #171032); clip-path: polygon(0 7%, 50% 0, 100% 7%, 100% 89%, 50% 100%, 0 89%);
   pointer-events: none; animation: unlockIn 0.5s cubic-bezier(0.2, 1.2, 0.4, 1) both; filter: drop-shadow(0 0 1.2em rgba(150, 110, 255, 0.8));
 }
-.unlock-card > div, .unlock-card > img { position: absolute !important; inset: 0.35em 0.35em 5.2em; width: auto !important; height: auto !important; }
+.unlock-card > div, .unlock-card > img { position: absolute !important; inset: 0.35em 0.35em 5.2em; width: calc(100% - 0.7em) !important; height: calc(100% - 5.55em) !important; object-fit: cover; object-position: 85% 50%; }
 .unlock-card::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, #7df1ff, #b48cff 45%, #ffd08a) border-box; clip-path: polygon(0 7%, 50% 0, 100% 7%, 100% 89%, 50% 100%, 0 89%, 0 7%, 3% 8.500%, 3% 88%, 50% 98.500%, 97% 88%, 97% 8.500%, 50% 1.500%, 3% 8.500%); }
 .unlock-card b { font-size: 1.15em; }
 .unlock-card small { color: #cfc6ee; }

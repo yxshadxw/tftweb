@@ -472,8 +472,9 @@ for (const c of SET19_RAW.champions) {
     cost: c.cost,
     traits,
     archetype,
-    portraitUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()] ?? c.iconUrl),
-    fallbackPortraitUrl: getDDragonPortraitUrl(c.apiName) ?? proxiedImgUrl(c.iconUrl),
+    // Square face of this set's skin. The wide splash is only for shop cards: cut to a square it loses the face.
+    portraitUrl: proxiedImgUrl(c.iconUrl),
+    fallbackPortraitUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()]) ?? getDDragonPortraitUrl(c.apiName),
     shopSplashUrl: proxiedImgUrl(DDRAGON_TFT_CHAMPION_IMAGES[c.apiName.toLowerCase()]) ?? getDDragonCenteredUrl(c.apiName),
     palette: pal,
     hp: c.stats.hp,

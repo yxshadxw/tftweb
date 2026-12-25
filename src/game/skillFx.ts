@@ -1562,9 +1562,15 @@ export const LOOKS: Record<string, Look> = {
       }
       return;
     }
-    // A golden whirl of wind strings, a star spark where it lands.
+    // A celestial dragon: a bright head with a winding body behind it.
+    const outAngle = (c.hit - 1) * 1.2;
+    for (let k = 1; k <= 4; k++) {
+      f.after(k * 0.045, () => f.streak(c.from, c.to, k % 2 ? '#ffc85a' : '#ff9a2a', {
+        head: 'ball', headColor: '#ffe6a8', size: 0.75 - k * 0.12, width: 0.5 - k * 0.08, time: c.flight || 0.24, tail: 0.5, lift: 1 + (k % 2 ? 0.35 : -0.25), out: 1.2 + (k % 2 ? 0.4 : -0.3), outAngle,
+      }));
+    }
     f.streak(c.from, c.to, '#ffb53a', {
-      headColor: '#fff0c0', size: 0.7, width: 0.5, time: c.flight || 0.24, tail: 0.7, lift: 1, out: 1.2, outAngle: (c.hit - 1) * 1.2,
+      headColor: '#fff0c0', size: 1.1, width: 0.65, time: c.flight || 0.24, tail: 0.75, lift: 1, out: 1.2, outAngle,
       land: () => { for (let i = 0; i < 3; i++) f.spin(c.to, i % 2 ? '#ffe0a0' : '#ffb53a', 0.7 + i * 0.35, 1.6, 0.5, 0.4 + i * 0.6); f.burst(c.to, '#ffd45a', 1.3); },
     });
   },
@@ -1825,9 +1831,11 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Thresh19: (f, c) => {
     // A taut chain of light holds each victim for as long as the drain lasts.
-    f.beam(c.from, c.to, '#1fd68a', 0.2, c.seconds, 1.4, CHEST, '#b9ffe0', true);
-    f.impact(c.to, '#5fffc0', 0.8);
-    for (let i = 0; i < 3; i++) f.missile(c.to, c.from, '#3fe8a8', { size: 0.4, time: 0.45, arc: 0.1, trail: false, delay: i * 0.25, land: () => undefined });
+    f.beam(c.from, c.to, '#0fb870', 0.42, c.seconds, 1.4, CHEST, '#b9ffe0', true);
+    f.ring(c.to, '#2fe8a0', 1.1, 0.5, true);
+    f.bubble(c.to, '#3fe8a8', 0.9, 0.5);
+    f.impact(c.to, '#5fffc0', 1.2);
+    for (let i = 0; i < 4; i++) f.missile(c.to, c.from, '#3fe8a8', { size: 0.65, time: 0.45, arc: 0.3, trail: true, delay: i * 0.18, land: () => undefined });
   },
   DA_Vayne19: (f, c) => {
     f.bolt(c.from, c.to, '#ff3a5a', { width: 0.32, length: 1.6, impact: 1 });
@@ -1899,15 +1907,18 @@ export const LOOKS: Record<string, Look> = {
   },
   DA_Zac19: (f, c) => {
     if (c.part === 'charge') {
-      f.bubble(c.from, '#4a9cf0', 1.5, 0.45);
-      f.rise(c.from, '#7fd0ff', 'star', 5, 1.1, 0.6);
+      f.bubble(c.from, '#4a9cf0', 2, 0.55);
+      f.spin(c.from, '#7fd0ff', 1.3, 1.2, 0.5, 0.5);
+      f.rise(c.from, '#7fd0ff', 'star', 7, 1.4, 0.7);
       return;
     }
-    f.bloom(c.to, '#4a78e8', 2.9, 0.55);
-    f.dust(c.to, '#8a6ad8', 6, 2, 0.6);
-    f.decal('splat', c.to, '#3f9af5', 1.8, 0.9);
-    f.quake(0.25);
-    for (let i = 0; i < 8; i++) f.missile(c.to, around(c.to, rand(1.6, 2.6), i), '#4fb0f5', { body: 'ball', size: rand(0.25, 0.5), arc: 1.5, time: 0.4, fromY: 0.4, toY: 0.1, trail: false, land: () => undefined });
+    // He comes down as a slam that throws goo over the hexes around him.
+    f.slam(c.to, '#3f9af5', 3, '#bfe4ff');
+    f.bloom(c.to, '#4a78e8', 3.4, 0.65);
+    f.decal('splat', c.to, '#3f9af5', 2.8, 1.1);
+    f.glow(c.to, '#8fd0ff', 2.6, 0.3, 0.6);
+    f.quake(0.35);
+    for (let i = 0; i < 12; i++) f.missile(c.to, around(c.to, rand(1.8, 3), i), '#4fb0f5', { body: 'ball', size: rand(0.35, 0.65), arc: 1.9, time: 0.5, fromY: 0.4, toY: 0.1, trail: false, land: () => undefined });
   },
   DA_Amumu19: (f, c) => {
     f.beam(c.from, c.to, '#4fc8f5', 0.18, 0.45);
@@ -1917,13 +1928,18 @@ export const LOOKS: Record<string, Look> = {
     f.rise(c.to, '#ffd45a', 'star', 3, 0.7, 0.7);
   },
   DA_Bard19: (f, c) => {
-    // Gold sound rings leave the trumpet and pass through everyone on the line.
+    // A swarm of little gold spirits pours out of the horn and passes through everyone on the line.
     const end = toward(c.from, c.to, dist(c.from, c.to) + 2);
-    const len = dist(c.from, end);
-    f.burst(toward(c.from, c.to, 0.8), '#ffd45a', 1.1);
-    for (let i = 0; i < 5; i++) f.after(i * 0.06, () => { const p = toward(c.from, end, 1 + ((len - 1) * i) / 4); f.ring(p, '#ffb52e', 1 + i * 0.2, 0.4); });
-    f.wave(c.from, face(c), '#ffc93a', 1.5, len, 0.4);
-    f.rise(c.to, '#ffd45a', 'note', 3, 0.8);
+    const side = face(c) + Math.PI / 2;
+    f.burst(toward(c.from, c.to, 0.8), '#ffd45a', 1.6);
+    for (let i = 0; i < 9; i++) {
+      const off = ((i % 3) - 1) * 0.55 + rand(-0.15, 0.15);
+      f.after(i * 0.035, () => f.streak(around(c.from, off * 0.5, side), around(end, off, side), '#ffb52e', {
+        head: 'ball', headColor: '#fff2b0', size: 0.55, width: 0.3, time: 0.4, tail: 0.45, lift: 0.3, out: 0.5, outAngle: off * 3,
+      }));
+    }
+    for (let i = 0; i < 4; i++) f.after(0.08 + i * 0.07, () => f.ring(toward(c.from, end, 1.2 + i * 1.1), '#ffb52e', 1 + i * 0.15, 0.4));
+    f.after(0.25, () => { f.impact(c.to, '#ffd45a', 1.3); f.rise(c.to, '#ffd45a', 'note', 4, 0.9); });
   },
   DA_Braum19: (f, c) => {
     // He drops with a yellow-teal tail onto a halftone stage floor with a jagged golden rim.
@@ -2039,9 +2055,13 @@ export const LOOKS: Record<string, Look> = {
     for (let i = 0; i < 4; i++) f.streak(c.from, around(c.from, c.radius, i * 1.57 + c.hit * 0.8), '#ff6a3a', { size: 0.4, width: 0.16, time: 0.3, tail: 0.7, lift: 0, toY: 0.6, land: () => undefined });
   },
   DA_Syndra19: (f, c) => f.streak(c.from, c.to, '#9a6aff', {
-    // Her volleyball: bright, solid and spinning, with a short violet trail.
-    head: 'ball', headColor: '#f0e4ff', size: 0.75, width: 0.5, time: c.flight || 0.2, tail: 0.35, lift: c.part === 'bounce' ? 1.4 : 0.1,
-    land: () => { f.burst(c.to, '#a86bff', c.part === 'bounce' ? 1.2 : 1.9); f.impact(c.to, '#e8d8ff', c.part === 'bounce' ? 0.8 : 1.3); },
+    // Her volleyball: bright, solid and spinning, with a violet trail and a hard smack where it lands.
+    head: 'ball', headColor: '#f0e4ff', size: 1.15, width: 0.75, time: c.flight || 0.24, tail: 0.55, lift: c.part === 'bounce' ? 1.8 : 0.5,
+    land: () => {
+      const k = c.part === 'bounce' ? 0.7 : 1;
+      f.burst(c.to, '#a86bff', 2.5 * k, 0.32); f.impact(c.to, '#e8d8ff', 1.7 * k); f.ring(c.to, '#b98bff', 1.7 * k, 0.45); f.dust(c.to, '#c9a8ff', 6, 1.3 * k);
+      f.hover(c.to, '#f0e4ff', 'ball', 0.6 * k, 0.3, 1.7);
+    },
   }),
   DA_Tibbers19: (f, c) => {
     f.bubble(c.from, '#d8322e', 1.7, 0.9);
@@ -2256,10 +2276,12 @@ export const LOOKS: Record<string, Look> = {
     f.dust(c.from, '#cfe4f0', 6, 1.8);
   },
   DA_Samira19: (f, c) => {
-    f.streak(around(c.from, 0.35 * alternate(c), face(c) + Math.PI / 2), c.to, '#ff4a3a', {
-      head: 'shard', headColor: '#ffe0a0', size: 0.6, width: 0.26, time: c.flight || 0.2, tail: 0.6, lift: 0, toY: rand(0.9, 1.6), land: () => f.impact(c.to, '#ff8a5a', 0.6, rand(0.9, 1.6)),
+    const muzzle = around(c.from, 0.35 * alternate(c), face(c) + Math.PI / 2);
+    f.glow(toward(muzzle, c.to, 0.6), '#ffc060', 1.1, 0.1);
+    f.burst(toward(muzzle, c.to, 0.6), '#ff7a3a', 0.8, 0.12);
+    f.streak(muzzle, c.to, '#ff3a2a', {
+      head: 'shard', headColor: '#ffe0a0', size: 0.85, width: 0.4, time: c.flight || 0.2, tail: 0.85, lift: 0, toY: rand(0.9, 1.6), land: () => f.impact(c.to, '#ff6a3a', 0.95, rand(0.9, 1.6)),
     });
-    f.glow(toward(c.from, c.to, 0.7), '#ffe0a0', 0.6, 0.08);
   },
   DA_Taric19: (f, c) => {
     f.bubble(c.from, '#4fd0f0', 1.7, 0.9);

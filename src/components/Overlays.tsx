@@ -1,8 +1,9 @@
-import { ITEMS } from '../game/data';
 import { useEffect, useState } from 'react';
 import { Camera, Layers, Maximize2, Minimize2, RotateCw, Smartphone, Sparkles, Volume2, VolumeX } from 'lucide-react';
-import { TACTICIAN_AVATAR } from '../game/data';
+import { CHAMPIONS, ITEMS, TACTICIAN_AVATAR } from '../game/data';
 import type { AugmentDef, GameHudSnapshot } from '../game/types';
+import { ChampionPortrait } from './ChampionPortrait';
+import { Meadow } from './Meadow';
 import { ItemTip } from './UnitPanel';
 
 export function FullscreenButton({ className = '', label = false }: { className?: string; label?: boolean }) {
@@ -209,40 +210,41 @@ interface GameOverModalProps {
   onRestart: () => void;
 }
 
-/** Night sky with the last four Tacticians on their floating islands. */
+/** Final table over a meadow: everyone in order of place with the board they ended on. */
 export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
   const eg = hud.endGame;
   if (!eg) return null;
-  const top = hud.standings.filter((s) => s.placement <= 4).sort((a, b) => a.placement - b.placement);
   const face = (id: string, human: boolean) => (human ? TACTICIAN_AVATAR : hud.players.find((p) => p.id === id)?.avatarUrl);
+  const clock = `${String(Math.floor(eg.seconds / 60)).padStart(2, '0')}:${String(eg.seconds % 60).padStart(2, '0')}`;
   return (
-    <div className="end-screen" data-testid="game-over">
-      <h2 className="phase-plate teal still big" data-testid={eg.top4 ? 'gameover-top4' : undefined}><b>{eg.victory ? '1위' : eg.top4 ? 'TOP 4' : `${eg.placement}위`}</b></h2>
-      <div className="islands">
-        {top.map((s) => (
-          <div key={s.id} className={`island ${s.isHuman ? 'self' : ''}`}>
-            <span className="island-face">{face(s.id, s.isHuman) ? <img src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" /> : s.name.slice(0, 1)}</span>
-            <svg viewBox="0 0 140 90" aria-hidden>
-              <path d="M4 30L34 6l70-2 32 22-8 26-28 12-14 24-34-8-20-22-22-4z" fill="#4a2c4d" />
-              <path d="M4 30L34 6l70-2 32 22-20 18-66 6z" fill="#6d5a34" stroke="#a98a4a" strokeWidth="2" />
-              <path d="M24 30l24-14 44-2 22 12-20 10-46 4z" fill="#8a7a3c" />
-            </svg>
-            <b>{s.name}</b>
-          </div>
-        ))}
-      </div>
+    <div className={`end-screen ${eg.victory ? '' : 'lost'}`} data-testid="game-over">
+      <Meadow />
+      <header className="end-top">
+        <span>일반 게임</span>
+        <b data-testid={eg.top4 ? 'gameover-top4' : undefined}>{eg.placement}위</b>
+        <span>{clock}</span>
+        <span>{eg.stageLabel}</span>
+      </header>
       <div className="end-table" data-testid="final-standings">
         {hud.standings.map((s) => (
-          <div key={`${s.placement}-${s.id}`} data-testid={`standing-${s.placement}`} className={s.isHuman ? 'self' : ''}>
-            <b>{s.placement}</b>
-            {face(s.id, s.isHuman) && <img src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" />}
-            <span>{s.name}</span>
-            <em>{s.hp}</em>
+          <div key={`${s.placement}-${s.id}`} data-testid={`standing-${s.placement}`} className={`end-row p${s.placement} ${s.isHuman ? 'self' : ''}`}>
+            <b className="end-place">{s.placement}</b>
+            {face(s.id, s.isHuman) && <img className="end-pet" src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" />}
+            <span className="end-face">{face(s.id, s.isHuman) ? <img src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" /> : s.name.slice(0, 1)}</span>
+            <span className="end-name"><strong>{s.name}</strong><small>{s.level}레벨</small></span>
+            <div className="end-units">
+              {s.units.map((u, i) => (
+                <span key={i} className={`end-unit c${CHAMPIONS[u.champId]?.cost ?? 1}`} title={CHAMPIONS[u.champId]?.name}>
+                  {u.star > 1 && <em className={`s${u.star}`}>{'★'.repeat(u.star)}</em>}
+                  <ChampionPortrait champId={u.champId} />
+                  {u.items.length > 0 && <i>{u.items.map((it, k) => ITEMS[it]?.iconUrl && <img key={k} src={ITEMS[it].iconUrl} alt="" referrerPolicy="no-referrer" />)}</i>}
+                </span>
+              ))}
+            </div>
           </div>
         ))}
       </div>
-      <p>{eg.stageLabel} 도달 · {eg.roundsPlayed}라운드 중 {eg.roundsWon}승 · 3성 {eg.threeStarCount}명</p>
-      <button type="button" data-start="true" onClick={onRestart} className="tip-button">다시 하기</button>
+      <button type="button" data-start="true" onClick={onRestart} className="end-again"><span>다시 플레이하기</span></button>
     </div>
   );
 }

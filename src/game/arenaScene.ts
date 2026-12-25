@@ -1371,12 +1371,12 @@ export class TftArenaScene {
 
   /** 1-1: everyone gathers around the champion that opens the show. */
   public setGathering(on: boolean, presenterId: string | null): void {
-    if (on) this.stage.present(presenterId, (id) => buildChampionRig(id, 1, 'player', this.textures.contactShadow).root);
+    if (on) this.stage.present(presenterId, (id) => buildChampionRig(id, 1, 'player', this.textures.contactShadow));
     if (this.gathering === on) return;
     this.gathering = on;
     if (on) this.enterStage();
     else {
-      this.stage.present(null, () => new THREE.Group());
+      this.stage.present(null, (id) => buildChampionRig(id, 1, 'player', this.textures.contactShadow));
       this.leaveStage();
     }
   }
@@ -3162,7 +3162,9 @@ export class TftArenaScene {
       const radius = 3.9;
       for (const cu of this.carouselUnits) {
         const root = cu.rig.root;
+        cu.rig.mixer?.update(dt);
         const g = cu.owner;
+        let running = false;
         if (g && !cu.caught) {
           const x = g.rig.position.x + (g.isHuman ? 0 : STAGE_X);
           if (Math.hypot(root.position.x - x, root.position.z - g.rig.position.z) < 1.1) {
@@ -3177,11 +3179,13 @@ export class TftArenaScene {
           const dz = g.rig.position.z - root.position.z;
           const gap = Math.hypot(dx, dz);
           if (gap > 1.5) {
+            running = true;
             const step = Math.min(gap - 1.5, dt * 11);
             root.position.x += (dx / gap) * step;
             root.position.z += (dz / gap) * step;
             root.rotation.y = Math.atan2(dx, dz);
           }
+          cu.rig.playAction(running ? 'run' : 'idle', 0.15);
           root.position.y = 0.08;
           root.rotation.z = 0;
         } else {

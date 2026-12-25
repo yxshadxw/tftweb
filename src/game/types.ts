@@ -310,6 +310,9 @@ export interface PlayerSummary {
   boardUnits: OwnedUnit[];
   /** What an AI player keeps on the bench. */
   benchUnits?: OwnedUnit[];
+  /** The board it went out with, and the round of that. */
+  lastBoard?: OwnedUnit[];
+  outAt?: number;
 }
 
 export interface CombatUnitSnapshot {
@@ -420,6 +423,8 @@ export interface EndGameSummary {
   bestPlacement: number;
   finalUnits: number;
   threeStarCount: number;
+  /** Length of the match in seconds. */
+  seconds: number;
 }
 
 export interface StandingEntry {
@@ -429,6 +434,9 @@ export interface StandingEntry {
   placement: number;
   isHuman: boolean;
   eliminated: boolean;
+  level: number;
+  /** Last board, best champions first. */
+  units: Array<{ champId: string; star: number; items: ItemId[] }>;
 }
 
 export interface GameHudSnapshot {
@@ -564,7 +572,7 @@ export interface GameHudSnapshot {
   /** Player ids in the order the draft lets them go. */
   carouselOrder: string[];
   /** Cards over the player list: somebody else just fielded an upgraded champion. */
-  upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number }>;
+  upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number; unlock?: boolean }>;
   /** 0 is the own arena; away fights are held on the opponent's. */
   arenaTheme: number;
   isPveRound: boolean;

@@ -122,6 +122,13 @@ function addShadow(mesh: THREE.Mesh, cast = true, receive = true): THREE.Mesh {
 const PROC_MODEL_SCALE = 1.24;
 /** Yordles, children and the cat stand well below everyone else, as in the real game. */
 const SHORT_CHAMPIONS: Readonly<Record<string, number>> = {
+  sru_murkwolf_big: 1.7,
+  sru_murkwolf: 1.25,
+  sru_raptor: 1.9,
+  sru_raptormini: 1.25,
+  sru_dragon_air: 3.2,
+  sru_elderdragon: 3.4,
+  sru_riftherald: 3,
   DA_Yuumi19: 1.2,
   DA_Teemo19: 1.4,
   DA_Ziggs19: 1.4,

@@ -1831,12 +1831,12 @@ CHAMPIONS.pve_minion = {
     weapon: "#9aa5b5",
     glow: "#e07a5f"
   },
-  hp: 340,
-  ad: 34,
+  hp: 250,
+  ad: 20,
   ap: 100,
   armor: 15,
   mr: 15,
-  attackSpeed: 0.62,
+  attackSpeed: 0.8,
   range: 1,
   maxMana: 100,
   startMana: 0,
@@ -1852,8 +1852,8 @@ CHAMPIONS.pve_caster = {
   id: "pve_caster",
   apiName: "sru_chaosminionranged",
   name: "\uC6D0\uAC70\uB9AC \uBBF8\uB2C8\uC5B8",
-  hp: 250,
-  ad: 28,
+  hp: 150,
+  ad: 40,
   armor: 0,
   mr: 0,
   range: 3
@@ -1891,6 +1891,17 @@ CHAMPIONS.pve_krug = {
   spellPower: 130,
   damageType: "physical"
 };
+for (const [id, apiName, name, archetype, hp, ad, armor, mr, attackSpeed, range] of [
+  ["pve_wolf_big", "sru_murkwolf_big", "\uD070 \uC5B4\uC2A4\uB984 \uB291\uB300", "golem", 960, 150, 25, 25, 0.6, 1],
+  ["pve_wolf", "sru_murkwolf", "\uC5B4\uC2A4\uB984 \uB291\uB300", "minion", 360, 120, 25, 25, 0.6, 1],
+  ["pve_raptor_big", "sru_raptor", "\uD54F\uBE5B \uCE7C\uB0A0\uBD80\uB9AC", "golem", 2400, 200, 30, 30, 0.65, 1],
+  ["pve_raptor", "sru_raptormini", "\uCE7C\uB0A0\uBD80\uB9AC", "minion", 1450, 150, 20, 20, 0.65, 1],
+  ["pve_dragon", "sru_dragon_air", "\uAD6C\uB984 \uB4DC\uB798\uACE4", "golem", 8e3, 800, 50, 50, 0.5, 2],
+  ["pve_elder", "sru_elderdragon", "\uC7A5\uB85C \uB4DC\uB798\uACE4", "golem", 1e4, 900, 50, 50, 0.5, 2],
+  ["pve_herald", "sru_riftherald", "\uD611\uACE1\uC758 \uC804\uB839", "golem", 1e4, 600, 50, 50, 0.6, 1]
+]) {
+  CHAMPIONS[id] = { ...CHAMPIONS.pve_krug, id, apiName, name, title: "\uBAAC\uC2A4\uD130", archetype, hp, ad, armor, mr, attackSpeed, range, maxMana: 0, startMana: 0 };
+}
 var INFERNAL_IDOL_ID = "summon_infernal_idol";
 CHAMPIONS.pve_voidspawn = {
   id: "pve_voidspawn",
@@ -2760,21 +2771,21 @@ var ROUND_SCHEDULE = [
   { stage: 5, round: 4, label: "5-4", type: "carousel", durationSec: 20 },
   { stage: 5, round: 5, label: "5-5", type: "pvp", durationSec: 30 },
   { stage: 5, round: 6, label: "5-6", type: "pvp", durationSec: 30 },
-  { stage: 5, round: 7, label: "5-7", type: "pve", pveName: "\uB4DC\uB808\uC774\uD06C", durationSec: 30 },
+  { stage: 5, round: 7, label: "5-7", type: "pve", pveName: "\uAD6C\uB984 \uB4DC\uB798\uACE4", durationSec: 30 },
   { stage: 6, round: 1, label: "6-1", type: "pvp", durationSec: 30 },
   { stage: 6, round: 2, label: "6-2", type: "pvp", durationSec: 30 },
   { stage: 6, round: 3, label: "6-3", type: "pvp", durationSec: 30 },
   { stage: 6, round: 4, label: "6-4", type: "carousel", durationSec: 20 },
   { stage: 6, round: 5, label: "6-5", type: "pvp", durationSec: 30 },
   { stage: 6, round: 6, label: "6-6", type: "pvp", durationSec: 30 },
-  { stage: 6, round: 7, label: "6-7", type: "pve", pveName: "\uC804\uB839", durationSec: 30 },
+  { stage: 6, round: 7, label: "6-7", type: "pve", pveName: "\uC7A5\uB85C \uB4DC\uB798\uACE4", durationSec: 30 },
   { stage: 7, round: 1, label: "7-1", type: "pvp", durationSec: 30 },
   { stage: 7, round: 2, label: "7-2", type: "pvp", durationSec: 30 },
   { stage: 7, round: 3, label: "7-3", type: "pvp", durationSec: 30 },
   { stage: 7, round: 4, label: "7-4", type: "carousel", durationSec: 20 },
   { stage: 7, round: 5, label: "7-5", type: "pvp", durationSec: 30 },
   { stage: 7, round: 6, label: "7-6", type: "pvp", durationSec: 30 },
-  { stage: 7, round: 7, label: "7-7", type: "pve", pveName: "\uC804\uB839", durationSec: 30 }
+  { stage: 7, round: 7, label: "7-7", type: "pve", pveName: "\uD611\uACE1\uC758 \uC804\uB839", durationSec: 30 }
 ];
 var PRISMATIC_TOUR_TRAITS = /* @__PURE__ */ new Set(["K/DA", "\uD39C\uD0C0\uD0AC", "HEARTSTEEL", "True Damage", "Ionic Spark"]);
 var PRISMATIC_TOUR_MEMBER_IDS = Object.values(CHAMPIONS).filter((c) => !c.isPvE && c.cost === 1 && c.traits.some((t) => PRISMATIC_TOUR_TRAITS.has(t))).map((c) => c.id);

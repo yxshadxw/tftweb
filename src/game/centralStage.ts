@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyTacticianCustomization, buildTacticianRig } from './championModels';
+import { applyTacticianCustomization, buildTacticianRig, type ChampionRig } from './championModels';
 import { carouselReleaseDelay } from './data';
 import { PENGU_SKIN_PRESETS } from './penguCustomization';
 
@@ -127,7 +127,7 @@ export class CentralStage {
   private clock = 0;
   private order: string[] = [];
   private drafting = false;
-  private presenter: { id: string; root: THREE.Object3D } | null = null;
+  private presenter: { id: string; root: THREE.Object3D; rig: ChampionRig; greeted: number } | null = null;
 
   constructor(
     private readonly shadow: THREE.Texture,
@@ -310,16 +310,17 @@ export class CentralStage {
   }
 
   /** The large figure that opens the show in 1-1. */
-  public present(id: string | null, build: (id: string) => THREE.Object3D): void {
+  public present(id: string | null, build: (id: string) => ChampionRig): void {
     if (this.presenter?.id === id) return;
     if (this.presenter) this.group.remove(this.presenter.root);
     this.presenter = null;
     if (!id) return;
     const root = new THREE.Group();
-    root.add(build(id));
+    const rig = build(id);
+    root.add(rig.root);
     root.scale.setScalar(2.1);
     this.group.add(root);
-    this.presenter = { id, root };
+    this.presenter = { id, root, rig, greeted: 0 };
   }
 
   public show(visible: boolean): void {
@@ -329,6 +330,15 @@ export class CentralStage {
 
   public update(dt: number, elapsed: number): void {
     if (!this.group.visible) return;
+    const host = this.presenter;
+    if (host?.rig.mixer) {
+      host.rig.mixer.update(dt);
+      // Shows off a skill shortly after appearing, then again now and then.
+      const at = Math.floor((host.greeted + 7) / 9);
+      host.greeted += dt;
+      if (Math.floor((host.greeted + 7) / 9) > at && host.rig.actions?.cast) host.rig.playAction('cast', 0.15);
+      else if (host.rig.activeAction !== 'cast' || !host.rig.actions?.cast?.isRunning()) host.rig.playAction('idle', 0.25);
+    }
     this.beams.forEach((b, i) => {
       b.scale.set(1, 0.75 + 0.3 * Math.sin(elapsed * 5 + i * 1.7), 1);
       (b.material as THREE.MeshBasicMaterial).opacity = 0.34 + 0.14 * Math.sin(elapsed * 7 + i);

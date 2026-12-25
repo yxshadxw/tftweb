@@ -82,7 +82,8 @@ import {
   hexDistance,
   resolveAutoMerges,
   rollShop,
-  separateCombatActors,
+  hexStep,
+  nearestFreeHex,
   worldDistance,
   BENCH_SIZE,
 } from './rules';
@@ -212,6 +213,11 @@ interface SimCombatActor {
   heroWaiting?: boolean;
   /** Punched off the board by hero Sett. */
   launched?: boolean;
+  /** Where it stood when the fight began. */
+  startHex?: HexCoord;
+  /** Position the hex movement last gave it; anything else means a skill has moved it. */
+  heldX?: number;
+  heldZ?: number;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';
@@ -551,7 +557,10 @@ export class TftGameEngine {
   private players: PlayerSummary[] = [];
   private lostRounds = new Set<string>();
   private fightMarks: Record<string, FightMark> = {};
-  private upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number; in: number; left: number }> = [];
+  private upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number; unlock?: boolean; in: number; left: number }> = [];
+  /** Champions whose unlock an AI player has already announced. */
+  private botUnlocks = new Map<string, Set<string>>();
+  private matchClock = 0;
   private away = false;
   private anvilOffer?: ItemId[];
   private anvilLeft = ANVIL_SECONDS;
@@ -939,32 +948,16 @@ export class TftGameEngine {
         ],
       };
     }
-    const late = /^[67]-/.test(roundLabel);
-    const pveName =
-      roundLabel === '3-7'
-        ? '어스름 늑대'
-        : roundLabel === '4-7'
-          ? '칼날부리'
-          : roundLabel === '5-7'
-            ? '드레이크'
-            : late
-              ? '전령'
-              : '어스름 늑대';
-    return {
-      name: pveName,
-      units: late
-        ? [
-            { uid: 'pve_ek1', champId: 'pve_krug', star: 3, location: 'board', col: 2, row: 2, benchIndex: -1, items: [] },
-            { uid: 'pve_ek2', champId: 'pve_krug', star: 3, location: 'board', col: 4, row: 2, benchIndex: -1, items: [] },
-            { uid: 'pve_em1', champId: 'pve_minion', star: 3, location: 'board', col: 3, row: 1, benchIndex: -1, items: [] },
-            { uid: 'pve_em2', champId: 'pve_krug', star: 2, location: 'board', col: 5, row: 2, benchIndex: -1, items: [] },
-          ]
-        : [
-            { uid: 'pve_ek1', champId: 'pve_krug', star: 2, location: 'board', col: 2, row: 2, benchIndex: -1, items: [] },
-            { uid: 'pve_ek2', champId: 'pve_krug', star: 2, location: 'board', col: 4, row: 2, benchIndex: -1, items: [] },
-            { uid: 'pve_em1', champId: 'pve_minion', star: 2, location: 'board', col: 3, row: 1, benchIndex: -1, items: [] },
-          ],
-    };
+    const at = (champId: string, col: number, row: number, i: number): OwnedUnit => ({ uid: `pve_${champId}_${i}`, champId, star: 1, location: 'board', col, row, benchIndex: -1, items: [] });
+    const pack = (name: string, big: string, small: string) => ({
+      name,
+      units: [at(big, 3, 1, 0), ...([[1, 2], [2, 2], [4, 2], [5, 2]] as const).map(([col, row], i) => at(small, col, row, i + 1))],
+    });
+    if (roundLabel === '3-7') return pack('어스름 늑대', 'pve_wolf_big', 'pve_wolf');
+    if (roundLabel === '4-7') return pack('칼날부리', 'pve_raptor_big', 'pve_raptor');
+    if (roundLabel === '5-7') return { name: '구름 드래곤', units: [at('pve_dragon', 3, 1, 0)] };
+    if (roundLabel === '6-7') return { name: '장로 드래곤', units: [at('pve_elder', 3, 1, 0)] };
+    return { name: '협곡의 전령', units: [at('pve_herald', 3, 1, 0)] };
   }
 
   /** Adds a unit to the bench (or board when the bench is full). */
@@ -1899,6 +1892,8 @@ export class TftGameEngine {
     this.matchSeed = Math.random();
     this.scoutingId = null;
     this.endGame = null;
+    this.matchClock = 0;
+    this.botUnlocks.clear();
     this.combatActors = [];
     this.ahriFoxfires.clear();
     this.ahriFlow.clear();
@@ -2205,6 +2200,8 @@ export class TftGameEngine {
     this.matchSeed = Math.random();
     this.scoutingId = null;
     this.endGame = null;
+    this.matchClock = 0;
+    this.botUnlocks.clear();
     this.combatActors = [];
     this.carouselOffers = room.carouselOffers.map((o) => ({ ...o }));
     this.encounter = this.rollEncounter();
@@ -2410,6 +2407,7 @@ export class TftGameEngine {
    * Multiplayer clients must derive identical bot boards, so there the local holdings are not counted.
    */
   private redrawBotBoards(bots: PlayerSummary[], stage: number, rng: () => number): void {
+    this.noteFallen();
     const before = new Map(bots.map((p) => [p.id, new Map(p.boardUnits.map((u) => [u.champId, u.star]))]));
     for (const p of bots) p.boardUnits = p.benchUnits = [];
     for (const p of bots) p.boardUnits = generateAiBoard(stage, rng, p.level, this.mpRoomCode ? [] : this.pooledUnits());
@@ -2417,12 +2415,33 @@ export class TftGameEngine {
     // The best new upgrade of a few of them is announced over the player list, one after another.
     this.upgradeNotices = bots
       .filter((p) => !p.eliminated)
-      .flatMap((p) => {
+      .flatMap((p): Array<Omit<(typeof this.upgradeNotices)[number], never>> => {
+        const known = this.botUnlocks.get(p.id) ?? new Set<string>();
+        this.botUnlocks.set(p.id, known);
+        const fresh = p.boardUnits.map((u) => u.champId).filter((id) => UNLOCKABLE_IDS.has(id) && !known.has(id));
+        for (const id of fresh) known.add(id);
+        if (fresh.length > 0) return [{ playerId: p.id, champId: fresh[0], unlock: true, in: 0, left: 3.5 }];
         const up = p.boardUnits.filter((u) => u.star > 1 && u.star > (before.get(p.id)?.get(u.champId) ?? 1)).sort((a, b) => b.star - a.star || (CHAMPIONS[b.champId]?.cost ?? 0) - (CHAMPIONS[a.champId]?.cost ?? 0))[0];
         return up ? [{ playerId: p.id, champId: up.champId, star: up.star, in: 0, left: 3.5 }] : [];
       })
       .slice(0, 4)
       .map((n, i) => ({ ...n, in: 4 + i * 3 }));
+  }
+
+  /** Keeps the last board of everyone who has just gone out, for the final table. */
+  private noteFallen(): void {
+    for (const p of this.players) {
+      if (!p.eliminated || p.outAt !== undefined) continue;
+      p.outAt = this.scheduleIndex;
+      p.lastBoard = p.boardUnits;
+    }
+  }
+
+  private standingUnits(units: OwnedUnit[]): import('./types').StandingEntry['units'] {
+    return units
+      .filter((u) => u.location === 'board' && CHAMPIONS[u.champId] && !CHAMPIONS[u.champId].isPvE)
+      .sort((a, b) => b.star - a.star || CHAMPIONS[b.champId].cost - CHAMPIONS[a.champId].cost)
+      .map((u) => ({ champId: u.champId, star: u.star, items: u.items.slice(0, 3) }));
   }
 
   /** Spare copies of what it plays, and a few champions it is still thinking about. */
@@ -4767,6 +4786,7 @@ export class TftGameEngine {
       star: u.star,
       col: u.col,
       row: u.row,
+      startHex: { col: u.col, row: u.row },
       x: pos.x,
       z: pos.z,
       facing: team === 'player' ? Math.PI : 0,
@@ -5086,6 +5106,7 @@ export class TftGameEngine {
   }
 
   public tick(dt: number): void {
+    if (this.screen === 'playing') this.matchClock += dt;
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) {
@@ -5305,6 +5326,79 @@ export class TftGameEngine {
     }
     if (best) this.lockedTargetUid.set(actor.uid, best.uid);
     return best;
+  }
+
+  /** Hexes nobody may walk onto: every fighter holds the one it stands on or is walking to. */
+  private takenHexes(except?: SimCombatActor): Set<string> {
+    const taken = new Set<string>();
+    for (const a of this.combatActors) if (a.alive && a !== except && a.heldX !== undefined && !this.isMounted(a)) taken.add(`${a.col},${a.row}`);
+    for (const team of ['player', 'enemy'] as const) for (const h of this.instruments[team]) taken.add(`${h.col},${h.row}`);
+    return taken;
+  }
+
+  private inHexRange(a: SimCombatActor, from: HexCoord, foe: SimCombatActor): boolean {
+    return a.rangeWorld > 50 || hexDistance(from, foe) <= Math.max(1, Math.round(a.rangeWorld / 2.05));
+  }
+
+  /**
+   * One tick of walking from hex to hex. Returns false once the fighter stands on its hex with the
+   * target in reach, or when it has nowhere to go; nobody is ever pushed aside.
+   */
+  private walkHexes(a: SimCombatActor, target: SimCombatActor, foes: SimCombatActor[], reach: number): boolean {
+    let left = reach;
+    let moved = false;
+    for (let i = 0; i < 3; i++) {
+      const at = hexToWorld(a.col, a.row);
+      const d = worldDistance(a.x, a.z, at.x, at.z);
+      if (d > 0.001) {
+        const k = Math.min(1, left / d);
+        a.facing = Math.atan2(at.x - a.x, at.z - a.z);
+        a.x = a.heldX = a.x + (at.x - a.x) * k;
+        a.z = a.heldZ = a.z + (at.z - a.z) * k;
+        moved = true;
+        left -= d;
+        if (left <= 0) return true;
+      }
+      if (this.inHexRange(a, a, target)) break;
+      const taken = this.takenHexes(a);
+      let way = hexStep(a, taken, (h) => this.inHexRange(a, h, target), target);
+      if (!way.reached) {
+        // Every hex around the target is taken: turn to an enemy that can be reached.
+        const open = foes.filter((f) => f !== target && f.untargetableTimer <= 0 && !((f.veil ?? 0) > 0));
+        const other = open.find((f) => this.inHexRange(a, a, f));
+        const round = other ? null : hexStep(a, taken, (h) => open.some((f) => this.inHexRange(a, h, f)), target);
+        const next = other ?? (round?.reached ? open.find((f) => this.inHexRange(a, round.reached!, f)) : undefined);
+        if (next) {
+          this.lockedTargetUid.set(a.uid, next.uid);
+          if (other) return true;
+          way = round!;
+        }
+      }
+      if (!way.step) return !this.inHexRange(a, a, target);
+      a.col = way.step.col;
+      a.row = way.step.row;
+    }
+    if (moved) a.facing = Math.atan2(target.x - a.x, target.z - a.z);
+    return false;
+  }
+
+  /** Fighters that a skill has moved, or that have just appeared, take the nearest free hex. */
+  private settleHexes(): void {
+    for (const a of this.combatActors) {
+      if (!a.alive || this.isMounted(a)) {
+        // Whoever comes back finds a new hex.
+        a.heldX = a.heldZ = undefined;
+        continue;
+      }
+      if (a.heldX !== undefined && Math.abs(a.x - a.heldX) < 0.001 && Math.abs(a.z - a.heldZ!) < 0.001) continue;
+      const hex = nearestFreeHex(a.x, a.z, this.takenHexes(a));
+      if (!hex) continue;
+      a.col = hex.col;
+      a.row = hex.row;
+      const at = hexToWorld(hex.col, hex.row);
+      a.x = a.heldX = at.x;
+      a.z = a.heldZ = at.z;
+    }
   }
 
   private tickCombat(dt: number): void {
@@ -5630,7 +5724,7 @@ export class TftGameEngine {
         if (discoCount >= 1) {
           this.healActor(a, a, a.maxHp * 0.008 * dt, false);
         }
-        if (beachCount >= 3 && this.instruments[team].some((spot) => hexDistance(spot, { col: a.col, row: a.row }) === 1)) {
+        if (beachCount >= 3 && this.instruments[team].some((spot) => hexDistance(spot, a.startHex ?? a) === 1)) {
           a.beachTimer += dt;
           if (a.beachTimer >= 3) {
             a.beachTimer -= 3;
@@ -5682,6 +5776,7 @@ export class TftGameEngine {
     this.tickBands(dt);
     this.tickChampionPassives(dt);
     this.tickSpellNumbers(dt);
+    this.settleHexes();
 
     for (const actor of this.combatActors) {
       if (!actor.alive) continue;
@@ -5703,55 +5798,16 @@ export class TftGameEngine {
       const bestDist = worldDistance(actor.x, actor.z, target.x, target.z);
       actor.facing = Math.atan2(target.x - actor.x, target.z - actor.z);
 
-      const isRanged = def.range >= 2;
-      let nearestThreat: SimCombatActor | null = null;
-      let nearestThreatDist = Infinity;
-      if (isRanged) {
-        for (const f of foes) {
-          const d = worldDistance(actor.x, actor.z, f.x, f.z);
-          if (d < nearestThreatDist) {
-            nearestThreatDist = d;
-            nearestThreat = f;
-          }
-        }
-      }
-
-      const clampX = (v: number) => Math.max(-6.6, Math.min(6.6, v));
-      const clampZ = (v: number) => Math.max(-6.4, Math.min(6.4, v));
       let moving = false;
-
-      // Authentic TFT behavior: ranged units hold their hex and attack instead of kiting backward into a corner.
-      if (bestDist > actor.rangeWorld && this.isMounted(actor)) moving = true;
-      else if (bestDist > actor.rangeWorld) {
+      if (this.isMounted(actor)) moving = bestDist > actor.rangeWorld;
+      else {
         // The Choreographer emblem speeds up the back rows, and Nunu gets faster with every cast and Fighter Flight speeds up its roles (all amounts estimated).
         const quick = (actor.items.includes('DA_Choreographer19_Emblem') && actor.backLine ? 0.2 : 0) + (actor.champId === 'DA_Nunu19' ? Math.min(1, actor.spellCastCount * 0.2) : 0)
           + (isSkirmisher(actor.champId) && (this.teamHas(actor.team, 'DA_FighterFlight') || this.teamHas(actor.team, 'DA_FighterFlightII')) ? (actor.hp < actor.maxHp * 0.5 ? 0.4 : 0.2) : 0);
-        const moveSpd = (def.role === 'fighter' || def.role === 'reaper' ? 3.9 : 3.5) * (1 + quick);
-        const dirX = (target.x - actor.x) / bestDist;
-        const dirZ = (target.z - actor.z) / bestDist;
-        let sepX = 0;
-        let sepZ = 0;
-        for (const other of this.combatActors) {
-          if (!other.alive || other.uid === actor.uid || this.isMounted(other)) continue;
-          const ox = actor.x - other.x;
-          const oz = actor.z - other.z;
-          const od = Math.hypot(ox, oz);
-          if (od > 0.001 && od < 1.9) {
-            const w = (1.9 - od) / 1.9;
-            sepX += (ox / od) * w;
-            sepZ += (oz / od) * w;
-          }
-        }
-        const steerX = dirX + sepX * 0.9;
-        const steerZ = dirZ + sepZ * 0.9;
-        const steerLen = Math.hypot(steerX, steerZ) || 1;
-        actor.x = clampX(actor.x + (steerX / steerLen) * moveSpd * dt);
-        actor.z = clampZ(actor.z + (steerZ / steerLen) * moveSpd * dt);
-        moving = true;
+        moving = this.walkHexes(actor, target, foes, (def.role === 'fighter' || def.role === 'reaper' ? 3.9 : 3.5) * (1 + quick) * dt);
       }
 
-      const inRangeNow = worldDistance(actor.x, actor.z, target.x, target.z) <= actor.rangeWorld;
-      if (!moving || inRangeNow) {
+      if (!moving) {
         actor.cooldown -= dt;
         if (actor.cooldown <= 0) {
           const role = def.role;
@@ -5781,8 +5837,7 @@ export class TftGameEngine {
       }
     }
 
-    // Hard positional relaxation pass so melee champions and monsters never overlap
-    separateCombatActors(this.combatActors.filter((a) => !this.isMounted(a)), { minX: -6.6, maxX: 6.6, minZ: -6.4, maxZ: 6.4 }, 2);
+    this.settleHexes();
 
     // Live HUD refresh for the selected unit's stack numbers.
     this.combatStatsTimer += dt;
@@ -10916,11 +10971,12 @@ export class TftGameEngine {
     }
     const bestPlacement = Math.min(prevBest, placement);
 
+    this.noteFallen();
     // Final standings: alive bots by HP, human at its placement, then eliminated bots.
     const human = this.players.find((p) => p.isHuman);
     const others = this.players.filter((p) => !p.isHuman);
     const aliveBots = others.filter((p) => !p.eliminated && p.hp > 0).sort((a, b) => b.hp - a.hp);
-    const deadBots = others.filter((p) => p.eliminated || p.hp <= 0).sort((a, b) => b.hp - a.hp || a.id.localeCompare(b.id));
+    const deadBots = others.filter((p) => p.eliminated || p.hp <= 0).sort((a, b) => (b.outAt ?? 0) - (a.outAt ?? 0) || a.id.localeCompare(b.id));
     const total = Math.max(8, this.players.length);
     const standings: import('./types').StandingEntry[] = [];
     let ai = 0;
@@ -10934,6 +10990,8 @@ export class TftGameEngine {
           placement: rank,
           isHuman: true,
           eliminated: this.playerHp <= 0,
+          level: this.level,
+          units: this.standingUnits(this.units),
         });
         continue;
       }
@@ -10946,6 +11004,8 @@ export class TftGameEngine {
         placement: rank,
         isHuman: false,
         eliminated: p.eliminated || p.hp <= 0,
+        level: p.level,
+        units: this.standingUnits(p.lastBoard ?? p.boardUnits),
       });
     }
     this.finalStandings = standings;
@@ -10961,8 +11021,11 @@ export class TftGameEngine {
       bestPlacement,
       finalUnits: this.units.filter((u) => u.location === 'board').length,
       threeStarCount: this.units.filter((u) => u.star >= 3).length,
+      seconds: Math.round(this.matchClock),
     };
     this.screen = 'gameover';
+    // Whoever goes out leaves an empty arena behind.
+    if (!victory) this.bridge?.onSyncPlanning([], []);
     this.syncBodyState();
     this.emitHud(true);
   }
@@ -11203,6 +11266,8 @@ export class TftGameEngine {
       placement: idx + 1,
       isHuman: p.isHuman,
       eliminated: p.eliminated,
+      level: p.level,
+      units: [],
     }));
     const standings = this.endGame && this.finalStandings.length > 0 ? this.finalStandings : provisionalStandings;
     const scoutingTarget = this.scoutingId ? this.players.find((p) => p.id === this.scoutingId) : null;
@@ -11292,7 +11357,7 @@ export class TftGameEngine {
       players: sortedPlayers,
       fightMarks: { ...this.fightMarks },
       carouselOrder: this.phase === 'carousel' ? this.getCarouselReleaseOrder().map((p) => p.id) : [],
-      upgradeNotices: this.upgradeNotices.filter((n) => n.in <= 0).map(({ playerId, champId, star, wins }) => ({ playerId, champId, star, wins })),
+      upgradeNotices: this.upgradeNotices.filter((n) => n.in <= 0).map(({ playerId, champId, star, wins, unlock }) => ({ playerId, champId, star, wins, unlock })),
       arenaTheme: this.away && (this.phase === 'combat' || this.phase === 'resolution') ? 1 + (hashSeed(this.currentEnemyId) % 4) : 0,
       scoutingId: this.scoutingId,
       scoutingName: scoutingTarget?.name ?? null,

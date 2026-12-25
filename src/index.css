@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@font-face { font-family: 'Bar One'; font-weight: 400; src: url('/fonts/bar-one-400.ttf') format('truetype'); unicode-range: U+31; }
+@font-face { font-family: 'Bar One'; font-weight: 500; src: url('/fonts/bar-one-500.ttf') format('truetype'); unicode-range: U+31; }
+@font-face { font-family: 'Bar One'; font-weight: 600; src: url('/fonts/bar-one-600.ttf') format('truetype'); unicode-range: U+31; }
+@font-face { font-family: 'Bar One'; font-weight: 700; src: url('/fonts/bar-one-700.ttf') format('truetype'); unicode-range: U+31; }
+
 :root {
   --tft-obsidian: #050505;
   --tft-panel: rgba(18, 17, 15, 0.95);
@@ -12,10 +17,10 @@
   --tft-crimson: #e05252;
   --tft-ivory: #eee6d4;
   --tft-muted: #aaa18f;
-  /* After the Korean client: flared serif figures and titles, humanist sans for everything else. */
-  --font-display: 'Vollkorn', 'Noto Sans KR', serif;
-  --font-sans: 'Source Sans 3', 'Noto Sans KR', sans-serif;
-  --font-mono: 'Source Sans 3', 'Noto Sans KR', sans-serif;
+  /* After the Korean client: flared serif figures and titles, humanist sans with a plain bar for a 1 (tools/barOne.py) for everything else. */
+  --font-display: 'Vollkorn', 'IBM Plex Sans KR', 'Noto Sans KR', serif;
+  --font-sans: 'Bar One', 'Cabin', 'IBM Plex Sans KR', 'Noto Sans KR', sans-serif;
+  --font-mono: 'Bar One', 'Cabin', 'IBM Plex Sans KR', 'Noto Sans KR', sans-serif;
 }
 
 * {

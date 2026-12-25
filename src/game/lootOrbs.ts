@@ -98,10 +98,12 @@ interface OrbEntry {
 }
 
 /** What lies on the board: a lone anvil and plain gold are not wrapped in an orb. */
-export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds' | 'anvils'>): 'orb' | 'anvil' | 'gold' {
+export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds' | 'anvils'>): 'orb' | 'anvil' | 'gold' | 'item' {
   const items = (o.itemIds?.length ?? 0) + (o.itemId ? 1 : 0);
   const champs = (o.champIds?.length ?? 0) + (o.champId ? 1 : 0);
   if ((o.orbKind === 'component_anvil' || o.orbKind === 'completed_anvil') && items === 1 && champs === 0 && o.gold === 0) return 'anvil';
+  // A single item lies there openly, as its framed icon.
+  if (items === 1 && champs === 0 && !o.anvils && o.gold === 0) return 'item';
   return items === 0 && champs === 0 && !o.anvils && o.gold > 0 ? 'gold' : 'orb';
 }
 
@@ -118,6 +120,7 @@ export class LootOrbs {
   private icons = new Map<string, THREE.Texture>();
   private elapsed = 0;
   private readonly plane = new THREE.PlaneGeometry(RADIUS * 2 * PLANE, RADIUS * 2 * PLANE);
+  private readonly tile = new THREE.PlaneGeometry(1, 1);
   private readonly pillar = new THREE.CylinderGeometry(0.05, 0.3, 6, 14, 1, true);
   private readonly coin = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14);
   private readonly coinMat = new THREE.MeshStandardMaterial({ color: '#ffc02e', emissive: '#ff9d00', emissiveIntensity: 0.55, metalness: 0.6, roughness: 0.3 });
@@ -175,7 +178,7 @@ export class LootOrbs {
       const shape = lootShape(o);
       const group = new THREE.Group();
       const marble = shape === 'orb' ? this.marble(o.rarity) : null;
-      group.add(marble ?? (shape === 'anvil' ? this.anvil(o.orbKind === 'completed_anvil') : this.pile(o.gold)));
+      group.add(marble ?? (shape === 'item' ? this.card(o.itemIds?.[0] ?? o.itemId!) : shape === 'anvil' ? this.anvil(o.orbKind === 'completed_anvil') : this.pile(o.gold)));
       const from = new THREE.Vector3(o.fromX ?? at.x, 0.4, o.fromZ ?? at.z - 1.2);
       group.position.copy(from);
       this.scene.add(group);
@@ -297,7 +300,7 @@ export class LootOrbs {
     }
     this.bits = [];
     for (const t of [this.mark, this.star, ...this.icons.values()]) t.dispose();
-    for (const g of [this.plane, this.pillar, this.coin, this.ball, this.stand, this.cushion]) g.dispose();
+    for (const g of [this.plane, this.tile, this.pillar, this.coin, this.ball, this.stand, this.cushion]) g.dispose();
     this.coinMat.dispose();
   }
 
@@ -341,6 +344,22 @@ export class LootOrbs {
     ball.rotation.z = 0.35;
     g.add(cushion, stand, ball);
     g.traverse((o) => { o.castShadow = true; });
+    return g;
+  }
+
+  private card(itemId: string): THREE.Group {
+    const g = new THREE.Group();
+    const url = ITEMS[itemId]?.iconUrl;
+    const flat = (map: THREE.Texture | null, color: string, size: number, lift: number): void => {
+      const m = new THREE.Mesh(this.tile, new THREE.MeshBasicMaterial({ map, color, transparent: true, toneMapped: false }));
+      m.rotation.x = -1.1;
+      m.scale.setScalar(size);
+      m.position.set(0, 0.42 - HEIGHT + lift * 0.45, lift * 0.9);
+      m.renderOrder = 3 + lift;
+      g.add(m);
+    };
+    flat(null, '#c79a45', 1.02, 0);
+    if (url) flat(this.icon(url), '#ffffff', 0.9, 0.02);
     return g;
   }
 

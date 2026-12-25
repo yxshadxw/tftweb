@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, ChevronUp, Clock, Flame, ScrollText, Settings, Swords, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, Clock, Flame, LockOpen, ScrollText, Settings, Swords, Users, X } from 'lucide-react';
 import { CHAMPIONS, COMPLETED_ITEM_IDS, ITEMS, MAGNETIC_REMOVER_ID, TACTICIAN_AVATAR, TRAITS, getRoundIconUrl } from '../game/data';
 import { combineItems } from '../game/rules';
 import type { ChampionDamageEntry, GameHudSnapshot, ItemId, PlayerSummary } from '../game/types';
@@ -176,7 +176,8 @@ function PlayersRail({ hud, onScout }: { hud: GameHudSnapshot; onScout: (id: str
                 {notice ? (
                   <span className="pl-notice">
                     {notice.champId ? <ChampionPortrait champId={notice.champId} /> : <Flame />}
-                    <span><small>{p.name}</small>{notice.champId ? CHAMPIONS[notice.champId]?.name : '연승'}<i>{notice.champId ? '★'.repeat(notice.star ?? 1) : `${notice.wins}승!`}</i></span>
+                    {notice.unlock && <span className="pl-unlock"><Flame /><LockOpen /></span>}
+                    <span><small>{p.name}</small>{notice.champId ? CHAMPIONS[notice.champId]?.name : '연승'}<i>{notice.unlock ? '해금!' : notice.champId ? '★'.repeat(notice.star ?? 1) : `${notice.wins}승!`}</i></span>
                   </span>
                 ) : !p.isHuman && <span className="pl-name">{p.name}</span>}
                 <span className="pl-tag">

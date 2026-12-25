@@ -536,12 +536,12 @@ CHAMPIONS.pve_minion = {
     weapon: '#9aa5b5',
     glow: '#e07a5f',
   },
-  hp: 340,
-  ad: 34,
+  hp: 250,
+  ad: 20,
   ap: 100,
   armor: 15,
   mr: 15,
-  attackSpeed: 0.62,
+  attackSpeed: 0.8,
   range: 1,
   maxMana: 100,
   startMana: 0,
@@ -558,8 +558,8 @@ CHAMPIONS.pve_caster = {
   id: 'pve_caster',
   apiName: 'sru_chaosminionranged',
   name: '원거리 미니언',
-  hp: 250,
-  ad: 28,
+  hp: 150,
+  ad: 40,
   armor: 0,
   mr: 0,
   range: 3,
@@ -598,6 +598,19 @@ CHAMPIONS.pve_krug = {
   spellPower: 130,
   damageType: 'physical',
 };
+
+/** Later monsters: [id, model, name, archetype, hp, ad, armor, mr, attack speed, range, model height]. Their numbers are not published for this set. */
+for (const [id, apiName, name, archetype, hp, ad, armor, mr, attackSpeed, range] of [
+  ['pve_wolf_big', 'sru_murkwolf_big', '큰 어스름 늑대', 'golem', 960, 150, 25, 25, 0.6, 1],
+  ['pve_wolf', 'sru_murkwolf', '어스름 늑대', 'minion', 360, 120, 25, 25, 0.6, 1],
+  ['pve_raptor_big', 'sru_raptor', '핏빛 칼날부리', 'golem', 2400, 200, 30, 30, 0.65, 1],
+  ['pve_raptor', 'sru_raptormini', '칼날부리', 'minion', 1450, 150, 20, 20, 0.65, 1],
+  ['pve_dragon', 'sru_dragon_air', '구름 드래곤', 'golem', 8000, 800, 50, 50, 0.5, 2],
+  ['pve_elder', 'sru_elderdragon', '장로 드래곤', 'golem', 10000, 900, 50, 50, 0.5, 2],
+  ['pve_herald', 'sru_riftherald', '협곡의 전령', 'golem', 10000, 600, 50, 50, 0.6, 1],
+] as const) {
+  CHAMPIONS[id] = { ...CHAMPIONS.pve_krug, id, apiName, name, title: '몬스터', archetype, hp, ad, armor, mr, attackSpeed, range, maxMana: 0, startMana: 0 };
+}
 
 /** Rock (3+) summon. Riot publishes no stats for it: the engine scales these placeholders by Rock star levels. */
 export const INFERNAL_IDOL_ID = 'summon_infernal_idol';
@@ -1714,21 +1727,21 @@ export const ROUND_SCHEDULE: RoundScheduleEntry[] = [
   { stage: 5, round: 4, label: '5-4', type: 'carousel', durationSec: 20 },
   { stage: 5, round: 5, label: '5-5', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 6, label: '5-6', type: 'pvp', durationSec: 30 },
-  { stage: 5, round: 7, label: '5-7', type: 'pve', pveName: '드레이크', durationSec: 30 },
+  { stage: 5, round: 7, label: '5-7', type: 'pve', pveName: '구름 드래곤', durationSec: 30 },
   { stage: 6, round: 1, label: '6-1', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 2, label: '6-2', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 3, label: '6-3', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 4, label: '6-4', type: 'carousel', durationSec: 20 },
   { stage: 6, round: 5, label: '6-5', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 6, label: '6-6', type: 'pvp', durationSec: 30 },
-  { stage: 6, round: 7, label: '6-7', type: 'pve', pveName: '전령', durationSec: 30 },
+  { stage: 6, round: 7, label: '6-7', type: 'pve', pveName: '장로 드래곤', durationSec: 30 },
   { stage: 7, round: 1, label: '7-1', type: 'pvp', durationSec: 30 },
   { stage: 7, round: 2, label: '7-2', type: 'pvp', durationSec: 30 },
   { stage: 7, round: 3, label: '7-3', type: 'pvp', durationSec: 30 },
   { stage: 7, round: 4, label: '7-4', type: 'carousel', durationSec: 20 },
   { stage: 7, round: 5, label: '7-5', type: 'pvp', durationSec: 30 },
   { stage: 7, round: 6, label: '7-6', type: 'pvp', durationSec: 30 },
-  { stage: 7, round: 7, label: '7-7', type: 'pve', pveName: '전령', durationSec: 30 },
+  { stage: 7, round: 7, label: '7-7', type: 'pve', pveName: '협곡의 전령', durationSec: 30 },
 ];
 
 // 1-cost champions that belong to the five Prismatic Tour headline bands.

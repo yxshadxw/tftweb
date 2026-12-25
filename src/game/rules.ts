@@ -84,65 +84,69 @@ export function worldDistance(ax: number, az: number, bx: number, bz: number): n
   return Math.hypot(ax - bx, az - bz);
 }
 
-export interface SeparableActor {
-  champId: string;
-  x: number;
-  z: number;
-  alive: boolean;
+/** The six neighbours of a hex that lie on the board. */
+export function hexNeighbors(h: HexCoord): HexCoord[] {
+  const odd = h.row % 2 === 1 ? 1 : 0;
+  return [[-1, 0], [1, 0], [odd - 1, -1], [odd, -1], [odd - 1, 1], [odd, 1]]
+    .map(([c, r]) => ({ col: h.col + c, row: h.row + r }))
+    .filter((n) => n.col >= 0 && n.col < BOARD_COLS && n.row >= 0 && n.row < BOARD_ROWS);
 }
 
-export function getActorCollisionRadius(champId: string): number {
-  const def = CHAMPIONS[champId];
-  if (def?.isPvE) {
-    return def.archetype === 'golem' ? 0.74 : 0.48;
-  }
-  if (def?.cost === 7) return 0.74;
-  return 0.56;
-}
-
-export function separateCombatActors(
-  actors: SeparableActor[],
-  bounds = { minX: -6.6, maxX: 6.6, minZ: -6.4, maxZ: 6.4 },
-  passes = 2,
-): void {
-  const alive = actors.filter((a) => a.alive);
-  for (let pass = 0; pass < passes; pass++) {
-    for (let i = 0; i < alive.length; i++) {
-      const a = alive[i];
-      const ra = getActorCollisionRadius(a.champId);
-      for (let j = i + 1; j < alive.length; j++) {
-        const b = alive[j];
-        const rb = getActorCollisionRadius(b.champId);
-        const minDist = ra + rb;
-        let dx = b.x - a.x;
-        let dz = b.z - a.z;
-        let dist = Math.hypot(dx, dz);
-        if (dist < minDist) {
-          if (dist < 1e-4) {
-            // Deterministic fallback angle when perfectly stacked
-            const angle = ((i * 2.39996 + j * 1.1) % (Math.PI * 2));
-            dx = Math.cos(angle);
-            dz = Math.sin(angle);
-            dist = 1;
-          }
-          // Gentle relaxation cap prevents melee movers from shoving ranged/stationary units across the board.
-          const push = Math.min((minDist - dist) * 0.28, 0.08);
-          const nx = dx / dist;
-          const nz = dz / dist;
-          a.x -= nx * push;
-          a.z -= nz * push;
-          b.x += nx * push;
-          b.z += nz * push;
-        }
+/** The free hex whose centre is nearest to a point. */
+export function nearestFreeHex(x: number, z: number, taken: ReadonlySet<string>): HexCoord | null {
+  let best: HexCoord | null = null;
+  let bestDist = Infinity;
+  for (let row = 0; row < BOARD_ROWS; row++) {
+    for (let col = 0; col < BOARD_COLS; col++) {
+      if (taken.has(`${col},${row}`)) continue;
+      const p = hexToWorld(col, row);
+      const d = worldDistance(x, z, p.x, p.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { col, row };
       }
     }
-    for (const a of alive) {
-      if (a.x < bounds.minX) a.x = bounds.minX;
-      else if (a.x > bounds.maxX) a.x = bounds.maxX;
-      if (a.z < bounds.minZ) a.z = bounds.minZ;
-      else if (a.z > bounds.maxZ) a.z = bounds.maxZ;
-    }
   }
+  return best;
+}
+
+/**
+ * First step of the shortest way over free hexes to one that `goal` accepts. Without such a way it is
+ * the first step toward the reachable hex nearest to `toward`, or null when staying put is best.
+ */
+export function hexStep(from: HexCoord, taken: ReadonlySet<string>, goal: (h: HexCoord) => boolean, toward: { x: number; z: number }): { step: HexCoord | null; reached: HexCoord | null } {
+  const away = (h: HexCoord) => {
+    const p = hexToWorld(h.col, h.row);
+    return worldDistance(p.x, p.z, toward.x, toward.z);
+  };
+  const seen = new Set([`${from.col},${from.row}`]);
+  let ring: Array<{ at: HexCoord; first: HexCoord }> = [];
+  const grow = (at: HexCoord, first: HexCoord | null, out: typeof ring) => {
+    for (const n of hexNeighbors(at).sort((a, b) => away(a) - away(b))) {
+      const key = `${n.col},${n.row}`;
+      if (seen.has(key) || taken.has(key)) continue;
+      seen.add(key);
+      out.push({ at: n, first: first ?? n });
+    }
+  };
+  grow(from, null, ring);
+  let near: HexCoord | null = null;
+  let nearDist = away(from) - 0.3;
+  while (ring.length > 0) {
+    const hits = ring.filter((n) => goal(n.at)).sort((a, b) => away(a.at) - away(b.at));
+    if (hits.length > 0) return { step: hits[0].first, reached: hits[0].at };
+    const next: typeof ring = [];
+    for (const n of ring) {
+      const d = away(n.at);
+      if (d < nearDist) {
+        nearDist = d;
+        near = n.first;
+      }
+      grow(n.at, n.first, next);
+    }
+    ring = next;
+  }
+  return { step: near, reached: null };
 }
 
 export function calcInterest(gold: number, max = 5): number {

@@ -2428,7 +2428,14 @@ export const LOOKS: Record<string, Look> = {
   fx_gold: (f, c) => { f.rise(c.to, '#ffffff', 'coin', 3, 0.5, 0.7); f.glow(c.to, '#ffcf4a', 1, 0.25); },
   fx_power: (f, c) => { f.rise(c.to, '#8f7bff', 'glow', 5, 0.7, 0.8); f.ring(c.to, '#7a6aff', 1, 0.45, true); },
   fx_shield: (f, c) => { f.ring(c.to, '#bfe8ff', 1, 0.3); },
-  fx_kda: (f, c) => { f.brush(c.to, '#ff2f9a', 1.4, 0.6, 1.2, 0.3); f.rise(c.to, '#ff8ad0', 'star', 5, 0.9); f.pillar(c.to, '#ff5ab8', 0.7, 4, 0.5); },
+  fx_kda: (f, c) => {
+    // Pink light swirls up round the singer, then a dark crimson dome closes over her.
+    f.brush(c.to, '#ff3fa0', 1.3, 0.6, 1.4, 0.25);
+    f.brush(c.to, '#ff8ad0', 1, 0.55, -1.2, 0.9);
+    f.pillar(c.to, '#ff5ab8', 0.7, 3.4, 0.55);
+    f.dust(c.to, '#b0306a', 4, 0.9, 0.6);
+    if (c.part === 'shield') f.after(0.6, () => f.ring(c.to, '#ff4a8a', 1.5, 0.4));
+  },
   fx_soul: (f, c) => { f.dust(c.to, '#4a2f7a', 5, 1.1, 0.8); f.ring(c.to, '#a86bff', 1.8, 0.5, true); f.rise(c.to, '#c79bff', 'glow', 5, 0.9); },
   fx_feat: (f, c) => { f.rise(c.to, '#5fd0ff', 'note', 5, 0.9); f.ring(c.to, '#7fd7ff', 1.3, 0.4); },
   fx_ascend: (f, c) => { f.pillar(c.to, '#ffe08a', 0.9, 7, 0.8); f.brush(c.to, '#ffd04a', 1.6, 0.7, 1.2, 0.2); f.rise(c.to, '#fff0b0', 'star', 7, 1); },

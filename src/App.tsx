@@ -180,6 +180,8 @@ export default function App() {
       onTacticianEmote: (kind) => scene.playTacticianEmote(kind),
       onRoundMissiles: (from, won, damage) => scene.playRoundMissiles(from, won, damage),
       onOpponentTactician: (visible) => scene.showOpponentTactician(visible),
+      onBoardStage: (stage) => scene.setBoardStage(stage),
+      onPortal: () => scene.openPortal(),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
       onSyncBench: (pu) => scene.syncPlanningUnits(pu, [], true),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),

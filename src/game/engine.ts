@@ -1,3 +1,4 @@
+import type { BoardStage } from './boardFx';
 import { audio } from './audio';
 import { CombatEventVfx } from './arenaScene';
 import {
@@ -53,6 +54,7 @@ import {
   computeActiveTraits,
 
   HEX_WIDTH,
+  BOARD_COLS,
   BOARD_ROWS,
   countTeamSlots,
   computeUnitStats,
@@ -216,7 +218,6 @@ interface SimCombatActor {
   swiftAsPer: number;
   kdaAsTimer: number;
   kdaAsBonus: number;
-  kda15Timer: number;
   discoBuff: boolean;
   slayerAsBase: number;
   slayerOmniBase: number;
@@ -360,6 +361,10 @@ export interface EngineSceneBridge {
   onRoundMissiles?: (from: Array<{ x: number; z: number }>, playerWon: boolean, damage: number) => void;
   /** The opponent's Tactician stands on the far side during player combats. */
   onOpponentTactician?: (visible: boolean) => void;
+  /** Unit count and trait stages drawn on the board floor. */
+  onBoardStage?: (stage: BoardStage) => void;
+  /** The visiting team steps out of a portal as the fight begins. */
+  onPortal?: () => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   /** Bench changes made while a fight is on screen; the fighting champions stay untouched. */
   onSyncBench?: (playerUnits: OwnedUnit[]) => void;
@@ -599,6 +604,9 @@ export class TftGameEngine {
   private smeechBeats = 0;
   private smeechEmblems = 0;
   private captivatedSince: Partial<Record<'player' | 'enemy', number>> = {};
+  private kdaStars = { player: 0, enemy: 0 };
+  /** Seconds left of FIRESTARTER burning the other team. */
+  private kdaBurn = { player: 0, enemy: 0 };
   private instruments: Record<'player' | 'enemy', HexCoord[]> = { player: [], enemy: [] };
   private combatStatsByUid = new Map<string, { physical: number; magic: number; true: number; taken: number }>();
   /** Per idol uid: blast/bolt timers and the Rock damage waiting to be echoed. */
@@ -3669,6 +3677,7 @@ export class TftGameEngine {
       const target = this.players.find((p) => p.id === id);
       if (target) {
         this.bridge?.onSyncPlanning(target.boardUnits, []);
+        this.bridge?.onBoardStage?.({ count: null, beach: [], spark: null, kda: false });
         this.showToast(`${target.name}의 전장을 정찰 중 (Space: 복귀)`);
       }
     }
@@ -3720,23 +3729,21 @@ export class TftGameEngine {
       ),
     ];
 
-    // K/DA star-level song thresholds: 13★ stuns all enemies 0.8s, 15★ burns every 8s.
+    // K/DA sings when the fight starts and once more 8 seconds in.
+    this.kdaStars = { player: 0, enemy: 0 };
+    this.kdaBurn = { player: 0, enemy: 0 };
     for (const team of ['player', 'enemy'] as const) {
       const traits = team === 'player' ? pTraits : eTraits;
       const kdaActive = (traits.find((t) => t.id === 'K/DA')?.count ?? 0) >= 3;
       if (!kdaActive) continue;
       const allies = this.combatActors.filter((a) => a.team === team);
-      const foes = this.combatActors.filter((a) => a.team !== team);
       const kdaMembers = allies.filter((a) => a.traits.includes('K/DA'));
       if (kdaMembers.length === 0) continue;
       const starSum = team === 'player'
         ? getKdaStarTotal(pBoard)
         : getKdaStarTotal(this.currentEnemyUnits);
-      if (starSum >= 13) {
-        for (const f of foes) {
-          this.applyStun(null, f, 0.8);
-        }
-      }
+      this.kdaStars[team] = starSum;
+      this.singKda(team, true);
     }
     // Boy Band (Rakan 7-cost): spawn 2 clones (50% max HP, 30% damage, copied items).
     const rakanBases = this.combatActors.filter((a) => a.champId === 'DA_Rakan19' && !a.isClone);
@@ -3856,7 +3863,9 @@ export class TftGameEngine {
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
     audio.roundStart();
     this.bridge?.onOpponentTactician?.(schedEntry.type === 'pvp');
-    this.showBanner(`전투 개시!`, `상대: ${this.currentEnemyName}`, 'teal', 2.2);
+    if (schedEntry.type === 'pvp') this.bridge?.onPortal?.();
+    this.pushBoardStage();
+    this.showBanner('전투', undefined, 'teal', 1.6);
     this.emitHud(true);
   }
 
@@ -3936,6 +3945,46 @@ export class TftGameEngine {
     this.refreshActorDerived(idol);
     this.combatActors.push(idol);
     this.idols.set(idol.uid, { stars, blast: 6, bolt: 3, echo: 0 });
+  }
+
+  /** One K/DA number: shield (5★), attack speed (7★), stun (13★) and FIRESTARTER (15★), all 1.25x from 10★. */
+  private singKda(team: 'player' | 'enemy', opening: boolean): void {
+    const stars = this.kdaStars[team];
+    if (stars < 3) return;
+    const boost = stars >= 10 ? 1.25 : 1;
+    for (const a of this.combatActors) {
+      if (!a.alive || a.team !== team || !a.traits.includes('K/DA')) continue;
+      // The opening shield is part of the starting stats; like the encore's it only lasts 8 seconds.
+      if (stars >= 5 && opening) (a.timedShields ??= []).push({ amt: Math.round(a.maxHp * 0.12 * boost), left: 8 });
+      else if (stars >= 5) this.addShield(null, a, a.maxHp * 0.12 * boost, '', 8);
+      if (stars >= 7) {
+        a.kdaAsBonus = 0.45 * boost;
+        a.kdaAsTimer = 8;
+      }
+      this.bridge?.onVfx({ kind: 'spell', champId: 'fx_kda', part: stars >= 5 ? 'shield' : '', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff7bd5' });
+    }
+    if (stars >= 13) {
+      for (const f of this.combatActors) if (f.alive && f.team !== team) this.applyStun(null, f, 0.8);
+    }
+    if (stars >= 15) this.kdaBurn[team] = 8;
+  }
+
+  private tickKda(dt: number): void {
+    const encore = this.combatElapsed >= 8 && this.combatElapsed - dt < 8;
+    for (const team of ['player', 'enemy'] as const) {
+      if (encore) this.singKda(team, false);
+      if (this.kdaBurn[team] <= 0) continue;
+      const before = this.kdaBurn[team];
+      this.kdaBurn[team] = Math.max(0, before - dt);
+      if (Math.ceil(before) === Math.ceil(this.kdaBurn[team])) continue;
+      // 8% of maximum health over 8 seconds, once per second.
+      const boost = this.kdaStars[team] >= 10 ? 1.25 : 1;
+      const singer = this.combatActors.find((a) => a.alive && a.team === team && a.traits.includes('K/DA'));
+      if (!singer) continue;
+      for (const f of this.combatActors) {
+        if (f.alive && f.team !== team) this.applyDamage(singer, f, f.maxHp * 0.01 * boost, 'magic', { isSkill: true, dotTick: true });
+      }
+    }
   }
 
   /** Rock 5: a piercing blast through the most enemies. Rock 7: two bolts every 3s echoing 18% of Rock damage. */
@@ -4084,7 +4133,6 @@ export class TftGameEngine {
     const kdaCount = traitCount('K/DA');
     let kdaAsBonus = 0;
     let kdaAsTimer = 0;
-    let kda15Timer = 0;
     if (kdaCount >= 3 && traitsOfUnit.includes('K/DA')) {
       const starSum = getKdaStarTotal(boardUnits);
       const boost = starSum >= 10 ? 1.25 : 1;
@@ -4092,7 +4140,6 @@ export class TftGameEngine {
         kdaAsBonus = 0.45 * boost;
         kdaAsTimer = 8;
       }
-      if (starSum >= 15) kda15Timer = 8;
     }
     const itemsWithLifesteal = stats.lifesteal;
     const baseLifesteal = itemsWithLifesteal - slayerOmniBase;
@@ -4194,7 +4241,6 @@ export class TftGameEngine {
       swiftAsPer,
       kdaAsTimer,
       kdaAsBonus,
-      kda15Timer,
       discoBuff: false,
       slayerAsBase,
       slayerOmniBase,
@@ -4392,6 +4438,7 @@ export class TftGameEngine {
       durability: a.durability + a.juggExtra * (1 - a.hp / Math.max(1, a.maxHp)),
       lifesteal: a.lifesteal,
       dynamicStacks: this.getActorStacks(a),
+      songShield: this.kdaStars[a.team] >= 5 && a.traits.includes('K/DA') && this.combatElapsed < 16,
       hero: !!a.hero,
       lift: this.isMounted(a) ? 1.15 : 0,
       sizeMul: this.isMounted(a) ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
@@ -4684,15 +4731,6 @@ export class TftGameEngine {
         if (a.swiftTimer >= 2) {
           a.swiftTimer -= 2;
           if (a.swiftStacks < 5) a.swiftStacks += 1;
-        }
-      }
-      if (a.kda15Timer > 0) {
-        a.kda15Timer -= dt;
-        if (a.kda15Timer <= 0) {
-          a.kda15Timer = 8;
-          const foes = this.combatActors.filter((f) => f.alive && f.team !== a.team);
-          for (const f of foes) this.applyDamage(a, f, f.maxHp * 0.08, 'magic', { isSkill: true });
-          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_kda', fromX: a.x, fromZ: a.z, toX: a.x, toZ: a.z, color: '#ff7bd5' });
         }
       }
       // Special champion timers (Gwen mist, Rell mount heal, Soul Awakening, Focused Fire, Electro cooldown).
@@ -5001,6 +5039,7 @@ export class TftGameEngine {
       this.unlockStats.ionicCheers += this.combatActors.filter((a) => a.alive && a.team === 'player' && a.traits.includes('Ionic Spark')).length;
     }
     this.tickInfernalIdols(dt);
+    this.tickKda(dt);
     this.tickSpellNumbers(dt);
 
     for (const actor of this.combatActors) {
@@ -8394,6 +8433,7 @@ export class TftGameEngine {
     );
     this.updateQuestProgress({ won: playerWon, activeTraits: playerActiveTraits });
     this.bridge?.onTacticianEmote(playerWon ? 'victory' : 'defeat');
+    this.bridge?.onBoardStage?.({ count: null, beach: [], spark: null, kda: false });
     const strike = playerWon ? damageToOpponent : hpLost;
     if (strike > 0 && !(isPvE && playerWon)) {
       const winners = this.combatActors.filter((a) => a.alive && a.team === (playerWon ? 'player' : 'enemy'));
@@ -9876,6 +9916,41 @@ export class TftGameEngine {
       return;
     }
     this.bridge?.onSyncPlanning(this.units, this.currentEnemyUnits);
+    this.pushBoardStage();
+  }
+
+  /** The floor of the board: unit count while planning, and what Beach Pop, Ionic Spark and K/DA build on it. */
+  private pushBoardStage(): void {
+    if (!this.bridge?.onBoardStage) return;
+    const fighting = this.isFighting();
+    const board = this.units.filter((u) => u.location === 'board');
+    const shown = this.screen === 'playing' && this.phase !== 'carousel';
+    if (!fighting) {
+      this.combatPlayerTraits = computeActiveTraits(board);
+      this.placeInstruments('player', board);
+    }
+    const count = (id: string): number => this.combatPlayerTraits.find((t) => t.id === id)?.count ?? 0;
+    const spots = fighting ? [...this.instruments.player, ...this.instruments.enemy] : this.instruments.player;
+    const beach: HexCoord[] = [];
+    if (shown && spots.length > 0) {
+      for (let row = 0; row < BOARD_ROWS; row++) {
+        for (let col = 0; col < BOARD_COLS; col++) {
+          if (spots.some((s) => hexDistance(s, { col, row }) <= 1)) beach.push({ col, row });
+        }
+      }
+    }
+    let spark: { x: number; z: number } | null = null;
+    if (shown && count('Ionic Spark') >= 3) {
+      const at = board.filter((u) => getUnitTraits(u).includes('Ionic Spark')).map((u) => hexToWorld(u.col, u.row));
+      if (at.length > 0) spark = { x: at.reduce((s, p) => s + p.x, 0) / at.length, z: at.reduce((s, p) => s + p.z, 0) / at.length };
+    }
+    const enemyStars = this.combatEnemyTraits.find((t) => t.id === 'K/DA')?.count ?? 0;
+    this.bridge.onBoardStage({
+      count: shown && this.phase === 'planning' ? { fielded: countTeamSlots(board), cap: this.boardCap() } : null,
+      beach,
+      spark,
+      kda: this.phase === 'combat' && Math.max(count('K/DA'), enemyStars) >= 15,
+    });
   }
 
   private pushSceneAll(): void {

@@ -1469,7 +1469,15 @@ export function GameHud({
       )}
 
       {/* Round Event Banner */}
-      {hud.roundBanner && (
+      {hud.roundBanner?.text === '전투' && (
+        <div className="combat-banner banner-pop absolute top-11 left-1/2 -translate-x-1/2 w-[230px] pt-1 pb-1.5 text-center">
+          <svg viewBox="0 0 24 24" className="mx-auto h-5 w-5" fill="none" stroke="#eafcff" strokeWidth="2.2" strokeLinecap="round">
+            <path d="M4 3l13 14M20 3L7 17M14.5 18.5l4-4M9.5 18.5l-4-4M17 17l3 3M7 17l-3 3" />
+          </svg>
+          <div className="text-[15px] font-bold leading-tight text-[#eafcff]">전투</div>
+        </div>
+      )}
+      {hud.roundBanner && hud.roundBanner.text !== '전투' && (
         <div
           className="absolute top-11 left-1/2 -translate-x-1/2 banner-pop px-10 py-1.5 text-center"
           style={{

@@ -300,6 +300,8 @@ export interface PlayerSummary {
 }
 
 export interface CombatUnitSnapshot {
+  /** K/DA's song shield is a dark crimson dome instead of the usual pale bubble. */
+  songShield?: boolean;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';

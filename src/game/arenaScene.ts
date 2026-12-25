@@ -26,6 +26,8 @@ import {
 } from './championModels';
 import type { CastVariant } from './castTimings';
 import { SkillFx } from './skillFx';
+import { BoardFx } from './boardFx';
+import type { BoardStage } from './boardFx';
 import {
   DEFAULT_PENGU_CUSTOMIZATION,
   getPenguStarScale,
@@ -125,6 +127,7 @@ const HEX_SHIELD_FRAGMENT = `
 uniform float uTime;
 uniform vec3 uColor;
 uniform float uOpacity;
+uniform float uFill;
 varying vec3 vLocal;
 varying vec3 vNormalW;
 varying vec3 vViewDir;
@@ -149,7 +152,7 @@ void main() {
   float flow = 0.5 + 0.5 * sin(vLocal.y * 6.0 - uTime * 3.0 + hp.x * 1.6);
   float glow = fres * 0.82 + edges * (0.08 + flow * 0.12) + 0.025;
   vec3 col = mix(uColor, vec3(1.0), clamp(fres * 0.5 + edges * 0.35, 0.0, 1.0));
-  gl_FragColor = vec4(col * (0.72 + glow * 0.45), clamp(glow * uOpacity, 0.0, 1.0));
+  gl_FragColor = vec4(col * (0.72 + glow * 0.45), clamp(glow * uOpacity + uFill * (0.55 + fres), 0.0, 1.0));
 }
 `;
 
@@ -249,8 +252,6 @@ interface UnitVisualEntry {
   domLastLeft?: string;
   domLastTop?: string;
   domStars?: HTMLDivElement;
-  domStack?: HTMLDivElement;
-  domStackSignature?: string;
   itemGlow?: THREE.Mesh;
   itemGlowActive?: boolean;
   savedRingEmissive?: number;
@@ -388,6 +389,7 @@ export class TftArenaScene {
 
   // Pooled projectiles, shockwave rings, and instanced particles (zero GC in loop)
   private skillFx!: SkillFx;
+  private boardFx!: BoardFx;
   private projectiles: ProjectileEntry[] = [];
   private ringVfxPool: RingVfx[] = [];
   private pillarVfxPool: Array<{ mesh: THREE.Mesh; t: number; maxRadius: number; height: number; active: boolean }> = [];
@@ -802,6 +804,7 @@ export class TftArenaScene {
     this.setupPostProcessing(width, height);
 
     this.skillFx.prewarm();
+    this.boardFx = new BoardFx(this.scene);
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -1336,6 +1339,14 @@ export class TftArenaScene {
     // Keep invisible hit targets active in every phase; the reference arena has no visible hex grid.
   }
 
+  public setBoardStage(stage: BoardStage): void {
+    this.boardFx.setStage(stage);
+  }
+
+  public openPortal(): void {
+    this.boardFx.openPortal();
+  }
+
   public setCarouselRunTarget(offerId: string | null): void {
     this.carouselRunTargetId = offerId;
   }
@@ -1685,7 +1696,6 @@ export class TftArenaScene {
           existing.heroRing = undefined;
         }
         this.updateDomItems(existing, u.items);
-        this.updateDomStacks(existing, undefined);
         // Do not snap position here: animateScene glides to targetX/targetZ smoothly.
         return;
       }
@@ -1823,8 +1833,13 @@ export class TftArenaScene {
         entry.heroRing = ring;
       }
       if (u.shield > 0.5) this.ensureShieldMesh(entry);
+      if (entry.shieldMat && (entry.shieldMat.uniforms.uFill.value > 0) !== !!u.songShield) {
+        entry.shieldMat.uniforms.uFill.value = u.songShield ? 0.42 : 0;
+        (entry.shieldMat.uniforms.uColor.value as THREE.Color).set(u.songShield ? '#a80f45' : '#cfeaff');
+        entry.shieldMat.blending = u.songShield ? THREE.NormalBlending : THREE.AdditiveBlending;
+        entry.shieldMat.needsUpdate = true;
+      }
       this.updateDomItems(entry, u.items);
-      this.updateDomStacks(entry, u.dynamicStacks);
     }
 
     // Hide bench units during combat check? Keep bench visible, only remove gone combat ghosts
@@ -2558,16 +2573,6 @@ export class TftArenaScene {
     stars.style.color = entry.star >= 4 ? '#1e1606' : '#fff8e0';
     stars.textContent = def?.isPvE ? '' : '★'.repeat(entry.star);
 
-    const stack = document.createElement('div');
-    stack.style.display = 'none';
-    stack.style.fontSize = '8px';
-    stack.style.lineHeight = '9px';
-    stack.style.fontWeight = '900';
-    stack.style.textAlign = 'center';
-    stack.style.whiteSpace = 'nowrap';
-    stack.style.color = '#ffe08a';
-    stack.style.textShadow = '0 1px 3px rgba(0,0,0,0.95)';
-    bar.appendChild(stack);
 
     const hpRow = document.createElement('div');
     hpRow.style.display = 'flex';
@@ -2658,7 +2663,6 @@ export class TftArenaScene {
     entry.domShieldFill = shieldFill;
     entry.domManaFill = manaFill;
     entry.domStars = stars;
-    entry.domStack = stack;
   }
 
   private updateDomBarStars(entry: UnitVisualEntry): void {
@@ -2704,24 +2708,6 @@ export class TftArenaScene {
       if (item.iconUrl) icon.src = item.iconUrl;
       row.appendChild(icon);
     }
-  }
-
-  private updateDomStacks(entry: UnitVisualEntry, stacks?: Array<{ label: string; value: string }>): void {
-    const el = entry.domStack;
-    if (!el) return;
-    const signature = stacks && stacks.length > 0 ? stacks.map((s) => `${s.label}:${s.value}`).join('|') : '';
-    if (entry.domStackSignature === signature) return;
-    entry.domStackSignature = signature;
-    if (!stacks || stacks.length === 0) {
-      el.style.display = 'none';
-      el.textContent = '';
-      return;
-    }
-    const primary = stacks.find((s) => s.label.includes('격노검')) ?? stacks[0];
-    const compact = primary.label.replace(/\s*공격속도$/, '');
-    const paren = primary.value.match(/\(([^)]+)\)/);
-    el.textContent = `${compact} ${paren ? paren[1] : primary.value}`;
-    el.style.display = 'block';
   }
 
   private ensureItemTargetGlow(entry: UnitVisualEntry): void {
@@ -3045,6 +3031,7 @@ export class TftArenaScene {
         uTime: { value: 0 },
         uColor: { value: new THREE.Color('#cfeaff') },
         uOpacity: { value: 0.4 },
+        uFill: { value: 0 },
       },
       vertexShader: FRESNEL_VERTEX,
       fragmentShader: HEX_SHIELD_FRAGMENT,
@@ -3676,6 +3663,7 @@ export class TftArenaScene {
     }
 
     this.skillFx.update(dt);
+    this.boardFx.update(dt);
 
     // 6. Animate pooled projectiles
     for (const p of this.projectiles) {
@@ -3891,6 +3879,7 @@ export class TftArenaScene {
     }
     this.suckAnims = [];
     this.skillFx.dispose();
+    this.boardFx.dispose();
     this.textures.dispose();
     this.composer?.dispose();
     this.bloomPass?.dispose();

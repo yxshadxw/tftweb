@@ -918,3 +918,16 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .tft-shard { display: none; }
 }
+
+/* Combat start: dark plate fading out sideways over a bright cyan line. */
+.combat-banner {
+  background: linear-gradient(90deg, rgba(4, 18, 28, 0), rgba(4, 18, 28, 0.88) 25%, rgba(4, 18, 28, 0.88) 75%, rgba(4, 18, 28, 0));
+}
+.combat-banner::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #59e0ff 30%, #e8fcff 50%, #59e0ff 70%, transparent);
+  box-shadow: 0 0 10px 1px rgba(89, 224, 255, 0.75);
+}

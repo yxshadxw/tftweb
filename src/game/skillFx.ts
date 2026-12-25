@@ -1609,9 +1609,14 @@ export const LOOKS: Record<string, Look> = {
     for (let i = 0; i < 10; i++) f.missile(around(c.from, rand(1, 5.5), r + rand(-0.4, 0.4)), around(c.from, rand(0.6, 5), r + rand(-0.4, 0.4)), i % 2 ? '#ff5a1a' : '#ffb02e', { body: 'shard', size: rand(0.6, 1.1), arc: 1.6, time: rand(0.35, 0.6), fromY: 0.2, toY: 0.3, trail: false, land: () => undefined });
   },
   DA_Nunu19: (f, c) => {
-    const end = toward(c.from, c.to, dist(c.from, c.to) + 2.4);
+    if (c.part === 'grow') {
+      f.bubble(c.from, '#b06aff', 1.8, 0.5);
+      f.rise(c.from, '#ffd98a', 'star', 8, 1.4);
+      return;
+    }
+    const end = c.to;
     f.decal('tiles', toward(c.from, c.to, dist(c.from, c.to) / 2), '#ffffff', 4.4, 1.1);
-    f.missile(c.from, end, '#ffffff', { body: 'disco', size: 2.1, arc: 0, time: 0.6, fromY: 1.05, toY: 1.05, trail: false, land: () => { f.impact(end, '#c79bff', 1.6, 0.9); f.rise(end, '#ffd98a', 'star', 6, 1.4); } });
+    f.missile(c.from, end, '#ffffff', { body: 'disco', size: (c.radius || 1) * 2, arc: 0, time: c.seconds || 0.6, fromY: 1.05, toY: 1.05, trail: false, land: () => { f.impact(end, '#c79bff', 1.6, 0.9); f.rise(end, '#ffd98a', 'star', 6, 1.4); } });
     f.bubble(c.from, '#b06aff', 1.3, 0.35);
     ['#ff7ad0', '#6ab0ff', '#ffb347'].forEach((col, i) => f.beam(c.from, around(c.from, 3.6, face(c) + (i - 1) * 0.8), col, 0.2, 0.55, 1.6, 0.2));
   },
@@ -1685,7 +1690,11 @@ export const LOOKS: Record<string, Look> = {
       land: () => { f.impact(c.to, '#5fe4ff', 1.2); f.dust(c.to, '#d8fbff', 5, 0.9); },
     });
   },
-  DA_Teemo19: (f, c) => f.missile(c.from, c.to, '#17121c', {
+  DA_Teemo19: (f, c) => c.part === 'zombie' ? f.missile(c.from, c.to, '#6fdc3a', {
+    // The fallen one shambles to the next victim and bursts.
+    body: 'ball', size: 0.9, arc: 0.25, time: c.flight || 0.8, fromY: 0.6, toY: 0.6,
+    land: () => { f.explosion(c.to, '#7bd83a', '#eaffb0', 1.5); f.dust(c.to, '#4a7a2a', 6, 1.6, 0.8); },
+  }) : f.missile(c.from, c.to, '#17121c', {
     body: 'ball', size: 0.8, arc: 2.2, time: c.flight || 0.24, toY: 0.4,
     land: () => {
       // Neon paint everywhere, then dark orange smoke.
@@ -1889,6 +1898,11 @@ export const LOOKS: Record<string, Look> = {
     f.streak(c.from, c.to, '#ffb02e', { head: 'record', headColor: '#ffffff', size: 1.15, width: 0.4, time: c.flight || 0.18, tail: 0.5, lift: 0.3, toY: 2, land: () => { f.impact(c.to, '#ffc24a', 0.9); f.hover(c.to, '#ffffff', 'record', 1, 1.6, 2.6); f.ring(c.to, '#ff8a3a', 1.1, 0.35); } });
   },
   DA_Zac19: (f, c) => {
+    if (c.part === 'charge') {
+      f.bubble(c.from, '#4a9cf0', 1.5, 0.45);
+      f.rise(c.from, '#7fd0ff', 'star', 5, 1.1, 0.6);
+      return;
+    }
     f.bloom(c.to, '#4a78e8', 2.9, 0.55);
     f.dust(c.to, '#8a6ad8', 6, 2, 0.6);
     f.decal('splat', c.to, '#3f9af5', 1.8, 0.9);
@@ -2333,6 +2347,11 @@ export const LOOKS: Record<string, Look> = {
     f.rise(c.to, '#ffd45a', 'note', 3, 0.9);
   },
   DA_BaronNashor19: (f, c) => {
+    if (c.part === 'minion') {
+      f.slash(c.to, c.hit * 1.3, '#ffd83a', 1.1, 0.4, 0.2);
+      f.rise(c.to, '#ffb0c8', 'note', 1, 0.6);
+      return;
+    }
     // The orchestra bursts out of the floor in shafts of gold light.
     f.spotlight(c.to, '#ffc23a', 0.7, 0.6);
     f.brush(c.to, '#ffd83a', 2.2, 0.5, 0.7, 0.5);

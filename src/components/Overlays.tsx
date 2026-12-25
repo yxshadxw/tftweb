@@ -1,10 +1,11 @@
 import { ITEMS } from '../game/data';
 import { useEffect, useState } from 'react';
-import { Camera, Crown, Maximize2, Minimize2, RotateCcw, Smartphone, Sparkles, Swords, Trophy, Volume2, VolumeX } from 'lucide-react';
-import { AUGMENT_CARD_BG_URL, describeAugmentEffects } from '../game/data';
-import { GameHudSnapshot } from '../game/types';
+import { Camera, Layers, Maximize2, Minimize2, RotateCw, Smartphone, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { TACTICIAN_AVATAR } from '../game/data';
+import type { AugmentDef, GameHudSnapshot } from '../game/types';
+import { ItemTip } from './UnitPanel';
 
-export function FullscreenButton({ className = '' }: { className?: string }) {
+export function FullscreenButton({ className = '', label = false }: { className?: string; label?: boolean }) {
   const [isFs, setIsFs] = useState(false);
   useEffect(() => {
     const onChange = () => setIsFs(Boolean(document.fullscreenElement));
@@ -41,6 +42,7 @@ export function FullscreenButton({ className = '' }: { className?: string }) {
       ) : (
         <Maximize2 className="w-3.5 h-3.5 text-[#c8aa6e]" />
       )}
+      {label && (isFs ? '창 모드' : '전체화면')}
     </button>
   );
 }
@@ -51,34 +53,10 @@ interface CarouselOverlayProps {
 }
 
 export function CarouselOverlay({ hud }: CarouselOverlayProps) {
-  const remaining = hud.carouselOffers.filter((offer) => !offer.taken).length;
   const waiting = hud.carouselReleaseIn > 0;
   return (
-    <div className="fixed inset-x-0 top-9 z-20 pointer-events-none flex flex-col items-center">
-      <div
-        className="flex flex-col items-center px-8 sm:px-12 py-1.5 text-center"
-        style={{
-          background:
-            'linear-gradient(90deg, rgba(10,9,7,0) 0%, rgba(10,9,7,0.88) 16%, rgba(10,9,7,0.88) 84%, rgba(10,9,7,0) 100%)',
-          borderTop: '1px solid rgba(200,170,110,0.45)',
-          borderBottom: '1px solid rgba(200,170,110,0.45)',
-        }}
-      >
-        <div className="flex items-center gap-2 text-[13px] font-bold text-[#f7e9c8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-          <Swords className="w-4 h-4 text-[#c8aa6e]" />
-          <span>{hud.stageLabel} 공동 선택</span>
-        </div>
-        <div className="text-[10px] font-semibold text-[#c8b894] mt-0.5">
-          체력이 낮은 순서대로 출전 · 챔피언과 아이템 각각 지급 (챔피언은 대기석, 아이템은 아이템 칸) · 남은 기물 {remaining}개
-        </div>
-        <div
-          data-testid="carousel-order-status"
-          className="text-[10px] font-bold mt-0.5"
-          style={{ color: waiting ? '#ffd27a' : '#7ff0b0' }}
-        >
-          {hud.carouselOrderText ?? (waiting ? `${Math.ceil(hud.carouselReleaseIn)}초 후 출전` : '출전 중')}
-        </div>
-      </div>
+    <div className="carousel-note" data-testid="carousel-order-status">
+      {hud.carouselOrderText ?? (waiting ? `${Math.ceil(hud.carouselReleaseIn)}초 후 출전` : '챔피언을 선택하세요')}
     </div>
   );
 }
@@ -89,118 +67,91 @@ interface AugmentModalProps {
   onRerollAugment?: (slotIndex?: number) => void;
 }
 
-export function AugmentModal({ hud, onChooseAugment, onRerollAugment }: AugmentModalProps) {
-  const choiceTier = hud.augmentChoices[0]?.tier;
-  const choiceTierLabel = choiceTier === 'prismatic' ? '프리즘' : choiceTier === 'gold' ? '골드' : choiceTier === 'silver' ? '실버' : '';
+/** Stage-speaker frame around an augment card; drawn here, tinted by tier. */
+function AugmentFrame({ tier }: { tier: AugmentDef['tier'] }) {
+  const id = `aug-${tier}`;
+  const [hi, mid, lo, glow] = tier === 'prismatic'
+    ? ['#f3ecff', '#a78bf0', '#3a2a86', '#8f6cff']
+    : tier === 'gold'
+      ? ['#fff0c0', '#d9a544', '#5e3f12', '#ffc44d']
+      : ['#f4f8fb', '#9fb0bd', '#3d4a55', '#b8cbd8'];
+  const speaker = (x: number, y: number, r: number) => (
+    <g key={`${x}_${y}`}>
+      <circle cx={x} cy={y} r={r} fill="#0a0818" stroke={hi} strokeWidth="1.600" />
+      <circle cx={x} cy={y} r={r * 0.62} fill="none" stroke={glow} strokeWidth="2.200" />
+      <circle cx={x} cy={y} r={r * 0.24} fill={hi} />
+    </g>
+  );
+  const half = (
+    <>
+      <path d="M4 66L20 48 34 18 44 10l6 30-4 46-2 48-24-4L2 112z" fill={`url(#${id})`} stroke={hi} strokeWidth="1" />
+      <path d="M34 18l10-8 6 30-8 20zM2 112l18 18 24 4-10-22z" fill={tier === 'prismatic' ? `url(#${id}-rainbow)` : hi} opacity="0.75" />
+      <path d="M12 232l14-8 4 60 8 28 34 14-6 10-36-8-22-24z" fill={`url(#${id})`} stroke={hi} strokeWidth="1" />
+      <path d="M50 330l50 10v8l-44-6z" fill={hi} opacity="0.7" />
+      {speaker(24, 84, 15)}
+      {speaker(18, 266, 7)}
+      {speaker(24, 304, 8)}
+    </>
+  );
   return (
-    <div className="augment-backdrop fixed inset-0 z-[60] overflow-y-auto flex items-start justify-center pointer-events-auto safe-pad">
-      <div className="max-w-3xl w-full flex flex-col gap-3 sm:gap-5 items-center py-2 my-auto">
-        <div className="text-center">
-          <div className="text-[11px] sm:text-xs font-bold tracking-[0.2em] text-[#c9b7ff] uppercase">{hud.stageLabel} · AUGMENT</div>
-          <h2 className="font-display text-xl sm:text-3xl font-bold text-[#fff6e4] mt-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">Choose One</h2>
-          <div className="text-[10px] sm:text-xs text-[#c8b8e8] mt-0.5">{choiceTierLabel} 증강 1개를 선택하세요 (슬롯별 1회 새로고침)</div>
-          {onRerollAugment && hud.augmentRerolls > 0 && (
-            <button
-              type="button"
-              data-testid="augment-reroll-btn"
-              onClick={() => onRerollAugment(undefined)}
-              className="mt-2 px-3 py-1 text-[11px] font-bold bg-[#241a3a] border border-[#8a6fe0] text-[#d9c8ff] hover:brightness-115 cursor-pointer"
-            >
-              {`전체 새로고침 (보너스 ${hud.augmentRerolls}회)`}
-            </button>
-          )}
-        </div>
+    <svg viewBox="0 0 230 356" className="aug-frame" aria-hidden>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={hi} /><stop offset="0.45" stopColor={mid} /><stop offset="1" stopColor={lo} /></linearGradient>
+        <linearGradient id={`${id}-rainbow`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#9ff6ff" /><stop offset="0.4" stopColor="#d9b8ff" /><stop offset="0.7" stopColor="#ffd3a8" /><stop offset="1" stopColor="#ff9fe0" /></linearGradient>
+        <pattern id={`${id}-dots`} width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.500" cy="2.500" r="1" fill={glow} opacity="0.35" /></pattern>
+        <linearGradient id={`${id}-fade`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" /><stop offset="0.55" stopColor="#000" /></linearGradient>
+        <mask id={`${id}-mask`}><rect width="230" height="356" fill={`url(#${id}-fade)`} /></mask>
+      </defs>
+      <path d="M22 326V74Q30 18 115 14Q200 18 208 74V326Q200 344 115 344Q30 344 22 326z" fill="#080614" stroke={mid} strokeWidth="3" />
+      <path d="M22 326V74Q30 18 115 14Q200 18 208 74V326Q200 344 115 344Q30 344 22 326z" fill={`url(#${id}-dots)`} mask={`url(#${id}-mask)`} />
+      <path d="M44 34Q115 -12 186 34" fill="none" stroke={glow} strokeWidth="2.500" strokeDasharray="1 5" strokeLinecap="round" />
+      <path d="M52 40Q115 4 178 40" fill="none" stroke={mid} strokeWidth="6" />
+      <g>{half}</g>
+      <g transform="translate(230 0) scale(-1 1)">{half}</g>
+    </svg>
+  );
+}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 w-full">
-          {hud.augmentChoices.map((aug, slotIdx) => {
-            const isPrismatic = aug.tier === 'prismatic';
-            const slotRerollsLeft = hud.augmentSlotRerolls?.[slotIdx] ?? 0;
-            const frameGlow = isPrismatic
-              ? '0 0 26px rgba(160, 110, 255, 0.45), 0 0 14px rgba(109, 245, 239, 0.3)'
-              : aug.tier === 'gold'
-                ? '0 0 18px rgba(240, 196, 86, 0.24)'
-                : '0 0 14px rgba(184, 196, 212, 0.16)';
-            const effectLines = describeAugmentEffects(aug.effects);
-            return (
-              <div key={`${slotIdx}-${aug.id}`} className="flex flex-col items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onChooseAugment(aug.id)}
-                  aria-label={`${aug.name} 증강 선택`}
-                  className={`augment-card w-full flex-1 ${isPrismatic ? 'augment-card-prismatic' : aug.tier === 'gold' ? 'augment-card-gold' : 'augment-card-silver'} p-3 sm:p-5 min-h-[150px] sm:min-h-[230px] flex flex-col items-center text-center gap-2 sm:gap-3 hover:-translate-y-1.5 transition-transform cursor-pointer touch-manipulation`}
-                style={{
-                  boxShadow: frameGlow,
-                  backgroundImage: `linear-gradient(rgba(8, 6, 20, 0.42), rgba(8, 6, 20, 0.6)), url(${AUGMENT_CARD_BG_URL})`,
-                  backgroundSize: 'cover',
-                  backgroundPosition: 'center',
-                  backgroundRepeat: 'no-repeat',
-                }}
-              >
-                <div
-                  className="augment-icon-frame w-14 h-14 sm:w-20 sm:h-20 flex items-center justify-center text-2xl font-bold overflow-hidden p-0.5"
-                  style={{
-                    clipPath: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
-                    background: isPrismatic
-                      ? 'linear-gradient(135deg, #f4f0ff, #b78cff 30%, #6ff3ff 55%, #ff8ef0 78%, #ffe066)'
-                      : aug.color,
-                  }}
-                >
-                  <div
-                    className="w-full h-full flex items-center justify-center overflow-hidden bg-[#0a0618]"
-                    style={{
-                      clipPath: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
-                    }}
-                  >
-                    {aug.iconUrl ? (
-                      <img src={aug.iconUrl} alt={aug.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                    ) : (
-                      <span style={{ color: aug.color }}>✦</span>
-                    )}
-                  </div>
-                </div>
-                <div className="font-display text-sm sm:text-lg font-bold text-[#fff8ea] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">{aug.name}</div>
-                <div className="text-[11px] sm:text-xs text-[#d4cbe8] leading-relaxed">{aug.desc}</div>
-                {effectLines.length > 0 && (
-                  <div
-                    data-testid="augment-effect-summary"
-                    className="mt-auto flex flex-wrap justify-center gap-1 pt-1"
-                  >
-                    {effectLines.slice(0, 6).map((line) => (
-                      <span
-                        key={line}
-                        className="px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold leading-none border"
-                        style={{
-                          background: 'rgba(14, 8, 30, 0.82)',
-                          borderColor: 'rgba(180, 150, 255, 0.45)',
-                          color: isPrismatic ? '#9ff8ff' : '#ffe08a',
-                        }}
-                      >
-                        {line}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <div className="text-[10px] sm:text-[11px] font-bold tracking-[0.14em] uppercase pt-1" style={{ color: isPrismatic ? '#d7b8ff' : aug.color }}>
-                  {isPrismatic ? 'Prismatic · 프리즘 등급' : aug.tier === 'gold' ? 'Gold · 골드 등급' : 'Silver · 실버 등급'}
-                </div>
+export function AugmentModal({ hud, onChooseAugment, onRerollAugment }: AugmentModalProps) {
+  // The blue button folds the cards away to look at the board.
+  const [folded, setFolded] = useState(false);
+  const fold = (
+    <button type="button" className="fold-btn" onClick={() => setFolded((v) => !v)} aria-pressed={folded} title={folded ? '증강 보기' : '전장 보기'} aria-label={folded ? '증강 보기' : '전장 보기'}>
+      <Layers size="1.600em" />
+    </button>
+  );
+  if (folded) return <div className="aug-layer folded">{fold}</div>;
+  return (
+    <div className={`aug-layer ${hud.augmentChoices[0]?.tier ?? ''}`} data-testid="augment-modal">
+      <h2 className="phase-plate teal still"><b>하나 선택</b></h2>
+      <div className="aug-cards">
+        {hud.augmentChoices.map((aug, i) => {
+          const rerolls = hud.augmentSlotRerolls?.[i] ?? 0;
+          const [main, ...rest] = aug.desc.split('\n\n');
+          return (
+            <div key={`${i}-${aug.id}`} className={`aug-slot ${aug.tier}`}>
+              <button type="button" className="aug-card" onClick={() => onChooseAugment(aug.id)} aria-label={`${aug.name} 증강 선택`}>
+                <AugmentFrame tier={aug.tier} />
+                <span className="aug-icon">{aug.iconUrl ? <img src={aug.iconUrl} alt="" referrerPolicy="no-referrer" /> : '✦'}</span>
+                <span className="aug-text">
+                  <b>{aug.name}</b>
+                  <span>{main}</span>
+                  {rest.length > 0 && <i>{rest.join('\n\n')}</i>}
+                </span>
               </button>
-                {onRerollAugment && (
-                  <button
-                    type="button"
-                    data-testid={`augment-reroll-slot-${slotIdx}`}
-                    disabled={slotRerollsLeft <= 0}
-                    onClick={() => onRerollAugment(slotIdx)}
-                    className="w-full py-1.5 px-3 text-[11px] font-bold flex items-center justify-center gap-1.5 bg-[#1b142c]/95 border border-[#7c65c9] text-[#dfd1ff] hover:brightness-115 cursor-pointer disabled:opacity-35 disabled:cursor-default transition-opacity"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    {slotRerollsLeft > 0 ? `새로고침 (${slotRerollsLeft})` : '사용 완료'}
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              {onRerollAugment && (
+                <button type="button" className="aug-reroll" data-testid={`augment-reroll-slot-${i}`} disabled={rerolls <= 0} onClick={() => onRerollAugment(i)} title={`새로고침 ${rerolls}회 남음`} aria-label="이 증강 새로고침">
+                  <RotateCw size="1.500em" />
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
+      {onRerollAugment && hud.augmentRerolls > 0 && (
+        <button type="button" data-testid="augment-reroll-btn" className="tip-button" onClick={() => onRerollAugment(undefined)}>전체 새로고침 ({hud.augmentRerolls})</button>
+      )}
+      {fold}
     </div>
   );
 }
@@ -231,8 +182,8 @@ export function PauseModal({
   return (
     <div className="fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-[#070706]/75 safe-pad">
       <div className="tft-frame w-full max-w-sm my-auto p-4 sm:p-6 flex flex-col gap-2.5 sm:gap-3 text-center">
-        <h2 className="text-lg sm:text-xl font-bold text-[#f4e8ce]">일시정지</h2>
-        <div className="grid grid-cols-3 gap-1.5">
+        <h2 className="text-lg sm:text-xl font-bold text-[#f4e8ce]">설정</h2>
+        <div className="grid grid-cols-4 gap-1.5">
           <button type="button" onClick={onToggleMute} className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer">
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             {muted ? '음소거 해제' : '음소거'}
@@ -245,6 +196,7 @@ export function PauseModal({
             <Camera className="w-4 h-4" />
             시점 {cameraLabel}
           </button>
+          <FullscreenButton label className="tft-frame flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold text-[#ded2b5] cursor-pointer" />
         </div>
         <button type="button" onClick={onResume} className="tft-btn-primary py-2.5 text-sm font-bold cursor-pointer">
           계속하기
@@ -275,86 +227,40 @@ interface GameOverModalProps {
   onRestart: () => void;
 }
 
+/** Night sky with the last four Tacticians on their floating islands. */
 export function GameOverModal({ hud, onRestart }: GameOverModalProps) {
   const eg = hud.endGame;
   if (!eg) return null;
-
+  const top = hud.standings.filter((s) => s.placement <= 4).sort((a, b) => a.placement - b.placement);
+  const face = (id: string, human: boolean) => (human ? TACTICIAN_AVATAR : hud.players.find((p) => p.id === id)?.avatarUrl);
   return (
-    <div className={`fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-[#070706]/80 safe-pad ${eg.victory ? 'victory-backdrop' : ''}`}>
-      <div className={`tft-frame w-full max-w-md my-auto p-5 sm:p-7 flex flex-col gap-3 sm:gap-5 text-center ${eg.victory ? 'victory-card' : ''}`}>
-        <div className="flex flex-col items-center gap-2">
-          {eg.victory ? (
-            <Crown className="w-12 h-12 text-[#ffd452] victory-crown" />
-          ) : eg.top4 ? (
-            <Trophy className="w-11 h-11 text-[#ffd452]" />
-          ) : (
-            <Trophy className="w-11 h-11 text-[#c8aa6e]" />
-          )}
-          <div className="text-xs font-bold text-[#c8aa6e]">최종 순위 #{eg.placement} / 8</div>
-          <h2 className="text-2xl font-bold text-[#f5ebd6]">
-            {eg.victory ? '최종 우승!' : eg.top4 ? '상위 4위 달성!' : '대전 종료'}
-          </h2>
-          {eg.top4 && (
-            <div
-              data-testid="gameover-top4"
-              className="px-2.5 py-1 text-[10px] font-bold border"
-              style={{ background: 'rgba(255,212,82,0.14)', borderColor: '#ffd452', color: '#ffe08a' }}
-            >
-              {eg.victory ? '우승 · TOP 4' : 'TOP 4 진출 달성'}
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <div className="bg-[#15130f] border border-[#403725] p-2.5">
-            <div className="text-[10px] text-[#8fa1b5]">도달 스테이지</div>
-            <div className="font-num text-base font-bold text-[#f0d797] mt-0.5">{eg.stageLabel}</div>
+    <div className="end-screen" data-testid="game-over">
+      <h2 className="phase-plate teal still big" data-testid={eg.top4 ? 'gameover-top4' : undefined}><b>{eg.victory ? '1위' : eg.top4 ? 'TOP 4' : `${eg.placement}위`}</b></h2>
+      <div className="islands">
+        {top.map((s) => (
+          <div key={s.id} className={`island ${s.isHuman ? 'self' : ''}`}>
+            <span className="island-face">{face(s.id, s.isHuman) ? <img src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" /> : s.name.slice(0, 1)}</span>
+            <svg viewBox="0 0 140 90" aria-hidden>
+              <path d="M4 30L34 6l70-2 32 22-8 26-28 12-14 24-34-8-20-22-22-4z" fill="#4a2c4d" />
+              <path d="M4 30L34 6l70-2 32 22-20 18-66 6z" fill="#6d5a34" stroke="#a98a4a" strokeWidth="2" />
+              <path d="M24 30l24-14 44-2 22 12-20 10-46 4z" fill="#8a7a3c" />
+            </svg>
+            <b>{s.name}</b>
           </div>
-          <div className="bg-[#15130f] border border-[#403725] p-2.5">
-            <div className="text-[10px] text-[#8fa1b5]">승리 라운드</div>
-            <div className="font-num text-base font-bold text-[#c8aa6e] mt-0.5">
-              {eg.roundsWon}/{eg.roundsPlayed}
-            </div>
-          </div>
-          <div className="bg-[#15130f] border border-[#403725] p-2.5">
-            <div className="text-[10px] text-[#8fa1b5]">3성 기물</div>
-            <div className="font-num text-base font-bold text-[#ffd452] mt-0.5">{eg.threeStarCount}</div>
-          </div>
-        </div>
-
-        {hud.standings.length > 0 && (
-          <div data-testid="final-standings" className="bg-[#10100d] border border-[#403725] p-2 flex flex-col gap-1 text-left">
-            <div className="text-[9px] tracking-[0.14em] uppercase text-[#8fa1b5] px-0.5 pb-0.5">최종 순위표</div>
-            {hud.standings.map((s) => (
-              <div
-                key={`${s.placement}-${s.id}`}
-                data-testid={`standing-${s.placement}`}
-                className={`flex items-center justify-between gap-2 px-1.5 py-1 text-[10px] ${
-                  s.isHuman ? 'bg-[#c8aa6e]/15 border border-[#c8aa6e]/60' : 'bg-white/[0.02] border border-white/[0.04]'
-                } ${s.eliminated && !s.isHuman ? 'opacity-55' : ''}`}
-              >
-                <span className="font-num font-bold text-[#f0d797] w-6">#{s.placement}</span>
-                <span className="flex-1 truncate text-[#efe7d6]">
-                  {s.name}
-                  {s.isHuman ? ' (나)' : ''}
-                  {s.placement <= 4 ? ' · TOP 4' : ''}
-                </span>
-                <span className="font-num font-semibold text-[#9fd8ff]">{s.hp} HP</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <button
-          type="button"
-          data-start="true"
-          onClick={onRestart}
-          className="tft-btn-primary py-3 flex items-center justify-center gap-2 text-sm font-bold cursor-pointer"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>다시 도전하기</span>
-        </button>
+        ))}
       </div>
+      <div className="end-table" data-testid="final-standings">
+        {hud.standings.map((s) => (
+          <div key={`${s.placement}-${s.id}`} data-testid={`standing-${s.placement}`} className={s.isHuman ? 'self' : ''}>
+            <b>{s.placement}</b>
+            {face(s.id, s.isHuman) && <img src={face(s.id, s.isHuman)} alt="" referrerPolicy="no-referrer" />}
+            <span>{s.name}</span>
+            <em>{s.hp}</em>
+          </div>
+        ))}
+      </div>
+      <p>{eg.stageLabel} 도달 · {eg.roundsPlayed}라운드 중 {eg.roundsWon}승 · 3성 {eg.threeStarCount}명</p>
+      <button type="button" data-start="true" onClick={onRestart} className="tip-button">다시 하기</button>
     </div>
   );
 }
@@ -380,19 +286,20 @@ export function RotateHint() {
   );
 }
 
+/** Item choice in the shop's place: one card per item under a gold frame. */
 export function AnvilModal({ choices, onChoose }: { choices: string[]; onChoose: (id: string) => void }) {
+  const [hover, setHover] = useState<string | null>(null);
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-24 z-40 flex justify-center">
-      <div className="pointer-events-auto rounded-xl border border-[#c8aa6e] bg-[#0b1420]/95 p-3 shadow-2xl">
-        <p className="mb-2 text-center text-sm font-bold text-[#ffe699]">조합 아이템 모루</p>
-        <div className="flex gap-2">
-          {choices.map((id) => (
-            <button key={id} type="button" onClick={() => onChoose(id)} className="flex w-20 flex-col items-center gap-1 rounded-lg border border-white/15 p-2 text-[11px] text-white hover:border-[#ffd452]">
-              {ITEMS[id]?.iconUrl && <img src={ITEMS[id].iconUrl} alt="" className="h-10 w-10" />}
-              {ITEMS[id]?.name ?? id}
-            </button>
-          ))}
-        </div>
+    <div className="choose-panel" data-testid="anvil">
+      {hover && <div className="unit-tip shop-tip"><ItemTip id={hover} /></div>}
+      <header><b>하나 선택</b></header>
+      <div>
+        {choices.map((id) => (
+          <button key={id} type="button" onClick={() => onChoose(id)} onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(id)} onPointerLeave={() => setHover(null)}>
+            {ITEMS[id]?.iconUrl && <img src={ITEMS[id].iconUrl} alt="" referrerPolicy="no-referrer" />}
+            <b>{ITEMS[id]?.name ?? id}</b>
+          </button>
+        ))}
       </div>
     </div>
   );

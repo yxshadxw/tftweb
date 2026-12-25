@@ -1931,18 +1931,18 @@ CHAMPIONS[INFERNAL_IDOL_ID] = {
     weapon: "#ffc14d",
     glow: "#ff7a2f"
   },
-  hp: 600,
-  ad: 55,
+  hp: 350,
+  ad: 40,
   ap: 100,
-  armor: 30,
-  mr: 30,
-  attackSpeed: 0.6,
-  range: 4,
+  armor: 60,
+  mr: 60,
+  attackSpeed: 0.7,
+  range: 1,
   maxMana: 80,
-  startMana: 0,
+  startMana: 30,
   critChance: 0.25,
-  spellName: "\uC9C0\uC625\uBD88",
-  spellDesc: "\uC544\uAD70 \uB77D \uCC54\uD53C\uC5B8\uC758 \uBCC4 \uB808\uBCA8\uC5D0 \uB530\uB77C \uAC15\uD574\uC9D1\uB2C8\uB2E4.",
+  spellName: "\uD5EC\uB808\uC774\uC800",
+  spellDesc: "\uAE30\uBCF8 \uC9C0\uC18D \uD6A8\uACFC: \uBAA8\uB4E0 3\uBC88\uC9F8 \uAE30\uBCF8 \uACF5\uACA9\uC774 \uB0B4\uB824\uCE58\uAE30\uB85C \uB300\uCCB4\uB418\uC5B4 \uC77C\uC9C1\uC120\uC0C1\uC5D0 \uBB3C\uB9AC \uD53C\uD574\uB97C \uC785\uD788\uACE0 \uCCB4\uB825\uC744 \uD68C\uBCF5\uD569\uB2C8\uB2E4.",
   spellKind: "shield_slam",
   spellPower: 140,
   damageType: "magic"
@@ -1952,8 +1952,12 @@ var MAIDEN_ID = "summon_iron_maiden";
 for (const [id, name, title] of [
   [GHOUL_ID, "\uD39C\uD0C0\uD0AC \uAD6C\uC6B8", "\uD39C\uD0C0\uD0AC \uD2B9\uC131\uC758 \uC18C\uD658\uC218"],
   [MAIDEN_ID, "\uC544\uC774\uC5B8 \uBA54\uC774\uB4E0", "\uD39C\uD0C0\uD0AC \uD2B9\uC131\uC758 \uC18C\uD658\uC218"],
-  ["prop_guitar", "\uBE44\uCE58 \uD31D \uAE30\uD0C0", "\uC545\uAE30"],
-  ["prop_maracas", "\uBE44\uCE58 \uD31D \uB9C8\uB77C\uCE74\uC2A4", "\uC545\uAE30"],
+  ["prop_ukulele", "\uC6B0\uCFE8\uB810\uB808", "\uC545\uAE30"],
+  ["prop_maracas", "\uB9C8\uB77C\uCE74\uC2A4", "\uC545\uAE30"],
+  ["prop_bongo", "\uBD09\uACE0", "\uC545\uAE30"],
+  ["prop_panflute", "\uD32C\uD50C\uB8E8\uD2B8", "\uC545\uAE30"],
+  ["prop_rainstick", "\uB808\uC778\uC2A4\uD2F1", "\uC545\uAE30"],
+  ["prop_steeldrum", "\uAC15\uCCA0 \uB4DC\uB7FC", "\uC545\uAE30"],
   ["prop_fans", "Ionic Spark \uD32C", "\uD32C"]
 ]) {
   CHAMPIONS[id] = { ...CHAMPIONS.pve_voidspawn, id, apiName: id, name, title, archetype: id === MAIDEN_ID ? "golem" : "minion", maxMana: 0, startMana: 0, ad: id === MAIDEN_ID ? 90 : 45, attackSpeed: 0.7 };
@@ -2300,19 +2304,28 @@ var GOLD_ARTIFACT_POOL = [
   "DA_Artifact_GoldCollector",
   "DA_Artifact_MogulsMail"
 ].filter((id) => ITEMS[id]);
-var BIAS_SELECTOR_IDS = ["DA_Consumable_BiasSelector1", "DA_Consumable_BiasSelector2"];
+var BEAST_SCROLL_ID = "DA_Heavenscale19_DangerousItem";
+var PRAYER_SCROLL_ID = "DA_Heavenscale19_HeavenlyPrayer";
 var MAGNETIC_REMOVER_ID = "DA_Consumable_MagneticRemover";
 var REFORGER_ID = "DA_Consumable_Reforger";
 var LESSER_DUPLICATOR_ID = "DA_Consumable_LesserDuplicator";
 var CHAMPION_DUPLICATOR_ID = "DA_Consumable_ChampionDuplicator";
 var MAGNETIC_REMOVER_ICON_URL = "https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/consumables/tft_item_consumable_itemremover.png";
+var TRAIT_ITEM_ICONS = "https://cdn.lolchess.gg/upload/images/items/";
 var CONSUMABLE_DEFS = [
-  { id: BIAS_SELECTOR_IDS[0], name: "\uCD5C\uC560 \uC120\uD0DD #1", desc: "HEARTSTEEL \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCD5C\uC560\uB85C \uC815\uD558\uACE0 \uC2A4\uD0AC\uC744 \uAC15\uD654\uD569\uB2C8\uB2E4.", color: "#ff5f87" },
-  { id: BIAS_SELECTOR_IDS[1], name: "\uCD5C\uC560 \uC120\uD0DD #2", desc: "\uB2E4\uB978 HEARTSTEEL \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uB450 \uBC88\uC9F8 \uCD5C\uC560\uB85C \uC815\uD558\uACE0 \uC2A4\uD0AC\uC744 \uAC15\uD654\uD569\uB2C8\uB2E4.", color: "#ff9ab4" },
-  { id: "DA_Consumable_FearlessCharm", name: "\uC6A9\uAC10\uD55C \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uACF5\uACA9\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ff8a4a" },
-  { id: "DA_Consumable_PassionCharm", name: "\uC5F4\uC815\uC758 \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uC8FC\uBB38\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#b98bff" },
-  { id: "DA_Consumable_EnergeticCharm", name: "\uD65C\uAE30\uCC2C \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uACF5\uACA9 \uC18D\uB3C4\uB97C 12% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ffd34a" },
-  { id: "DA_Consumable_JoyousCharm", name: "\uAE30\uC068\uC758 \uBD80\uC801", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uCD5C\uB300 \uCCB4\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#7be08a" },
+  { id: "DA_Heartsteel19_Selector1", name: "\uCD5C\uC560 \uC120\uD0DD\uAE30 #1", desc: "HEARTSTEEL \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uD574\uB2F9 \uCC54\uD53C\uC5B8\uC774 \uCD5C\uC560\uAC00 \uB418\uACE0 \uC2A4\uD0AC\uC774 \uAC15\uD654\uB429\uB2C8\uB2E4.", color: "#ff5f87", iconEnv: `${TRAIT_ITEM_ICONS}Heartsteel19Selector1_1795599399-T_Heartsteel19_Selector1.jpg` },
+  { id: "DA_Heartsteel19_Selector2", name: "\uCD5C\uC560 \uC120\uD0DD\uAE30 #2", desc: "\uB2E4\uB978 HEARTSTEEL \uBA64\uBC84\uC5D0\uAC8C \uC0AC\uC6A9\uD574 \uC2A4\uD0AC\uC744 \uAC15\uD654\uD558\uC138\uC694.", color: "#ff9ab4", iconEnv: `${TRAIT_ITEM_ICONS}Heartsteel19Selector2_1795599407-T_Heartsteel19_Selector2.jpg` },
+  { id: "DA_IonicSpark19_SmallADConsumable", name: "\uB300\uB2F4\uD55C \uC8FC\uC220", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uACF5\uACA9\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ff8a4a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallADConsumable_1794996053-T_IonicSpark19_Critem_Large.jpg` },
+  { id: "DA_IonicSpark19_SmallAPConsumable", name: "\uC5F4\uC815\uC758 \uC8FC\uC220", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uC8FC\uBB38\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#b98bff", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallAPConsumable_1794996312-T_IonicSpark19_APItem_Large.jpg` },
+  { id: "DA_IonicSpark19_SmallASConsumable", name: "\uD65C\uAE30\uCC2C \uC8FC\uC220", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uACF5\uACA9 \uC18D\uB3C4\uB97C 12% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ffd34a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallASConsumable_1794996039-T_IonicSpark19_ASItem_Large.jpg` },
+  { id: "DA_IonicSpark19_SmallCritConsumable", name: "\uD589\uC6B4\uC758 \uC8FC\uC220", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCE58\uBA85\uD0C0 \uD655\uB960\uC744 10% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ff7a7a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallCritConsumable_1794996266-T_IonicSpark19_Critem_Large.jpg` },
+  { id: "DA_IonicSpark19_SmallHPConsumable", name: "\uD658\uD76C\uC758 \uC8FC\uC220", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCD5C\uB300 \uCCB4\uB825\uC744 15% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#7be08a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallHPConsumable_1794996171-T_IonicSpark19_HPItemIcon_Large.jpg` },
+  { id: "DA_IonicSpark19_LargeAPConsumable", name: "\uB300\uADDC\uBAA8 \uB9C8\uBC95 \uBBF9\uC2A4", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uC8FC\uBB38\uB825\uC744 50% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#b98bff", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeAPConsumable_1794996208-T_IonicSpark19_APItem_Large.jpg` },
+  { id: "DA_IonicSpark19_LargeASConsumable", name: "\uB300\uD615 \uC0C1\uC5B4 \uCE69", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uACF5\uACA9 \uC18D\uB3C4\uB97C 50% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ffd34a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeASConsumable_1794996247-T_IonicSpark19_ASItem_Large.jpg` },
+  { id: "DA_IonicSpark19_LargeCritConsumable", name: "\uB300\uD615 \uB0E5\uB3CC\uB3CC \uAC00\uBC29", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCE58\uBA85\uD0C0 \uD655\uB960\uC744 50% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#ff7a7a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeCritConsumable_1794996218-T_IonicSpark19_Critem_Large.jpg` },
+  { id: "DA_IonicSpark19_LargeHPConsumable", name: "\uD06C\uAC8C \uCC44 \uC36C \uC140\uB7EC\uB9AC", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uCD5C\uB300 \uCCB4\uB825\uC744 50% \uBD80\uC5EC\uD569\uB2C8\uB2E4.", color: "#7be08a", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeHPConsumable_1794996235-T_IonicSpark19_HPItemIcon_Large.jpg` },
+  { id: "DA_IonicSpark19_LesserEncore", name: "\uC791\uC740 \uC559\uCF54\uB974", desc: "3\uB2E8\uACC4 \uC774\uD558 Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uB300\uAE30\uC11D\uC5D0 \uB3D9\uC77C\uD55C 1\uC131 \uCC54\uD53C\uC5B8\uC744 \uC0DD\uC131\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", color: "#ff9ad8", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LesserEncore_1794996460-T_IonicSpark19_LesserEncore.jpg` },
+  { id: "DA_IonicSpark19_GreaterEncore", name: "\uC559\uCF54\uB974", desc: "Ionic Spark \uCC54\uD53C\uC5B8\uC5D0\uAC8C \uC0AC\uC6A9\uD558\uBA74 \uB300\uAE30\uC11D\uC5D0 \uB3D9\uC77C\uD55C 1\uC131 \uCC54\uD53C\uC5B8\uC744 \uC0DD\uC131\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.", color: "#ff9ad8", iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19GreaterEncore_1794996025-T_IonicSpark19_GreaterEncore.jpg` },
   {
     id: MAGNETIC_REMOVER_ID,
     name: "\uC790\uC11D \uC81C\uAC70\uAE30",
@@ -2351,6 +2364,30 @@ for (const def of CONSUMABLE_DEFS) {
     isConsumable: true
   };
 }
+ITEMS[BEAST_SCROLL_ID] = {
+  id: BEAST_SCROLL_ID,
+  name: "\uC57C\uC218\uC758 \uB450\uB8E8\uB9C8\uB9AC",
+  shortStat: "\uACF5\uACA9\uB825 +20% \xB7 \uC8FC\uBB38\uB825 +20% \xB7 \uBAA8\uB4E0 \uD53C\uD574 \uD761\uD608 +15% \xB7 \uB9C8\uB098 \uC7AC\uC0DD +3",
+  desc: "\uC989\uC2DC \uD50C\uB808\uC774\uC5B4 \uCCB4\uB825\uC758 20%\uC5D0 \uD574\uB2F9\uD558\uB294 \uACBD\uD5D8\uCE58\uB97C \uC5BB\uC2B5\uB2C8\uB2E4. \uBAA8\uB4E0 \uB178\uB798\uB97C \uC0BC\uD0A4\uB294 \uC57C\uC218\uAC00 \uAC8C\uC784\uC774 \uB05D\uB0A0 \uB54C\uAE4C\uC9C0 \uC804\uC7A5\uC5D0 \uADF8\uB9BC\uC790\uB97C \uB4DC\uB9AC\uC6C1\uB2C8\uB2E4. \uD50C\uB808\uC774\uC5B4 \uB300\uC0C1 \uC804\uD22C\uC5D0\uC11C 2\uBC88 \uC5F0\uC18D \uD328\uBC30\uD558\uBA74 \uC57C\uC218\uAC00 \uB2F9\uC2E0\uC744 \uC9D1\uC5B4\uC0BC\uD0B5\uB2C8\uB2E4! \uD50C\uB808\uC774\uC5B4 \uB300\uC0C1 \uC804\uD22C\uC5D0\uC11C \uC2B9\uB9AC\uD558\uBA74 4\uC758 \uACBD\uD5D8\uCE58\uB97C \uC5BB\uC2B5\uB2C8\uB2E4. 10\uB808\uBCA8\uC5D0\uC11C\uB294 200\uC758 \uACBD\uD5D8\uCE58\uB97C \uC5BB\uC2B5\uB2C8\uB2E4. 999\uC758 \uACBD\uD5D8\uCE58\uB97C \uD68D\uB4DD\uD574 11\uB808\uBCA8\uC744 \uB2EC\uC131\uD558\uBA74 \uC57C\uC218\uB97C \uACC4\uBABD\uD558\uACE0 \uCC9C\uC0C1\uC758 \uD798\uC744 \uC5BB\uC2B5\uB2C8\uB2E4. \uACE0\uD48D \uCC54\uD53C\uC5B8\uB9CC \uC7A5\uCC29\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+  iconUrl: proxiedImgUrl(`${TRAIT_ITEM_ICONS}Heavenscale19DangerousItem_1794996450-T_Guofeng19_BeastScroll_ItemIcon.jpg`),
+  color: "#c2453a",
+  isComponent: false,
+  isUnique: true,
+  adPct: 0.2,
+  apPct: 0.2,
+  lifesteal: 0.15,
+  manaRegen: 3
+};
+ITEMS[PRAYER_SCROLL_ID] = {
+  id: PRAYER_SCROLL_ID,
+  name: "\uCC9C\uC0C1\uC758 \uAE30\uB3C4 \uB450\uB8E8\uB9C8\uB9AC",
+  shortStat: "\uB9E4 \uB77C\uC6B4\uB4DC \uBB34\uC791\uC704 \uCD94\uCC9C \uC544\uC774\uD15C 1\uAC1C \uC7A5\uCC29",
+  desc: "\uB9E4 \uB77C\uC6B4\uB4DC: \uBB34\uC791\uC704 \uCD94\uCC9C \uC544\uC774\uD15C 1\uAC1C \uC7A5\uCC29. \uACE0\uD48D \uCC54\uD53C\uC5B8\uB9CC \uC7A5\uCC29\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+  iconUrl: proxiedImgUrl(`${TRAIT_ITEM_ICONS}Heavenscale19HeavenlyPrayer_1794996434-T_Guofeng19_HeavenlyScroll_ItemIcon.jpg`),
+  color: "#9de09a",
+  isComponent: false,
+  isUnique: true
+};
 var CONSUMABLE_ITEM_IDS = [
   ...CONSUMABLE_DEFS.map((d) => d.id),
   ...EXTRA_ITEMS.filter((d) => d.kind === "consumable" || d.kind === "scissor").map((d) => d.apiName)

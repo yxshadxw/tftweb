@@ -641,18 +641,18 @@ CHAMPIONS[INFERNAL_IDOL_ID] = {
     weapon: '#ffc14d',
     glow: '#ff7a2f',
   },
-  hp: 600,
-  ad: 55,
+  hp: 350,
+  ad: 40,
   ap: 100,
-  armor: 30,
-  mr: 30,
-  attackSpeed: 0.6,
-  range: 4,
+  armor: 60,
+  mr: 60,
+  attackSpeed: 0.7,
+  range: 1,
   maxMana: 80,
-  startMana: 0,
+  startMana: 30,
   critChance: 0.25,
-  spellName: '지옥불',
-  spellDesc: '아군 락 챔피언의 별 레벨에 따라 강해집니다.',
+  spellName: '헬레이저',
+  spellDesc: '기본 지속 효과: 모든 3번째 기본 공격이 내려치기로 대체되어 일직선상에 물리 피해를 입히고 체력을 회복합니다.',
   spellKind: 'shield_slam',
   spellPower: 140,
   damageType: 'magic',
@@ -664,12 +664,19 @@ export const MAIDEN_ID = 'summon_iron_maiden';
 for (const [id, name, title] of [
   [GHOUL_ID, '펜타킬 구울', '펜타킬 특성의 소환수'],
   [MAIDEN_ID, '아이언 메이든', '펜타킬 특성의 소환수'],
-  ['prop_guitar', '비치 팝 기타', '악기'],
-  ['prop_maracas', '비치 팝 마라카스', '악기'],
+  ['prop_ukulele', '우쿨렐레', '악기'],
+  ['prop_maracas', '마라카스', '악기'],
+  ['prop_bongo', '봉고', '악기'],
+  ['prop_panflute', '팬플루트', '악기'],
+  ['prop_rainstick', '레인스틱', '악기'],
+  ['prop_steeldrum', '강철 드럼', '악기'],
   ['prop_fans', 'Ionic Spark 팬', '팬'],
 ] as const) {
   CHAMPIONS[id] = { ...CHAMPIONS.pve_voidspawn, id, apiName: id, name, title, archetype: id === MAIDEN_ID ? 'golem' : 'minion', maxMana: 0, startMana: 0, ad: id === MAIDEN_ID ? 90 : 45, attackSpeed: 0.7 };
 }
+
+/** Beach Pop's six instruments. */
+export const INSTRUMENT_IDS = ['prop_ukulele', 'prop_maracas', 'prop_bongo', 'prop_panflute', 'prop_rainstick', 'prop_steeldrum'];
 
 export const DEFAULT_CHAMPION_ID = CHAMPIONS.DA_Gnar19 ? 'DA_Gnar19' : Object.keys(CHAMPIONS)[0];
 
@@ -1108,14 +1115,23 @@ export const RADIANT_LUCKY_CHEST_ID: ItemId = 'DA_RadiantLuckyItemChest';
 export const MASTERWORK_UPGRADE_ID: ItemId = 'DA_MasterworkUpgrade';
 
 // TFT Set 19 consumables (loot drops from orbs).
-export const BIAS_SELECTOR_IDS: ItemId[] = ['DA_Consumable_BiasSelector1', 'DA_Consumable_BiasSelector2'];
-/** Ionic Spark deliveries: one charm per bundle, used on a member for good. */
-export const CHARMS: Record<ItemId, { ad?: number; ap?: number; as?: number; hp?: number }> = {
-  DA_Consumable_FearlessCharm: { ad: 0.15 },
-  DA_Consumable_PassionCharm: { ap: 0.15 },
-  DA_Consumable_EnergeticCharm: { as: 0.12 },
-  DA_Consumable_JoyousCharm: { hp: 0.15 },
+export const BIAS_SELECTOR_IDS: ItemId[] = ['DA_Heartsteel19_Selector1', 'DA_Heartsteel19_Selector2'];
+/** Ionic Spark deliveries: used on a member for good. */
+export const CHARMS: Record<ItemId, { ad?: number; ap?: number; as?: number; hp?: number; crit?: number }> = {
+  DA_IonicSpark19_SmallADConsumable: { ad: 0.15 },
+  DA_IonicSpark19_SmallAPConsumable: { ap: 0.15 },
+  DA_IonicSpark19_SmallASConsumable: { as: 0.12 },
+  DA_IonicSpark19_SmallCritConsumable: { crit: 0.1 },
+  DA_IonicSpark19_SmallHPConsumable: { hp: 0.15 },
+  DA_IonicSpark19_LargeAPConsumable: { ap: 0.5 },
+  DA_IonicSpark19_LargeASConsumable: { as: 0.5 },
+  DA_IonicSpark19_LargeCritConsumable: { crit: 0.5 },
+  DA_IonicSpark19_LargeHPConsumable: { hp: 0.5 },
 };
+export const ENCORE_IDS: ItemId[] = ['DA_IonicSpark19_LesserEncore', 'DA_IonicSpark19_GreaterEncore'];
+/** Gu Feng 4 offers one of two scrolls, and only Gu Feng champions can hold them. */
+export const BEAST_SCROLL_ID: ItemId = 'DA_Heavenscale19_DangerousItem';
+export const PRAYER_SCROLL_ID: ItemId = 'DA_Heavenscale19_HeavenlyPrayer';
 export const MAGNETIC_REMOVER_ID: ItemId = 'DA_Consumable_MagneticRemover';
 export const REFORGER_ID: ItemId = 'DA_Consumable_Reforger';
 export const LESSER_DUPLICATOR_ID: ItemId = 'DA_Consumable_LesserDuplicator';
@@ -1124,13 +1140,21 @@ export const SPATULA_ID: ItemId = 'DA_Component_Spatula';
 export const FRYING_PAN_ID: ItemId = 'DA_Component_FryingPan';
 const MAGNETIC_REMOVER_ICON_URL =
   'https://raw.communitydragon.org/latest/game/assets/maps/particles/tft/item_icons/consumables/tft_item_consumable_itemremover.png';
+const TRAIT_ITEM_ICONS = 'https://cdn.lolchess.gg/upload/images/items/';
 const CONSUMABLE_DEFS: Array<{ id: ItemId; name: string; desc: string; color: string; iconEnv?: string }> = [
-  { id: BIAS_SELECTOR_IDS[0], name: '최애 선택 #1', desc: 'HEARTSTEEL 챔피언에게 사용하면 최애로 정하고 스킬을 강화합니다.', color: '#ff5f87' },
-  { id: BIAS_SELECTOR_IDS[1], name: '최애 선택 #2', desc: '다른 HEARTSTEEL 챔피언에게 사용하면 두 번째 최애로 정하고 스킬을 강화합니다.', color: '#ff9ab4' },
-  { id: 'DA_Consumable_FearlessCharm', name: '용감한 부적', desc: 'Ionic Spark 챔피언에게 사용해 공격력을 15% 부여합니다.', color: '#ff8a4a' },
-  { id: 'DA_Consumable_PassionCharm', name: '열정의 부적', desc: 'Ionic Spark 챔피언에게 사용해 주문력을 15% 부여합니다.', color: '#b98bff' },
-  { id: 'DA_Consumable_EnergeticCharm', name: '활기찬 부적', desc: 'Ionic Spark 챔피언에게 사용해 공격 속도를 12% 부여합니다.', color: '#ffd34a' },
-  { id: 'DA_Consumable_JoyousCharm', name: '기쁨의 부적', desc: 'Ionic Spark 챔피언에게 사용해 최대 체력을 15% 부여합니다.', color: '#7be08a' },
+  { id: 'DA_Heartsteel19_Selector1', name: '최애 선택기 #1', desc: 'HEARTSTEEL 챔피언에게 사용하면 해당 챔피언이 최애가 되고 스킬이 강화됩니다.', color: '#ff5f87', iconEnv: `${TRAIT_ITEM_ICONS}Heartsteel19Selector1_1795599399-T_Heartsteel19_Selector1.jpg` },
+  { id: 'DA_Heartsteel19_Selector2', name: '최애 선택기 #2', desc: '다른 HEARTSTEEL 멤버에게 사용해 스킬을 강화하세요.', color: '#ff9ab4', iconEnv: `${TRAIT_ITEM_ICONS}Heartsteel19Selector2_1795599407-T_Heartsteel19_Selector2.jpg` },
+  { id: 'DA_IonicSpark19_SmallADConsumable', name: '대담한 주술', desc: 'Ionic Spark 챔피언에게 사용하면 공격력을 15% 부여합니다.', color: '#ff8a4a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallADConsumable_1794996053-T_IonicSpark19_Critem_Large.jpg` },
+  { id: 'DA_IonicSpark19_SmallAPConsumable', name: '열정의 주술', desc: 'Ionic Spark 챔피언에게 사용하면 주문력을 15% 부여합니다.', color: '#b98bff', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallAPConsumable_1794996312-T_IonicSpark19_APItem_Large.jpg` },
+  { id: 'DA_IonicSpark19_SmallASConsumable', name: '활기찬 주술', desc: 'Ionic Spark 챔피언에게 사용하면 공격 속도를 12% 부여합니다.', color: '#ffd34a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallASConsumable_1794996039-T_IonicSpark19_ASItem_Large.jpg` },
+  { id: 'DA_IonicSpark19_SmallCritConsumable', name: '행운의 주술', desc: 'Ionic Spark 챔피언에게 사용하면 치명타 확률을 10% 부여합니다.', color: '#ff7a7a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallCritConsumable_1794996266-T_IonicSpark19_Critem_Large.jpg` },
+  { id: 'DA_IonicSpark19_SmallHPConsumable', name: '환희의 주술', desc: 'Ionic Spark 챔피언에게 사용하면 최대 체력을 15% 부여합니다.', color: '#7be08a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19SmallHPConsumable_1794996171-T_IonicSpark19_HPItemIcon_Large.jpg` },
+  { id: 'DA_IonicSpark19_LargeAPConsumable', name: '대규모 마법 믹스', desc: 'Ionic Spark 챔피언에게 사용하면 주문력을 50% 부여합니다.', color: '#b98bff', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeAPConsumable_1794996208-T_IonicSpark19_APItem_Large.jpg` },
+  { id: 'DA_IonicSpark19_LargeASConsumable', name: '대형 상어 칩', desc: 'Ionic Spark 챔피언에게 사용하면 공격 속도를 50% 부여합니다.', color: '#ffd34a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeASConsumable_1794996247-T_IonicSpark19_ASItem_Large.jpg` },
+  { id: 'DA_IonicSpark19_LargeCritConsumable', name: '대형 냥돌돌 가방', desc: 'Ionic Spark 챔피언에게 사용하면 치명타 확률을 50% 부여합니다.', color: '#ff7a7a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeCritConsumable_1794996218-T_IonicSpark19_Critem_Large.jpg` },
+  { id: 'DA_IonicSpark19_LargeHPConsumable', name: '크게 채 썬 셀러리', desc: 'Ionic Spark 챔피언에게 사용하면 최대 체력을 50% 부여합니다.', color: '#7be08a', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LargeHPConsumable_1794996235-T_IonicSpark19_HPItemIcon_Large.jpg` },
+  { id: 'DA_IonicSpark19_LesserEncore', name: '작은 앙코르', desc: '3단계 이하 Ionic Spark 챔피언에게 사용하면 대기석에 동일한 1성 챔피언을 생성할 수 있습니다.', color: '#ff9ad8', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19LesserEncore_1794996460-T_IonicSpark19_LesserEncore.jpg` },
+  { id: 'DA_IonicSpark19_GreaterEncore', name: '앙코르', desc: 'Ionic Spark 챔피언에게 사용하면 대기석에 동일한 1성 챔피언을 생성할 수 있습니다.', color: '#ff9ad8', iconEnv: `${TRAIT_ITEM_ICONS}IonicSpark19GreaterEncore_1794996025-T_IonicSpark19_GreaterEncore.jpg` },
   {
     id: MAGNETIC_REMOVER_ID,
     name: '자석 제거기',
@@ -1169,6 +1193,22 @@ for (const def of CONSUMABLE_DEFS) {
     isConsumable: true,
   };
 }
+ITEMS[BEAST_SCROLL_ID] = {
+  id: BEAST_SCROLL_ID,
+  name: '야수의 두루마리',
+  shortStat: '공격력 +20% · 주문력 +20% · 모든 피해 흡혈 +15% · 마나 재생 +3',
+  desc: '즉시 플레이어 체력의 20%에 해당하는 경험치를 얻습니다. 모든 노래를 삼키는 야수가 게임이 끝날 때까지 전장에 그림자를 드리웁니다. 플레이어 대상 전투에서 2번 연속 패배하면 야수가 당신을 집어삼킵니다! 플레이어 대상 전투에서 승리하면 4의 경험치를 얻습니다. 10레벨에서는 200의 경험치를 얻습니다. 999의 경험치를 획득해 11레벨을 달성하면 야수를 계몽하고 천상의 힘을 얻습니다. 고풍 챔피언만 장착할 수 있습니다.',
+  iconUrl: proxiedImgUrl(`${TRAIT_ITEM_ICONS}Heavenscale19DangerousItem_1794996450-T_Guofeng19_BeastScroll_ItemIcon.jpg`),
+  color: '#c2453a', isComponent: false, isUnique: true, adPct: 0.2, apPct: 0.2, lifesteal: 0.15, manaRegen: 3,
+};
+ITEMS[PRAYER_SCROLL_ID] = {
+  id: PRAYER_SCROLL_ID,
+  name: '천상의 기도 두루마리',
+  shortStat: '매 라운드 무작위 추천 아이템 1개 장착',
+  desc: '매 라운드: 무작위 추천 아이템 1개 장착. 고풍 챔피언만 장착할 수 있습니다.',
+  iconUrl: proxiedImgUrl(`${TRAIT_ITEM_ICONS}Heavenscale19HeavenlyPrayer_1794996434-T_Guofeng19_HeavenlyScroll_ItemIcon.jpg`),
+  color: '#9de09a', isComponent: false, isUnique: true,
+};
 export const CONSUMABLE_ITEM_IDS: ItemId[] = [
   ...CONSUMABLE_DEFS.map((d) => d.id),
   ...EXTRA_ITEMS.filter((d) => d.kind === 'consumable' || d.kind === 'scissor').map((d) => d.apiName),

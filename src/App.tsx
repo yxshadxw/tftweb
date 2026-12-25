@@ -12,6 +12,7 @@ import {
 } from './components/Overlays';
 import { TitleOverlay } from './components/TitleLobby';
 import { ShopDock } from './components/ShopDock';
+import { TeamPlanner } from './components/TeamPlanner';
 import { PenguCustomizer } from './components/PenguCustomizer';
 import {
   loadPenguCustomization,
@@ -47,6 +48,7 @@ export default function App() {
   const mpClientRef = useRef<MultiplayerClient | null>(null);
 
   const [hud, setHud] = useState<GameHudSnapshot | null>(null);
+  const [plannerOpen, setPlannerOpen] = useState(false);
   const [dragSell, setDragSell] = useState<{ name: string; sellValue: number; over: boolean } | null>(null);
   const [session, setSession] = useState<AccountSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -258,6 +260,9 @@ export default function App() {
       }
 
       const k = e.key.toLowerCase();
+      // Escape closes an open window before it reaches the options.
+      const close = k === 'escape' ? document.querySelector<HTMLButtonElement>('.planner > header button[aria-label$="닫기"]') : null;
+      if (close) return close.click();
       if (k === 'p' || k === 'escape') {
         e.preventDefault();
         engine.togglePause();
@@ -306,7 +311,7 @@ export default function App() {
   useEffect(() => {
     if (!hud || !sceneRef.current) return;
     const selfPlayer = hud.players.find((p) => p.isHuman);
-    sceneRef.current.setTacticianLabel(hud.playerName, selfPlayer?.hp ?? 100);
+    sceneRef.current.setTacticianLabel(hud.playerName, selfPlayer?.hp ?? 100, hud.level);
     sceneRef.current.setInterestGold(hud.gold);
   }, [hud]);
 
@@ -486,21 +491,17 @@ export default function App() {
             hud={hud}
             onFlipRecord={() => engine.flipRecord()}
             onBlingOffer={(cashOut) => engine.answerBlingOffer(cashOut)}
-            onToggleMute={() => engine.toggleMute()}
+            onOpenPlanner={() => setPlannerOpen(true)}
             onPause={() => engine.togglePause()}
             onSelectItem={(idx) => engine.selectItem(idx)}
             onEquipOnSelected={() => {
               if (hud.selectedUnitUid) engine.equipSelectedItemOnUnit(hud.selectedUnitUid);
-            }}
-            onUnequipSelectedItem={(itemIndex) => {
-              if (hud.selectedUnitUid) engine.unequipItemFromUnit(hud.selectedUnitUid, itemIndex);
             }}
             onDragEquipItem={(itemIndex, targetUid) => engine.equipItemIndexOnUnit(itemIndex, targetUid)}
             getUnitAtScreenPoint={(x, y) => sceneRef.current?.getUnitAtScreenPoint(x, y) ?? null}
             onItemDragHover={(uid) => sceneRef.current?.setItemDragHover(uid)}
             onScoutPlayer={(id) => engine.scoutPlayer(id)}
             onSellSelected={() => engine.sellSelectedUnit()}
-            onToggleSelectedLocation={() => engine.toggleSelectedUnitLocation()}
             onCloseSelected={() => engine.selectUnit(null)}
           />
 
@@ -538,14 +539,17 @@ export default function App() {
             />
           )}
 
-          <ShopDock
+          {plannerOpen && <TeamPlanner hud={hud} onClose={() => setPlannerOpen(false)} />}
+
+          {hud.phase !== 'augment' && hud.phase !== 'carousel' && !hud.anvilChoice && !hud.record?.offer && <ShopDock
+            onOpenPlanner={() => setPlannerOpen(true)}
             hud={hud}
             dragSell={dragSell}
             onBuyXp={() => engine.buyXp()}
             onReroll={() => engine.rerollShop()}
             onBuySlot={(idx) => engine.buyShopSlot(idx)}
             onToggleLock={() => engine.toggleShopLock()}
-          />
+          />}
         </>
       )}
 

@@ -358,6 +358,8 @@ export interface AugmentQuestHud {
   goal: number;
   unit: string;
   done: boolean;
+  /** Goals followed side by side (HEARTSTEEL). */
+  parts?: Array<{ label: string; now: number; goal: number }>;
 }
 
 export interface ChampionDamageEntry {
@@ -371,6 +373,9 @@ export interface ChampionDamageEntry {
   magic: number;
   trueDamage: number;
   taken: number;
+  /** Health and shields this champion gave out. */
+  healed: number;
+  team: 'player' | 'enemy';
 }
 
 export interface RoundResultSummary {
@@ -409,8 +414,10 @@ export interface StandingEntry {
 }
 
 export interface GameHudSnapshot {
-  /** The player's damage dealers, live during combat (empty otherwise). */
+  /** Both teams' numbers of the running fight, or of the last one until the next begins. */
   liveDamage: ChampionDamageEntry[];
+  /** Who that fight was against and how it ended (null while it runs). */
+  lastFight: { opponent: string; opponentHp: number; won: boolean | null } | null;
   screen: AppScreen;
   phase: RoundPhase;
   playerName: string;
@@ -435,6 +442,8 @@ export interface GameHudSnapshot {
   level: number;
   xp: number;
   xpNeeded: number;
+  /** 10, or 11 with the beast scroll. */
+  levelCap: number;
   boardCount: number;
   boardCap: number;
   benchCount: number;
@@ -476,7 +485,8 @@ export interface GameHudSnapshot {
     spellName: string;
     spellDesc: string;
     spellIconUrl?: string;
-    spellPreview: string[];
+    /** A chosen Heartsteel Bias: its upgraded skill text is lit. */
+    biased: boolean;
     dynamicStacks: Array<{ label: string; value: string }>;
     lifesteal: number;
     durability: number;
@@ -510,7 +520,7 @@ export interface GameHudSnapshot {
   scoutingId: string | null;
   scoutingName: string | null;
   lootOrbCount: number;
-  roundBanner: { text: string; sub?: string; tone: 'gold' | 'teal' | 'crimson' } | null;
+  roundBanner: { text: string; sub?: string; tone: 'gold' | 'teal' | 'crimson'; champId?: string } | null;
   cameraLabel: string;
   muted: boolean;
   highQuality: boolean;

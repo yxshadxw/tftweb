@@ -240,14 +240,14 @@ export function rollShop(
   return out;
 }
 
-export function applyXpGain(level: number, xp: number, gain: number, discount = 0): { level: number; xp: number } {
-  let lv = Math.max(1, Math.min(10, level));
+export function applyXpGain(level: number, xp: number, gain: number, discount = 0, cap = 10): { level: number; xp: number } {
+  let lv = Math.max(1, Math.min(cap, level));
   let cur = xp + gain;
-  while (lv < 10 && cur >= Math.max(1, XP_TO_NEXT[lv] - discount)) {
+  while (lv < cap && cur >= Math.max(1, XP_TO_NEXT[lv] - discount)) {
     cur -= Math.max(1, XP_TO_NEXT[lv] - discount);
     lv += 1;
   }
-  if (lv === 10) cur = 0;
+  if (lv >= cap) cur = 0;
   return { level: lv, xp: cur };
 }
 

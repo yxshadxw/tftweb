@@ -5,7 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { CHAMPIONS, DEFAULT_CHAMPION_ID, ITEMS } from './data';
+import { CHAMPIONS, DEFAULT_CHAMPION_ID, INSTRUMENT_IDS, ITEMS } from './data';
 import { audio } from './audio';
 import {
   BENCH_SIZE,
@@ -367,6 +367,7 @@ export class TftArenaScene {
   private tacticianPhase = 0;
   private tacticianDomBar: HTMLDivElement;
   private tacticianNameEl: HTMLDivElement;
+  private tacticianLevelEl: HTMLElement;
   private tacticianHpFill: HTMLDivElement;
   private tacticianName = '전략가';
   private tacticianHp = 100;
@@ -603,28 +604,20 @@ export class TftArenaScene {
     tBar.style.pointerEvents = 'none';
     tBar.style.display = 'none';
     tBar.style.textAlign = 'center';
+    tBar.className = 'tact-plate';
     const tName = document.createElement('div');
+    tName.className = 'tact-name';
     tName.textContent = this.tacticianName;
-    tName.style.fontSize = '10px';
-    tName.style.fontWeight = '700';
-    tName.style.color = '#f7f1e3';
-    tName.style.textShadow = '0 1px 3px rgba(0,0,0,0.92)';
-    tName.style.marginBottom = '2px';
-    tName.style.whiteSpace = 'nowrap';
-    const tTrack = document.createElement('div');
-    tTrack.style.width = '52px';
-    tTrack.style.height = '5px';
-    tTrack.style.background = 'rgba(5, 10, 16, 0.88)';
-    tTrack.style.border = '1px solid rgba(255,255,255,0.28)';
-    tTrack.style.overflow = 'hidden';
+    const tRow = document.createElement('div');
+    tRow.className = 'tact-row';
+    const tLevel = document.createElement('b');
+    const tTrack = document.createElement('i');
     const tFill = document.createElement('div');
-    tFill.style.width = '100%';
-    tFill.style.height = '100%';
-    tFill.style.background = '#20d192';
     tTrack.appendChild(tFill);
-    tBar.appendChild(tName);
-    tBar.appendChild(tTrack);
+    tRow.append(tLevel, tTrack);
+    tBar.append(tName, tRow);
     this.hudOverlayEl.appendChild(tBar);
+    this.tacticianLevelEl = tLevel;
     this.tacticianDomBar = tBar;
     this.tacticianNameEl = tName;
     this.tacticianHpFill = tFill;
@@ -1413,7 +1406,8 @@ export class TftArenaScene {
     });
   }
 
-  public setTacticianLabel(name: string, hp: number): void {
+  public setTacticianLabel(name: string, hp: number, level: number): void {
+    this.tacticianLevelEl.textContent = String(level);
     this.tacticianName = name.trim() || '전략가';
     this.tacticianHp = Math.max(0, Math.min(100, hp));
     this.tacticianNameEl.textContent = this.tacticianName;
@@ -1722,7 +1716,7 @@ export class TftArenaScene {
 
       const def = CHAMPIONS[u.champId] ?? CHAMPIONS[DEFAULT_CHAMPION_ID];
       const rig = buildChampionRig(u.champId, u.star, team, this.textures.contactShadow);
-      if (u.champId === 'prop_guitar' || u.champId === 'prop_maracas') {
+      if (INSTRUMENT_IDS.includes(u.champId)) {
         rig.body.visible = false;
         rig.root.add(buildInstrument(u.champId));
       }
@@ -2973,7 +2967,7 @@ export class TftArenaScene {
   }
 
   private isPointInSellZone(clientX: number, clientY: number): boolean {
-    const dock = document.querySelector('[data-testid="shop-dock"] .shop-dock-shell');
+    const dock = document.querySelector('[data-testid="shop-dock"] .shop-main');
     if (dock) {
       const r = dock.getBoundingClientRect();
       return clientX >= r.left - 16 && clientX <= r.right + 16 && clientY >= r.top - 12 && clientY <= r.bottom + 16;

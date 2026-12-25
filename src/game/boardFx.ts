@@ -16,6 +16,10 @@ export interface BoardStage {
   mosh: { x: number; z: number } | null;
   /** Prismatic True Damage, side B: the whole floor is covered in coins. */
   gold: boolean;
+  /** Gu Feng's beast hangs over the board and its shadow drifts across the floor. */
+  beast: boolean;
+  /** Hexes under K/DA Akali's paint. */
+  paint: HexCoord[];
   /** K/DA's big songs frame the whole board in violet light. */
   kda: boolean;
 }
@@ -60,7 +64,7 @@ const starPath = (g: CanvasRenderingContext2D, x: number, y: number, r: number, 
   g.closePath();
 };
 
-/** Beach Pop's instruments, as tall as a champion: a wooden guitar on its end and a pair of maracas. */
+/** Beach Pop's instruments, as tall as a champion. */
 export function buildInstrument(kind: string): THREE.Group {
   const g = new THREE.Group();
   const mat = (color: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
@@ -71,7 +75,7 @@ export function buildInstrument(kind: string): THREE.Group {
     g.add(mesh);
     return mesh;
   };
-  if (kind === 'prop_guitar') {
+  if (kind === 'prop_ukulele') {
     const wood = mat('#d98a3c');
     const edge = mat('#7a3f1a');
     const black = mat('#2a1a14');
@@ -85,6 +89,35 @@ export function buildInstrument(kind: string): THREE.Group {
     add(new THREE.BoxGeometry(0.28, 0.4, 0.12), black, 0, 3.05, 0.1);
     for (const x of [-0.05, 0, 0.05]) add(new THREE.BoxGeometry(0.012, 2.3, 0.01), mat('#f4ead0'), x, 1.75, 0.18);
     g.rotation.set(-0.12, 0.35, 0.14);
+  } else if (kind === 'prop_bongo') {
+    for (const [x, r, h] of [[-0.42, 0.44, 1], [0.44, 0.36, 0.9]] as const) {
+      add(new THREE.CylinderGeometry(r, r * 0.78, h, 24), mat('#c8692c'), x, h / 2 + 0.05, 0);
+      add(new THREE.CylinderGeometry(r * 0.96, r * 0.96, 0.08, 24), mat('#f4e4c2'), x, h + 0.08, 0);
+      for (const y of [0.2, h - 0.04]) add(new THREE.TorusGeometry(r * (y < 0.5 ? 0.86 : 1.02), 0.045, 8, 28), mat('#ffd05c'), x, y + 0.05, 0).rotation.x = Math.PI / 2;
+    }
+    add(new THREE.BoxGeometry(0.3, 0.3, 0.3), mat('#7a3f1a'), 0.02, 0.6, 0);
+  } else if (kind === 'prop_panflute') {
+    for (let i = 0; i < 7; i++) {
+      const h = 2 - i * 0.2;
+      add(new THREE.CylinderGeometry(0.13, 0.13, h, 14), mat(i % 2 ? '#e0b45a' : '#cf9a40'), i * 0.26 - 0.78, 2.1 - h / 2, 0);
+    }
+    for (const y of [1.75, 1.45]) add(new THREE.BoxGeometry(1.85 - (1.75 - y), 0.12, 0.34), mat('#2fa59b'), (y - 1.75) / 2, y, 0);
+    g.rotation.set(-0.1, 0.3, 0);
+  } else if (kind === 'prop_rainstick') {
+    add(new THREE.CylinderGeometry(0.2, 0.2, 2.5, 20), mat('#c98a4a'), 0, 1.25, 0);
+    ['#e8583a', '#ffd05c', '#2fb5a8', '#ffd05c', '#e8583a'].forEach((color, i) => add(new THREE.CylinderGeometry(0.225, 0.225, 0.16, 20), mat(color), 0, 0.3 + i * 0.47, 0));
+    for (const y of [0.05, 2.5]) add(new THREE.SphereGeometry(0.23, 18, 12), mat('#7a3f1a'), 0, y, 0);
+    g.rotation.z = -0.32;
+  } else if (kind === 'prop_steeldrum') {
+    const steel = new THREE.MeshStandardMaterial({ color: '#cfd8de', metalness: 0.75, roughness: 0.28 });
+    add(new THREE.CylinderGeometry(0.72, 0.66, 0.62, 32, 1, true), mat('#1f8fc0'), 0, 1.05, 0);
+    add(new THREE.CylinderGeometry(0.7, 0.7, 0.06, 32), steel, 0, 1.26, 0);
+    add(new THREE.TorusGeometry(0.73, 0.05, 8, 36), steel, 0, 1.37, 0).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 7; i++) {
+      const at = i ? 0.42 : 0;
+      add(new THREE.SphereGeometry(0.13, 14, 10), steel, Math.cos(i) * at, 1.25, Math.sin(i) * at).scale.y = 0.4;
+    }
+    for (const a of [0.5, 2.6, 4.7]) add(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 8), steel, Math.cos(a) * 0.62, 0.52, Math.sin(a) * 0.62);
   } else {
     for (const [x, lean, color] of [[-0.42, 0.22, '#e8583a'], [0.42, -0.22, '#2fb5a8']] as const) {
       const one = new THREE.Group();
@@ -126,9 +159,10 @@ export class BoardFx {
   private readonly beach = new THREE.Group();
   private readonly beachMat: THREE.MeshBasicMaterial;
   private readonly beachFill: THREE.MeshBasicMaterial;
+  private readonly paintMat: THREE.MeshBasicMaterial;
   private readonly beachRing: THREE.BufferGeometry;
   private readonly beachDisc: THREE.BufferGeometry;
-  private beachKey = '';
+  private beachKey = '|';
 
   private readonly sparkMat: THREE.MeshBasicMaterial;
   private readonly sparks: Array<{ group: THREE.Group; fans: StageProp[] }> = [];
@@ -137,6 +171,7 @@ export class BoardFx {
   private readonly moshRings: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
   private readonly moshers: StageProp[] = [];
   private readonly coins: THREE.InstancedMesh;
+  private readonly beast: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly truck = new THREE.Group();
   private truckAge = -1;
 
@@ -206,6 +241,7 @@ export class BoardFx {
     // Beach Pop: bright cyan hexes around each instrument.
     this.beachMat = this.keep(new THREE.MeshBasicMaterial({ color: '#7fe8ff', transparent: true, opacity: 0.9, depthWrite: false }));
     this.beachFill = this.keep(new THREE.MeshBasicMaterial({ color: '#1fb4ff', transparent: true, opacity: 0.3, depthWrite: false }));
+    this.paintMat = this.keep(new THREE.MeshBasicMaterial({ color: '#f0268f', transparent: true, opacity: 0.42, depthWrite: false }));
     const turn = <T extends THREE.BufferGeometry>(g: T): T => {
       flat(g).rotateY(Math.PI / 6);
       return this.keep(g);
@@ -322,6 +358,38 @@ export class BoardFx {
     this.coins.visible = false;
     this.root.add(this.coins);
 
+    // The beast: a long winged shadow.
+    const beastMap = this.keep(canvas(512, 256, (g) => {
+      g.shadowColor = 'rgba(12,4,30,0.9)';
+      g.shadowBlur = 18;
+      g.fillStyle = g.strokeStyle = 'rgba(12,4,30,0.9)';
+      g.lineCap = 'round';
+      for (let i = 0; i < 60; i++) {
+        const t = i / 59;
+        g.lineWidth = 6 + Math.sin(Math.min(1, t * 1.25) * Math.PI) * 40;
+        g.beginPath();
+        g.moveTo(40 + t * 380, 128 + Math.sin(t * 7) * 34);
+        g.lineTo(42 + t * 380, 128 + Math.sin(t * 7 + 0.1) * 34);
+        g.stroke();
+      }
+      const y = 128 + Math.sin(7) * 34;
+      g.beginPath();
+      g.moveTo(405, y - 26); g.lineTo(492, y - 6); g.lineTo(462, y + 4); g.lineTo(490, y + 16); g.lineTo(405, y + 28);
+      g.fill();
+      for (const side of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(300, 128); g.lineTo(238, 128 + side * 118); g.lineTo(222, 128 + side * 70); g.lineTo(180, 128 + side * 96); g.lineTo(190, 128 + side * 48); g.lineTo(150, 128 + side * 58); g.lineTo(200, 128);
+        g.fill();
+      }
+    }));
+    this.beast = new THREE.Mesh(
+      this.keep(flat(new THREE.PlaneGeometry(9, 4.5))),
+      this.keep(new THREE.MeshBasicMaterial({ map: beastMap, transparent: true, depthWrite: false, opacity: 0.42 })),
+    );
+    this.beast.position.y = 0.12;
+    this.beast.visible = false;
+    this.root.add(this.beast);
+
     // HEARTSTEEL's open truck, navy with gold trim.
     const navy = this.keep(new THREE.MeshStandardMaterial({ color: '#1d2a5c', metalness: 0.45, roughness: 0.4 }));
     const gold = this.keep(new THREE.MeshStandardMaterial({ color: '#f0b440', metalness: 0.7, roughness: 0.3, emissive: '#6a4000', emissiveIntensity: 0.5 }));
@@ -420,7 +488,7 @@ export class BoardFx {
       }
     }
 
-    const beachKey = s.beach.map((h) => `${h.col},${h.row}`).join(' ');
+    const beachKey = [s.beach, s.paint].map((list) => list.map((h) => `${h.col},${h.row}`).join(' ')).join('|');
     if (beachKey !== this.beachKey) {
       this.beachKey = beachKey;
       this.beach.clear();
@@ -431,6 +499,12 @@ export class BoardFx {
           m.position.set(p.x, y, p.z);
           this.beach.add(m);
         }
+      }
+      for (const h of s.paint) {
+        const p = hexToWorld(h.col, h.row);
+        const m = new THREE.Mesh(this.beachDisc, this.paintMat);
+        m.position.set(p.x, 0.074, p.z);
+        this.beach.add(m);
       }
     }
 
@@ -466,6 +540,7 @@ export class BoardFx {
       }
     }
     this.coins.visible = s.gold;
+    this.beast.visible = s.beast;
 
     if (s.kda && this.frameAge < 0) this.frameAge = 0;
     else if (!s.kda) this.frameAge = -1;
@@ -514,6 +589,14 @@ export class BoardFx {
       this.portalSwirl.rotation.y = this.portalAge * 3;
       if (left <= 0) this.portalAge = -1;
     } else this.portal.visible = false;
+
+    if (this.beast.visible) {
+      const a = this.time * 0.32;
+      this.beast.position.x = Math.cos(a) * 3.6;
+      this.beast.position.z = Math.sin(a) * 3.2;
+      this.beast.rotation.y = -a - Math.PI / 2;
+      this.beast.scale.z = 0.92 + Math.sin(this.time * 2.2) * 0.12;
+    }
 
     this.beachMat.opacity = 0.78 + Math.sin(this.time * 2.4) * 0.16;
     this.sparkMat.opacity = 0.86 + Math.sin(this.time * 4) * 0.12;

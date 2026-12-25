@@ -5676,9 +5676,12 @@ export class TftGameEngine {
           .filter((a) => a.alive && a.team !== attacker.team)
           .sort((a, b) => worldDistance(target.x, target.z, a.x, a.z) - worldDistance(target.x, target.z, b.x, b.z))
           .slice(0, 6);
+        // The chain runs from enemy to enemy.
+        let link: { x: number; z: number } = attacker;
         for (const f of targetsBolt) {
           this.applyDamage(attacker, f, boltDmg, 'magic', {});
-          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_statikk', fromX: attacker.x, fromZ: attacker.z, toX: f.x, toZ: f.z, color: '#7fd7ff', text: `${Math.round(boltDmg)}` });
+          this.bridge?.onVfx({ kind: 'spell', champId: 'fx_statikk', fromX: link.x, fromZ: link.z, toX: f.x, toZ: f.z, color: '#ffd23a', text: `${Math.round(boltDmg)}` });
+          link = { x: f.x, z: f.z };
         }
       }
     }
@@ -7024,10 +7027,13 @@ export class TftGameEngine {
         const kdx = target.x - caster.x;
         const kdz = target.z - caster.z;
         const klen = Math.hypot(kdx, kdz) || 1;
+        this.addShield(caster, caster, [600, 700, 850][starIdx] * (caster.ap / 100), '', 4);
         fx(target, '#ffb347', { part: 'dash' });
         caster.x = Math.max(-6.4, Math.min(6.4, target.x - (kdx / klen) * 0.9));
         caster.z = Math.max(-6.2, Math.min(6.2, target.z - (kdz / klen) * 0.9));
         this.applyStun(caster, target, 1.25);
+        // Everyone he lands next to turns on him.
+        for (const f of enemiesNear(caster, 2.4)) this.lockedTargetUid.set(f.uid, caster.uid);
         const kSlam = Math.max(1, Math.round([150, 225, 360][starIdx] * scale));
         seq(1, 0, () => {
           const kt = focusTarget();

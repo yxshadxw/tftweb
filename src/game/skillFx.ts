@@ -2461,7 +2461,13 @@ export const LOOKS: Record<string, Look> = {
   },
   fx_beatline: (f, c) => { f.band(c.from, face(c), 1.5, 5.5, 0.4); f.impact(c.to, '#ffb347', 1.2); f.rise(c.to, '#ffd98a', 'note', 3, 0.8); },
   fx_mount: (f, c) => { f.pillar(c.to, '#ffcf6a', 1.1, 5, 0.7); f.brush(c.to, '#ffb347', 1.9, 0.6, 1.2, 0.3); f.dust(c.to, '#cfc4b4', 6, 1.4); },
-  fx_statikk: (f, c) => { f.lightning(c.from, c.to, '#5fc8ff', 0.26); f.impact(c.to, '#dff6ff', 0.6); },
+  fx_statikk: (f, c) => {
+    // Footage: a golden band snaps from enemy to enemy and a four-pointed star flashes on each.
+    f.beam(c.from, c.to, '#ffc21a', 0.26, 0.2, undefined, undefined, '#fff2b0');
+    f.lightning(c.from, c.to, '#ffb01e', 0.3);
+    f.burst(c.to, '#ffe25a', 1.7, 0.26);
+    f.glow(c.to, '#ffd84a', 1.1, 0.22);
+  },
   fx_ionic: (f, c) => { f.lightning({ x: c.to.x, z: c.to.z - 0.3 }, c.to, '#7a9aff', 0.25); f.beam(c.from, c.to, '#6fb8ff', 0.12, 0.2); f.burst(c.to, '#8fd0ff', 1.1); },
   fx_electro: (f, c) => { for (let i = 0; i < 7; i++) f.lightning(c.to, around(c.to, 2.6, i * 0.9), i % 2 ? '#7fe0ff' : '#ffffff', 0.28); f.ring(c.to, '#7fd7ff', 2.8, 0.35); },
   fx_luden: (f, c) => f.streak(c.from, c.to, '#4f8aff', { headColor: '#dfeaff', size: 0.5, width: 0.25, time: 0.22, tail: 0.6, lift: 0.7, land: () => f.burst(c.to, '#6fa0ff', 1.3) }),

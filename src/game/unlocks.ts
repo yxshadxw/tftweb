@@ -53,6 +53,8 @@ export const emptyUnlockStats = (): UnlockStats => ({
 interface UnlockDef {
   champId: string;
   condition: string;
+  /** The level the live quest also asks for. */
+  level?: number;
   /** [current, goal]; the champion unlocks once current >= goal. */
   progress: (ctx: UnlockContext) => [number, number];
 }
@@ -85,17 +87,17 @@ export const UNLOCKS: UnlockDef[] = [
   { champId: 'DA_Tibbers19', condition: '아이템을 장착한 2성 애니', progress: (c) => starredWithItem(c, 'DA_Annie19') },
   {
     champId: 'DA_Alistar19',
-    condition: '원거리 챔피언에게 쇠사슬 조끼',
-    progress: (c) => flag(c.units.some((u) => (CHAMPIONS[u.champId]?.range ?? 1) >= 2 && u.items.includes('DA_Component_ChainVest'))),
+    condition: '마법사·원거리 딜러에게 쇠사슬 조끼 · 7레벨', level: 7,
+    progress: (c) => flag(c.units.some((u) => ['caster', 'carry'].includes(CHAMPIONS[u.champId]?.role ?? '') && u.items.includes('DA_Component_ChainVest'))),
   },
-  { champId: 'DA_Alune19', condition: 'HEARTSTEEL·신동 챔피언 4종 출전', progress: (c) => [uniqueOnBoard(c, ['HEARTSTEEL', '신동']), 4] },
-  { champId: 'DA_Jinx19', condition: 'Ionic Spark·스타 제조기에게 아이템 3개', progress: (c) => [itemsOn(c, ['Ionic Spark', '스타 제조기']), 3] },
-  { champId: 'DA_Kayle19', condition: '펜타킬·신속타격대 챔피언 4종 출전', progress: (c) => [uniqueOnBoard(c, ['펜타킬', '신속타격대']), 4] },
+  { champId: 'DA_Alune19', condition: 'HEARTSTEEL·신동 챔피언 4종 출전 · 7레벨', level: 7, progress: (c) => [uniqueOnBoard(c, ['HEARTSTEEL', '신동']), 4] },
+  { champId: 'DA_Jinx19', condition: 'Ionic Spark·스타 제조기에게 아이템 3개 · 7레벨', level: 7, progress: (c) => [itemsOn(c, ['Ionic Spark', '스타 제조기']), 3] },
+  { champId: 'DA_Kayle19', condition: '펜타킬·신속타격대 챔피언 4종 출전 · 7레벨', level: 7, progress: (c) => [uniqueOnBoard(c, ['펜타킬', '신속타격대']), 4] },
   { champId: 'DA_Thresh19', condition: '적이 클래식에게 매료된 시간 275초', progress: (c) => [Math.floor(c.stats.captivatedSeconds), 275] },
-  { champId: 'DA_Vayne19', condition: '락·재주꾼 별 레벨 합 5', progress: (c) => [starsOnBoard(c, ['락', '재주꾼']), 5] },
+  { champId: 'DA_Vayne19', condition: '락·재주꾼 별 레벨 합 5 · 7레벨', level: 7, progress: (c) => [starsOnBoard(c, ['락', '재주꾼']), 5] },
   { champId: 'DA_Wukong19', condition: '자야 출전 중 아군 피해량 25,000', progress: (c) => [Math.round(c.stats.xayahAllyDamage), 25000] },
-  { champId: 'DA_Yasuo19', condition: 'True Damage·학살자 별 레벨 합 6', progress: (c) => [starsOnBoard(c, ['True Damage', '학살자']), 6] },
-  { champId: 'DA_Zac19', condition: '비치 팝·전쟁기계 챔피언 5종 출전', progress: (c) => [uniqueOnBoard(c, ['비치 팝', '전쟁기계']), 5] },
+  { champId: 'DA_Yasuo19', condition: 'True Damage·학살자 별 레벨 합 6 · 7레벨', level: 7, progress: (c) => [starsOnBoard(c, ['True Damage', '학살자']), 6] },
+  { champId: 'DA_Zac19', condition: '비치 팝·전쟁기계 챔피언 5종 출전 · 7레벨', level: 7, progress: (c) => [uniqueOnBoard(c, ['비치 팝', '전쟁기계']), 5] },
   {
     champId: 'DA_AkaliKDA19',
     condition: 'K/DA 별 레벨 합 12 (True Damage 아칼리 미해금)',
@@ -115,10 +117,10 @@ export const UNLOCKS: UnlockDef[] = [
   { champId: 'DA_Janna19', condition: '자야 출전 중 이자 25G', progress: (c) => [c.stats.xayahInterest, 25] },
   { champId: 'DA_LeeSin19', condition: '자야 출전 중 플레이어 피해 40', progress: (c) => [c.stats.xayahPlayerDamage, 40] },
   { champId: 'DA_Mordekaiser19', condition: '펜타킬 별 레벨 합 9', progress: (c) => [starsOnBoard(c, ['펜타킬']), 9] },
-  { champId: 'DA_Pyke19', condition: '전투 종료 시 85G 이상', progress: (c) => [c.gold, 85] },
+  { champId: 'DA_Pyke19', condition: '전투 종료 시 85G 이상 · 7레벨', level: 7, progress: (c) => [c.gold, 85] },
   { champId: 'DA_Taliyah19', condition: '모든 비용의 챔피언이 비치 팝 칸에서 전투 시작', progress: (c) => flag(c.stats.beachEveryCost) },
   { champId: 'DA_Teemo19', condition: '하이퍼팝 열광 900', progress: (c) => [c.stats.hype, 900] },
-  { champId: 'DA_Vladimir19', condition: '전방 2열에 챔피언 1명만 두고 전투', progress: (c) => flag(c.stats.loneFrontline) },
+  { champId: 'DA_Vladimir19', condition: '전방 2열에 챔피언 1명만 두고 전투 · 8레벨', level: 8, progress: (c) => flag(c.stats.loneFrontline) },
   {
     champId: 'DA_BaronNashor19',
     condition: '말자하 악기 5개 + 피해량 60,000',
@@ -131,10 +133,10 @@ export const UNLOCKS: UnlockDef[] = [
   },
   {
     champId: 'DA_Smeech19',
-    condition: '고유 특성이 아닌 시너지 9개 활성',
+    condition: '고유 특성이 아닌 시너지 9개 활성 · 9레벨', level: 9,
     progress: (c) => [computeActiveTraits(board(c)).filter((t) => t.tier > 0 && (t.breakpoints[0] ?? 1) > 1).length, 9],
   },
-  { champId: 'DA_Sona19', condition: '콜라보 영감 20회', progress: (c) => [c.collabInspirations, 20] },
+  { champId: 'DA_Sona19', condition: '콜라보 영감 20회 · 10레벨', level: 10, progress: (c) => [c.collabInspirations, 20] },
 ];
 
 export const UNLOCKABLE_IDS: ReadonlySet<string> = new Set(UNLOCKS.map((u) => u.champId));

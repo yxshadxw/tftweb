@@ -494,6 +494,19 @@ const OWN_HEAL = new Set(
 );
 const OWN_SHIELD = new Set('Braum Galio Rell Taric Tibbers'.split(' ').map((n) => `DA_${n}19`));
 
+/** A fight between two opponents, played out so that it can be watched and so that it decides who loses health. */
+interface SideFight {
+  aId: string;
+  bId: string;
+  sim: TftGameEngine;
+}
+
+/** Bridge calls that draw the board on screen; while another board is watched the own one stays off it. */
+const BOARD_CALLS: ReadonlySet<string> = new Set([
+  'onSyncPlanning', 'onSyncBench', 'onSyncCombat', 'onVfx', 'onSwing', 'onCast', 'onCastInterrupted', 'onFlash',
+  'onBoardStage', 'onRemoveUnit', 'onRoundMissiles', 'onPortal', 'onTruck', 'onOpponentTactician', 'onSyncOrbs', 'onMergeSuck',
+]);
+
 /** Time to pick from an item choice, read off the live bar. */
 const ANVIL_SECONDS = 30;
 
@@ -566,6 +579,12 @@ export class TftGameEngine {
   private anvilOffer?: ItemId[];
   private anvilLeft = ANVIL_SECONDS;
   private scoutingId: string | null = null;
+  /** The bridge itself, for drawing a watched board. */
+  private stageBridge: EngineSceneBridge | null = null;
+  private sideFights: SideFight[] = [];
+  /** Set on the engines that play out other players' fights. */
+  private isSideFight = false;
+  private sideResult: { aWon: boolean; survivors: number } | null = null;
 
   private combatActors: SimCombatActor[] = [];
   private resolutionTimer = 0;
@@ -750,7 +769,15 @@ export class TftGameEngine {
   }
 
   public attachBridge(bridge: EngineSceneBridge): void {
-    this.bridge = bridge;
+    this.stageBridge = bridge;
+    // Everything the own board draws goes through here, so that watching another board can hold it back.
+    this.bridge = new Proxy(bridge, {
+      get: (target, key) => {
+        const call = Reflect.get(target, key) as unknown;
+        if (typeof call !== 'function') return call;
+        return (...args: unknown[]) => (this.watchingOther() && BOARD_CALLS.has(String(key)) ? undefined : call.apply(target, args));
+      },
+    });
     this.syncBodyState();
     this.pushSceneAll();
     this.emitHud(true);
@@ -1664,6 +1691,7 @@ export class TftGameEngine {
     for (const def of UNLOCKS) {
       const champ = CHAMPIONS[def.champId];
       if (!champ || this.unlockedSet19Champs.has(def.champId)) continue;
+      if (ctx.level < (def.level ?? 0)) continue;
       const [current, goal] = def.progress(ctx);
       if (current < goal) continue;
       this.unlockedSet19Champs.add(def.champId);
@@ -3938,18 +3966,110 @@ export class TftGameEngine {
   }
 
   public scoutPlayer(id: string | null): void {
-    this.scoutingId = id;
-    if (!id) {
-      this.pushScenePlanning();
-    } else {
-      const target = this.players.find((p) => p.id === id);
-      if (target) {
-        this.bridge?.onSyncPlanning(target.boardUnits, []);
-        this.bridge?.onBoardStage?.({ count: null, beach: [], spark: { player: false, enemy: false }, fansign: null, mosh: null, gold: false, beast: false, paint: [], kda: false });
-        this.showToast(`${target.name}의 전장을 정찰 중 (Space: 복귀)`);
+    const target = id ? this.players.find((p) => p.id === id && !p.isHuman) : undefined;
+    this.unwatchSideFights();
+    this.scoutingId = target?.id ?? null;
+    // Own loot stays on the own board.
+    this.stageBridge?.onSyncOrbs(this.watchingOther() ? [] : this.lootOrbs);
+    if (!this.watchingOther()) {
+      // Back home, or looking at the current opponent, who is on the own board.
+      if (this.isFighting()) {
+        this.pushScenePlanning();
+        this.bridge?.onSyncCombat(this.toCombatSnapshots());
+        this.pushBoardStage();
+      } else {
+        this.pushScenePlanning();
       }
+    } else if (target && !this.watchSideFight(target.id)) {
+      // No fight to show: their board as they have placed it.
+      this.stageBridge?.onSyncPlanning(target.boardUnits, []);
+      this.stageBridge?.onBoardStage?.({ count: null, beach: [], spark: { player: false, enemy: false }, fansign: null, mosh: null, gold: false, beast: false, paint: [], kda: false });
     }
+    if (target) this.showToast(`${target.name}의 전장을 정찰 중 (Space: 복귀)`);
     this.emitHud(true);
+  }
+
+  /** Looking at a board that is not the one the own fight is on. */
+  private watchingOther(): boolean {
+    return Boolean(this.scoutingId) && !(this.isFighting() && this.scoutingId === this.currentEnemyId);
+  }
+
+  private unwatchSideFights(): void {
+    for (const f of this.sideFights) f.sim.bridge = null;
+  }
+
+  /** Draws the fight `id` is in from here on. The one who fights from the top is turned round to stand at the bottom. */
+  private watchSideFight(id: string): boolean {
+    const stage = this.stageBridge;
+    const fight = this.isFighting() ? this.sideFights.find((f) => f.aId === id || f.bId === id) : undefined;
+    if (!stage || !fight) return false;
+    const turned = fight.bId === id;
+    const view = (units: CombatUnitSnapshot[]): CombatUnitSnapshot[] =>
+      turned ? units.map((u) => ({ ...u, x: -u.x, z: -u.z, facing: u.facing + Math.PI, team: u.team === 'player' ? 'enemy' : 'player' })) : units;
+    fight.sim.bridge = new Proxy(stage, {
+      get: (target, key) => {
+        if (key === 'onSyncCombat') return (units: CombatUnitSnapshot[]) => target.onSyncCombat(view(units));
+        if (key === 'onVfx') return (ev: CombatEventVfx) => target.onVfx(turned ? { ...ev, fromX: -ev.fromX, fromZ: -ev.fromZ, toX: -ev.toX, toZ: -ev.toZ } : ev);
+        if (key === 'onSwing' || key === 'onCast' || key === 'onCastInterrupted' || key === 'onFlash' || key === 'onRemoveUnit') {
+          const call = Reflect.get(target, key) as (...args: unknown[]) => void;
+          return (...args: unknown[]) => call.apply(target, args);
+        }
+        return () => undefined;
+      },
+    });
+    stage.onSyncPlanning([], []);
+    stage.onSyncCombat(view(fight.sim.toCombatSnapshots()));
+    return true;
+  }
+
+  /** Pairs the other players and starts their fights. Rooms keep the shared formula, so every client agrees. */
+  private startSideFights(): void {
+    this.sideFights = [];
+    if (this.isSideFight || this.mpRoomCode || this.isLiveRoom) return;
+    const pool = this.players.filter((p) => !p.isHuman && !p.eliminated && p.id !== this.currentEnemyId && p.boardUnits.length > 0);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    for (let i = 0; i + 1 < pool.length; i += 2) {
+      const [a, b] = [pool[i], pool[i + 1]];
+      const sim = new TftGameEngine(() => undefined);
+      sim.isSideFight = true;
+      sim.emitHud = () => undefined;
+      sim.screen = 'playing';
+      sim.phase = 'planning';
+      sim.scheduleIndex = this.scheduleIndex;
+      sim.encounter = this.encounter;
+      sim.matchSeed = this.matchSeed;
+      sim.augmentTiers = [...this.augmentTiers];
+      sim.augments = this.botAugments(a.id);
+      sim.level = a.level;
+      sim.playerHp = a.hp;
+      sim.players = this.players.map((p) => ({ ...p, isHuman: p.id === a.id, boardUnits: p.boardUnits.map((u) => ({ ...u, items: [...u.items] })) }));
+      sim.units = a.boardUnits.map((u) => ({
+        ...u, uid: `s_${a.id}_${u.uid}`, location: 'board', items: [...u.items],
+        col: 6 - Math.max(0, Math.min(6, u.col)), row: Math.max(4, Math.min(7, 7 - u.row)),
+      }));
+      sim.currentEnemyId = b.id;
+      sim.currentEnemyName = b.name;
+      sim.currentEnemyUnits = b.boardUnits.map((u) => ({ ...u, uid: `s_${b.id}_${u.uid}`, items: [...u.items] }));
+      audio.silently(() => sim.startCombat());
+      if ((sim.phase as RoundPhase) === 'combat') this.sideFights.push({ aId: a.id, bId: b.id, sim });
+    }
+    this.syncBodyState();
+  }
+
+  private tickSideFights(dt: number): void {
+    for (const f of this.sideFights) if (!f.sim.sideResult) audio.silently(() => f.sim.tick(dt));
+  }
+
+  /** How a side fight ends, playing whatever is left of it at once. */
+  private settleSideFight(fight: SideFight): { aWon: boolean; survivors: number } {
+    fight.sim.bridge = null;
+    audio.silently(() => {
+      for (let i = 0; !fight.sim.sideResult && i < 4000; i++) fight.sim.tick(0.05);
+    });
+    return fight.sim.sideResult ?? { aWon: false, survivors: 1 };
   }
 
   public startCombat(): void {
@@ -4143,6 +4263,8 @@ export class TftGameEngine {
     this.bridge?.onOpponentTactician?.(schedEntry.type === 'pvp');
     if (schedEntry.type === 'pvp' || schedEntry.label === '1-2') this.bridge?.onPortal?.(this.away);
     this.pushBoardStage();
+    if (schedEntry.type === 'pvp') this.startSideFights();
+    else this.sideFights = [];
     this.lastFight = {
       opponent: this.currentEnemyName,
       opponentHp: this.players.find((p) => p.id === this.currentEnemyId)?.hp ?? 0,
@@ -5110,6 +5232,7 @@ export class TftGameEngine {
 
   public tick(dt: number): void {
     if (this.screen === 'playing') this.matchClock += dt;
+    if (this.sideFights.length > 0 && this.isFighting()) this.tickSideFights(dt);
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) {
@@ -9274,6 +9397,12 @@ export class TftGameEngine {
   private finishCombat(playerWon: boolean, survivingEnemies: number): void {
     // Guard against duplicate resolution (e.g. timer + live-timeline both closing the fight).
     if (this.phase !== 'combat' || this.screen !== 'playing') return;
+    if (this.isSideFight) {
+      // Only the outcome is wanted from someone else's fight.
+      this.sideResult = { aWon: playerWon, survivors: playerWon ? this.combatActors.filter((a) => a.team === 'player' && a.alive).length : survivingEnemies };
+      this.phase = 'resolution';
+      return;
+    }
     const entry = ROUND_SCHEDULE[this.scheduleIndex];
     this.roundsPlayed += 1;
     // As in the live client, the removers come with the first fight.
@@ -9455,17 +9584,23 @@ export class TftGameEngine {
           (sum, u) => sum + (CHAMPIONS[u.champId]?.cost ?? 1) * (u.star === 1 ? 1 : u.star === 2 ? 2.2 : 4.5) + u.items.length * 1.5,
           0,
         );
-      for (let i = 0; i + 1 < pool.length; i += 2) {
-        const a = pool[i];
-        const b = pool[i + 1];
-        const aWins = botPower(a) + botRng() * 5 >= botPower(b) + botRng() * 5;
+      // Fights that were played out decide themselves; the rest go by board strength.
+      const played = this.sideFights
+        .map((f) => ({ f, a: pool.find((p) => p.id === f.aId), b: pool.find((p) => p.id === f.bId) }))
+        .filter((x): x is { f: SideFight; a: PlayerSummary; b: PlayerSummary } => Boolean(x.a && x.b));
+      const rest = pool.filter((p) => !played.some((x) => x.a === p || x.b === p));
+      const pairs: Array<{ a: PlayerSummary; b: PlayerSummary; result: { aWon: boolean; survivors: number } | null }> =
+        played.map((x) => ({ a: x.a, b: x.b, result: this.settleSideFight(x.f) }));
+      for (let i = 0; i + 1 < rest.length; i += 2) pairs.push({ a: rest[i], b: rest[i + 1], result: null });
+      for (const { a, b, result } of pairs) {
+        const aWins = result ? result.aWon : botPower(a) + botRng() * 5 >= botPower(b) + botRng() * 5;
         const winner = aWins ? a : b;
         const loser = aWins ? b : a;
         this.fightMarks[winner.id] = 'won';
         this.fightMarks[loser.id] = 'lost';
         winner.streak = winner.streak <= 0 ? 1 : winner.streak + 1;
         this.announceStreak(winner);
-        const surv = Math.max(1, Math.min(winner.level, 2 + Math.floor(botRng() * Math.min(5, curStage + 1))));
+        const surv = result ? Math.max(1, result.survivors) : Math.max(1, Math.min(winner.level, 2 + Math.floor(botRng() * Math.min(5, curStage + 1))));
         loser.hp = Math.max(0, loser.hp - calcRoundPlayerDamage(curStage, surv));
         loser.streak = loser.streak >= 0 ? -1 : loser.streak - 1;
         if (loser.hp <= 0) {
@@ -10832,6 +10967,11 @@ export class TftGameEngine {
   }
 
   private advanceToNextRound(_fromCarousel: boolean): void {
+    // A new round brings the view home.
+    if (this.scoutingId) this.stageBridge?.onSyncOrbs(this.lootOrbs);
+    this.unwatchSideFights();
+    this.sideFights = [];
+    this.scoutingId = null;
     // Orbs nobody has picked up stay where they are.
     this.lootOrbs = this.lootOrbs.filter((o) => !o.collected);
     // Flush merges that were deferred during combat (TFT merges only during planning).
@@ -10996,6 +11136,9 @@ export class TftGameEngine {
   }
 
   private triggerGameOver(victory: boolean): void {
+    this.unwatchSideFights();
+    this.sideFights = [];
+    this.scoutingId = null;
     const aliveHigher = this.players.filter(
       (p) => !p.isHuman && !p.eliminated && p.hp > this.playerHp,
     ).length;

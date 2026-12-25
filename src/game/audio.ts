@@ -9,8 +9,21 @@ class TftAudioEngine {
   private musicBar = 0;
   private musicBeat = 0;
 
+  private silenced = false;
+
+  /** Runs `work` without any of its sounds; the music goes on. */
+  public silently(work: () => void): void {
+    const before = this.silenced;
+    this.silenced = true;
+    try {
+      work();
+    } finally {
+      this.silenced = before;
+    }
+  }
+
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.silenced) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;

@@ -612,6 +612,12 @@ for (const [id, apiName, name, archetype, hp, ad, armor, mr, attackSpeed, range]
   CHAMPIONS[id] = { ...CHAMPIONS.pve_krug, id, apiName, name, title: '몬스터', archetype, hp, ad, armor, mr, attackSpeed, range, maxMana: 0, startMana: 0 };
 }
 
+/** Scuttle Party: every monster is a harmless crab with the health of whoever it stands in for. */
+for (const m of Object.values(CHAMPIONS).filter((d) => d.isPvE && d.id.startsWith('pve_'))) {
+  const giant = ['pve_dragon', 'pve_elder', 'pve_herald'].includes(m.id);
+  CHAMPIONS[`crab_${m.id}`] = { ...m, id: `crab_${m.id}`, apiName: giant ? 'sru_scuttle_giant' : 'sru_scuttle', name: '바위 게', title: '몬스터', archetype: giant ? 'golem' : 'minion', ad: 1, range: 1, maxMana: 0, startMana: 0 };
+}
+
 /** Rock (3+) summon. Riot publishes no stats for it: the engine scales these placeholders by Rock star levels. */
 export const INFERNAL_IDOL_ID = 'summon_infernal_idol';
 

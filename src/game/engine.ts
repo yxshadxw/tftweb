@@ -470,7 +470,6 @@ export interface EngineSceneBridge {
   onCast: (uid: string, spellKind: NonNullable<import('./types').ChampionDef['spellKind']>, lockSeconds?: number, variant?: CastVariant) => void;
   onCastInterrupted: (uid: string) => void;
   onFlash: (uid: string) => void;
-  onScuttleParty?: (active: boolean) => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onHighQuality: (high: boolean) => void;
   onMergeSuck?: (
@@ -1827,7 +1826,6 @@ export class TftGameEngine {
   }
 
   private grantOpeningEncounter(): void {
-    this.grantStartingRemovers();
     const enc = this.encounter;
     if (!enc) return;
     const rng = this.mpRoomCode
@@ -4108,7 +4106,6 @@ export class TftGameEngine {
       }
       a.bondUid = best?.uid ?? null;
     }
-    this.bridge?.onScuttleParty?.(Boolean(this.encounter?.scuttleParty && schedEntry.type === 'pve'));
     this.refreshAllActors();
     this.seraphineFielded = pBoard.some((u) => SERAPHINE_ALL_IDS.includes(u.champId));
     this.setupSpecialCombatStart();
@@ -9031,6 +9028,17 @@ export class TftGameEngine {
       ? mulberry32(hashSeed(`${this.mpRoomCode}:lootplan:${stage}`))
       : Math.random;
     const plan = generatePveLootPlan(stage, pveRoundsInStage, rng, this.unlockedSet19Champs);
+    if (this.encounter?.scuttleParty) {
+      // The crabs carry one more orb a round (how much more is not published): grey early, blue from stage 3.
+      for (const round of plan) {
+        for (let i = 0; i < 40; i++) {
+          const extra = generatePveLootPlan(Math.min(4, stage), 1, rng, this.unlockedSet19Champs).flat().find((o) => o.rarity === (stage < 3 ? 'common' : 'blue') && !o.orbKind);
+          if (!extra) continue;
+          round.push(extra);
+          break;
+        }
+      }
+    }
     this.pveLootPlans.set(stage, plan);
     return plan;
   }
@@ -9200,6 +9208,8 @@ export class TftGameEngine {
     if (this.phase !== 'combat' || this.screen !== 'playing') return;
     const entry = ROUND_SCHEDULE[this.scheduleIndex];
     this.roundsPlayed += 1;
+    // As in the live client, the removers come with the first fight.
+    if (entry?.label === '1-2') this.grantStartingRemovers();
     if (this.encounter?.superstar && this.startChampionId && CHAMPIONS[this.startChampionId]) {
       this.superstarCombats += 1;
       if (this.superstarCombats % 3 === 0) {
@@ -9243,36 +9253,6 @@ export class TftGameEngine {
         // Whatever the monsters have not dropped yet.
         const loot = this.pveLoot();
         for (; this.pveDropped < loot.length; this.pveDropped++) this.lootOrbs.push(this.lootOrb(loot[this.pveDropped], Math.min(6, 1 + this.pveDropped), 3));
-        if (this.encounter?.scuttleParty) {
-          // Scuttle Party: extra loot-bearing scuttlers scatter across the stage every PvE round.
-          const compPool = COMPONENT_ITEM_IDS.filter((id) => ITEMS[id]?.isComponent);
-          const comp1 = this.pickRandom(compPool, Math.random);
-          const comp2 = this.pickRandom(compPool, Math.random);
-          this.lootOrbs.push({
-            id: this.nextUid('orb'),
-            rarity: 'blue',
-            col: 5,
-            row: 3,
-            gold: 2,
-            itemIds: comp1 ? [comp1] : [],
-            orbKind: 'orb',
-            collected: false,
-          });
-          const scuttleGold = Math.max(3, Math.min(10, 2 + (entry.stage ?? 1)));
-          const goldOrPrismatic = Math.random() < 0.16;
-          this.lootOrbs.push({
-            id: this.nextUid('orb'),
-            rarity: goldOrPrismatic ? 'prismatic' : 'gold',
-            col: 6,
-            row: 3,
-            gold: goldOrPrismatic ? scuttleGold + 5 : scuttleGold,
-            itemIds: comp2 ? [comp2] : [],
-            orbKind: 'orb',
-            collected: false,
-          });
-          this.showToast('바위 게 파티: 무대에 추가 전리품이 나타났습니다!');
-          audio.crab();
-        }
         this.bridge?.onSyncOrbs(this.lootOrbs);
       }
     } else {
@@ -9364,7 +9344,6 @@ export class TftGameEngine {
       }
     }
     this.maybeTriggerForgedInStrength();
-    this.bridge?.onScuttleParty?.(false);
 
     // Simulate the remaining AI opponents on the same Set 19 damage rules.
     // Bot bots are paired against each other (the player's matched opponent is excluded and already handled).
@@ -10785,16 +10764,8 @@ export class TftGameEngine {
   }
 
   private advanceToNextRound(_fromCarousel: boolean): void {
-    // Auto-collect any uncollected loot orbs so the next round always starts clean.
-    const autoParts: string[] = [];
-    const uncollected = this.lootOrbs.filter((o) => !o.collected);
-    if (uncollected.length > 0) {
-      for (const orb of uncollected) {
-        autoParts.push(...this.collectOrbLoot(orb));
-      }
-      this.runAutoMerges(true);
-      this.bridge?.onSyncOrbs(this.lootOrbs);
-    }
+    // Orbs nobody has picked up stay where they are.
+    this.lootOrbs = this.lootOrbs.filter((o) => !o.collected);
     // Flush merges that were deferred during combat (TFT merges only during planning).
     if (this.pendingAutoMerge) {
       this.pendingAutoMerge = false;
@@ -10823,7 +10794,6 @@ export class TftGameEngine {
     this.applyEncounterRoundStart(entry);
     this.applyRoundStartAugmentHooks(entry);
     this.applyPandoraItems();
-    this.bridge?.onScuttleParty?.(Boolean(this.encounter?.scuttleParty && entry.type === 'pve'));
 
     if (entry.type === 'carousel') {
       // Carousel rounds give no base income, no interest and no XP - only the shared draft.
@@ -10839,7 +10809,7 @@ export class TftGameEngine {
       this.timerSec = entry.durationSec;
       this.timerTotalSec = entry.durationSec;
       this.showBanner('공동 선택', undefined, 'teal', 2.2);
-      if (autoParts.length > 0) this.showToast(`전리품 자동 획득: ${autoParts.join(', ')}`);
+
       this.syncHumanSummary();
       this.pushSceneAll();
       this.emitHud(true);
@@ -10876,15 +10846,15 @@ export class TftGameEngine {
         ? `+${income}G (기본 ${baseGold} · 이자 ${interest} · 연승/연패 ${streakGold})`
         : `+${income}G`;
     if (this.roundResult) this.roundResult.goldGained = (this.roundResult.goldGained ?? 0) + income;
-    const autoNote = autoParts.length > 0 ? ` · 전리품: ${autoParts.join(', ')}` : '';
-    this.showToast(`${entry.label} 수입: ${incomeNote}${autoNote}`);
+    this.showToast(`${entry.label} 수입: ${incomeNote}`);
 
     // Prepare next opponent
     if (entry.type === 'pve') {
       const pve = this.buildPvEBoard(entry.label);
-      this.currentEnemyName = this.encounter?.scuttleParty ? `바위 게 무리 (${pve.name})` : pve.name;
+      const crabs = !!this.encounter?.scuttleParty;
+      this.currentEnemyName = crabs ? '바위 게 무리' : pve.name;
       this.currentEnemyId = 'pve';
-      this.currentEnemyUnits = pve.units;
+      this.currentEnemyUnits = crabs ? pve.units.map((u) => ({ ...u, champId: `crab_${u.champId}` })) : pve.units;
     } else {
       const opp = this.pickOpponent();
       if (opp) {

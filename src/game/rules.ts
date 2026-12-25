@@ -1426,8 +1426,8 @@ export function generatePveLootPlan(
     for (let i = 0; i < combo.components; i++) {
       const isAnvil = stage >= 4 && i === 0;
       compOrbs.push({
-        // Real TFT: single component orbs are gray (common); component anvils are blue.
-        rarity: isAnvil ? 'blue' : 'common',
+        // Component orbs look the same as the blue ones.
+        rarity: 'blue',
         gold: 0,
         itemIds: [comp()],
         orbKind: isAnvil ? 'component_anvil' : 'component',

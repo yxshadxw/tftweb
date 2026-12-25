@@ -1902,6 +1902,10 @@ for (const [id, apiName, name, archetype, hp, ad, armor, mr, attackSpeed, range]
 ]) {
   CHAMPIONS[id] = { ...CHAMPIONS.pve_krug, id, apiName, name, title: "\uBAAC\uC2A4\uD130", archetype, hp, ad, armor, mr, attackSpeed, range, maxMana: 0, startMana: 0 };
 }
+for (const m of Object.values(CHAMPIONS).filter((d) => d.isPvE && d.id.startsWith("pve_"))) {
+  const giant = ["pve_dragon", "pve_elder", "pve_herald"].includes(m.id);
+  CHAMPIONS[`crab_${m.id}`] = { ...m, id: `crab_${m.id}`, apiName: giant ? "sru_scuttle_giant" : "sru_scuttle", name: "\uBC14\uC704 \uAC8C", title: "\uBAAC\uC2A4\uD130", archetype: giant ? "golem" : "minion", ad: 1, range: 1, maxMana: 0, startMana: 0 };
+}
 var INFERNAL_IDOL_ID = "summon_infernal_idol";
 CHAMPIONS.pve_voidspawn = {
   id: "pve_voidspawn",

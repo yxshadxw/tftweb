@@ -103,6 +103,8 @@ export const MODELVIEWER_SET19_MAP: Readonly<Record<string, string>> = {
   sru_chaosminionmelee: 'tft19_chaosminionmelee_base0',
   sru_chaosminionranged: 'tft19_chaosminionranged_base0',
   sru_krug: 'tft19_krug_base0',
+  sru_scuttle: 'tft19_scuttlecrab_base',
+  sru_scuttle_giant: 'tft19_scuttlecrab_base',
   sru_murkwolf_big: 'tft19_murkwolf_base',
   sru_murkwolf: 'tft19_murkwolf_base',
   sru_raptor: 'tft19_raptor_base',

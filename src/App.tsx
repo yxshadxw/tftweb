@@ -196,7 +196,6 @@ export default function App() {
       onSwing: (uid) => scene.triggerUnitSwing(uid),
       onCast: (uid, spellKind, lockSeconds, variant) => scene.triggerUnitCast(uid, spellKind, lockSeconds, variant),
       onCastInterrupted: (uid) => scene.cancelUnitCast(uid),
-      onScuttleParty: (active) => scene.setScuttleActive(active),
       onFlash: (uid) => scene.triggerUnitFlash(uid),
       onCameraPreset: (preset) => scene.setCameraPreset(preset),
       onHighQuality: (hq) => scene.setHighQuality(hq),

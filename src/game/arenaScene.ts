@@ -376,7 +376,6 @@ export class TftArenaScene {
   private lootOrbs!: LootOrbs;
   private interestOrbsPlayer: THREE.Mesh[] = [];
   private interestLitCount = 0;
-  private scuttleGroup: THREE.Group | null = null;
   private carouselItemTexCache = new Map<string, THREE.Texture>();
   private dragUid: string | null = null;
   private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.4);
@@ -1394,6 +1393,7 @@ export class TftArenaScene {
   public setArenaTheme(theme: number): void {
     if (theme === this.arenaTheme) return;
     this.arenaTheme = theme;
+    this.lootOrbs.away = theme !== 0;
     const look = ARENA_THEMES[theme] ?? ARENA_THEMES[0];
     const paint = (to: THREE.Color, from: THREE.Color) => {
       const hsl = { h: 0, s: 0, l: 0 };
@@ -2111,57 +2111,6 @@ export class TftArenaScene {
   public triggerUnitSwing(uid: string): void {
     const entry = this.unitVisuals.get(uid);
     if (entry) entry.attackTimer = 0.34;
-  }
-
-  /** Scuttle Party encounter: show a roaming giant crab on the stage while PvE crab rounds are active. */
-  public setScuttleActive(active: boolean): void {
-    if (!this.scuttleGroup) {
-      const g = new THREE.Group();
-      const bodyMat = new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.5, metalness: 0.1 });
-      const shellMat = new THREE.MeshStandardMaterial({
-        color: '#ffc06b',
-        roughness: 0.35,
-        metalness: 0.25,
-        emissive: '#5a2400',
-        emissiveIntensity: 0.35,
-      });
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.75, 12, 10), bodyMat);
-      body.scale.set(1.15, 0.75, 1);
-      body.position.y = 0.7;
-      g.add(body);
-      const shell = new THREE.Mesh(
-        new THREE.SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        shellMat,
-      );
-      shell.position.y = 0.92;
-      g.add(shell);
-      const eyeMat = new THREE.MeshStandardMaterial({ color: '#101820', emissive: '#101820' });
-      for (const sx of [-0.28, 0.28]) {
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.38, 6), bodyMat);
-        stalk.position.set(sx, 1.32, 0.25);
-        g.add(stalk);
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), eyeMat);
-        eye.position.set(sx, 1.56, 0.28);
-        g.add(eye);
-      }
-      const clawMat = new THREE.MeshStandardMaterial({ color: '#ff5d2e', roughness: 0.4 });
-      for (const sx of [-0.92, 0.92]) {
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.7, 6), bodyMat);
-        arm.position.set(sx, 0.62, 0.42);
-        arm.rotation.z = sx > 0 ? 0.9 : -0.9;
-        g.add(arm);
-        const claw = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), clawMat);
-        claw.scale.set(1.2, 0.7, 0.9);
-        claw.position.set(sx * 1.35, 0.55, 0.58);
-        g.add(claw);
-      }
-      g.position.set(0, 0.05, 3.4);
-      g.visible = active;
-      this.scene.add(g);
-      this.scuttleGroup = g;
-    }
-    this.scuttleGroup.visible = active;
-    if (active) audio.crab();
   }
 
   public cancelUnitCast(uid: string): void {
@@ -3568,16 +3517,6 @@ export class TftArenaScene {
       this.selectedHexMesh.visible = false;
     }
 
-    // 4b. Scuttle Party crab waddles around the stage floor.
-    if (this.scuttleGroup?.visible) {
-      const g = this.scuttleGroup;
-      g.position.x = Math.sin(this.elapsed * 1.6) * 2.4;
-      g.position.z = 3.2 + Math.cos(this.elapsed * 1.1) * 1.1;
-      g.rotation.y = Math.cos(this.elapsed * 1.6) * 0.45;
-      g.rotation.z = Math.sin(this.elapsed * 7.5) * 0.06;
-      g.position.y = 0.05 + Math.abs(Math.sin(this.elapsed * 5)) * 0.08;
-    }
-
     // Float interest gold orbs gently on the right-side stone pedestals.
     for (let i = 0; i < this.interestOrbsPlayer.length; i++) {
       const orb = this.interestOrbsPlayer[i];
@@ -3586,6 +3525,7 @@ export class TftArenaScene {
       orb.rotation.y = this.elapsed * 1.1 + i;
     }
 
+    this.lootOrbs.film = !!this.composer;
     this.lootOrbs.update(dt, this.camera);
     this.skillFx.update(dt);
     this.boardFx.update(dt);

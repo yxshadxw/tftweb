@@ -8,9 +8,9 @@ import type { LootOrb } from './types';
 type Rarity = LootOrb['rarity'];
 
 // Grey, blue and gold follow Set 19 footage; prismatic is the same marble in its own colours.
-const LOOK: Record<Rarity, { dark: string; mid: string; glow: string; body: number; prism: number; halo?: string; sheen?: number; size?: number }> = {
+const LOOK: Record<Rarity, { dark: string; mid: string; glow: string; body: number; prism: number; halo?: string; sheen?: number; size?: number; deep?: number }> = {
   common: { dark: '#2a323b', mid: '#5d6a76', glow: '#f4f8ff', body: 0.5, prism: 0 },
-  blue: { dark: '#1b2596', mid: '#1f8dff', glow: '#4ff2ff', body: 1, prism: 0, size: 1.2 },
+  blue: { dark: '#221aa6', mid: '#0fb4ff', glow: '#25e6ff', body: 1, prism: 0, size: 1.2, deep: 1 },
   gold: { dark: '#8a2c08', mid: '#ff9200', glow: '#ffd800', body: 1, prism: 0, halo: '#ff8410', sheen: 1, size: 1.5 },
   prismatic: { dark: '#3f1c9c', mid: '#d47bff', glow: '#ffffff', body: 1, prism: 1, size: 1.5 },
 };
@@ -38,7 +38,20 @@ uniform float uSheen;
 uniform float uBody;
 uniform float uPrism;
 uniform sampler2D uMark;
+uniform float uFilm;
+uniform float uDeep;
 varying vec2 vP;
+// Undoes what the output pass (exposure, ACES film curve, sRGB) is about to do, so that a colour arrives as written.
+const mat3 FILM_IN = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+const mat3 FILM_OUT = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+vec3 unfilm(vec3 col) {
+  vec3 y = clamp(inverse(FILM_OUT) * pow(clamp(col, 0.0, 1.0), vec3(2.2)), 0.0, 0.97);
+  vec3 a = 1.0 - 0.983729 * y;
+  vec3 b = 0.0245786 - 0.4329510 * y;
+  vec3 k = 0.000090537 + 0.238081 * y;
+  vec3 v = (sqrt(b * b + 4.0 * a * k) - b) / (2.0 * a);
+  return max(inverse(FILM_IN) * v, 0.0) * 0.6 / 1.06;
+}
 void main() {
   float r = length(vP);
   float a = atan(vP.y, vP.x);
@@ -52,7 +65,9 @@ void main() {
   vec3 rainbow = 0.62 + 0.38 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + r * 0.35 + uTime * 0.22) + a);
   vec3 mid = mix(uMid, rainbow, uPrism);
   vec3 col = mix(uDark, mid, arms * 0.85) + uGlow * edge * 0.28;
-  col *= 0.86 + 0.24 * vP.y;
+  // Blue marbles (live client): deep indigo with thin bright crescents, turning cyan towards the bottom.
+  col = mix(col, mix(uDark, uGlow, 0.85 * edge) + (uMid - uDark) * smoothstep(0.1, 1.05, -vP.y + 0.12 * s), uDeep);
+  col *= 0.86 + 0.24 * vP.y * (1.0 - uDeep);
   // Prismatic marbles (Set 19 footage): violet in the middle, pink to the left, orange below, mint above.
   vec3 pool = mix(vec3(0.33, 0.13, 0.80), vec3(0.93, 0.27, 0.62), smoothstep(0.0, 0.8, dot(vP, vec2(-0.85, 0.2)) + 0.18 * s));
   pool = mix(pool, vec3(1.0, 0.42, 0.14), smoothstep(0.1, 0.8, -vP.y + 0.15 * s));
@@ -63,17 +78,17 @@ void main() {
   col = mix(col, vec3(0.55, 1.0, 0.72), uSheen * 0.75 * pow(max(0.0, sin(a * 1.5 + 2.2 + uTime * 0.4)), 14.0) * smoothstep(0.55, 0.85, r));
   vec2 m = vP / 1.24 + 0.5;
   float mark = m.x > 0.0 && m.x < 1.0 && m.y > 0.0 && m.y < 1.0 ? texture2D(uMark, m).a : 0.0;
-  col = mix(col, uGlow, mark);
+  col = mix(col, mix(uGlow, vec3(1.0, 0.95, 0.45), uDeep * 0.6 * smoothstep(0.1, -0.5, abs(vP.y) - 0.55) * step(0.0, s)), mark);
   vec3 ring = uGlow;
   col = mix(col, ring, clamp(rim + step(0.98, r), 0.0, 1.0));
   // Its halo runs from cyan at the top left to yellow at the bottom right.
   vec3 halo2 = mix(uHalo, mix(vec3(0.35, 0.95, 1.0), vec3(1.0, 0.93, 0.35), smoothstep(-0.9, 0.9, dot(vP, vec2(0.7, -0.7)))), uPrism);
   col = mix(col, halo2, smoothstep(0.98, 1.12, r));
-  gl_FragColor = vec4(col, clamp(max(max(body * max(uBody, mark), rim), halo * (0.75 + 0.25 * uSheen)), 0.0, 1.0));
+  gl_FragColor = vec4(mix(col, unfilm(col), uFilm), clamp(max(max(body * max(uBody, mark), rim), halo * (0.75 + 0.25 * uSheen)), 0.0, 1.0));
 }
 `;
 
-/** Hex colour exactly as written: the shader writes straight to the screen. */
+/** Hex colour exactly as it should appear on the screen. */
 const plain = (hex: string): THREE.Color => new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
 
 function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -98,12 +113,10 @@ interface OrbEntry {
 }
 
 /** What lies on the board: a lone anvil and plain gold are not wrapped in an orb. */
-export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds' | 'anvils'>): 'orb' | 'anvil' | 'gold' | 'item' {
+export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds' | 'anvils'>): 'orb' | 'anvil' | 'gold' {
   const items = (o.itemIds?.length ?? 0) + (o.itemId ? 1 : 0);
   const champs = (o.champIds?.length ?? 0) + (o.champId ? 1 : 0);
   if ((o.orbKind === 'component_anvil' || o.orbKind === 'completed_anvil') && items === 1 && champs === 0 && o.gold === 0) return 'anvil';
-  // A single item lies there openly, as its framed icon.
-  if (items === 1 && champs === 0 && !o.anvils && o.gold === 0) return 'item';
   return items === 0 && champs === 0 && !o.anvils && o.gold > 0 ? 'gold' : 'orb';
 }
 
@@ -119,8 +132,11 @@ export class LootOrbs {
   private bits: Bit[] = [];
   private icons = new Map<string, THREE.Texture>();
   private elapsed = 0;
+  /** Orbs stay at home while their owner fights in someone else's arena. */
+  public away = false;
+  /** Whether the frame still goes through the output pass, which would wash the colours out. */
+  public film = false;
   private readonly plane = new THREE.PlaneGeometry(RADIUS * 2 * PLANE, RADIUS * 2 * PLANE);
-  private readonly tile = new THREE.PlaneGeometry(1, 1);
   private readonly pillar = new THREE.CylinderGeometry(0.05, 0.3, 6, 14, 1, true);
   private readonly coin = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14);
   private readonly coinMat = new THREE.MeshStandardMaterial({ color: '#ffc02e', emissive: '#ff9d00', emissiveIntensity: 0.55, metalness: 0.6, roughness: 0.3 });
@@ -136,12 +152,12 @@ export class LootOrbs {
   private readonly cushion = new THREE.SphereGeometry(0.62, 4, 10).rotateY(Math.PI / 4).scale(1.2, 0.24, 1.2);
   private readonly mark = canvasTexture(128, (g) => {
     g.fillStyle = '#fff';
-    g.font = '900 92px "Arial Black", Arial, sans-serif';
+    g.font = '900 112px "Arial Black", Arial, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.shadowColor = '#fff';
     g.shadowBlur = 8;
-    g.fillText('?', 64, 68);
+    g.fillText('?', 64, 70);
   });
   private readonly star = canvasTexture(128, (g) => {
     g.translate(64, 64);
@@ -178,7 +194,7 @@ export class LootOrbs {
       const shape = lootShape(o);
       const group = new THREE.Group();
       const marble = shape === 'orb' ? this.marble(o.rarity) : null;
-      group.add(marble ?? (shape === 'item' ? this.card(o.itemIds?.[0] ?? o.itemId!) : shape === 'anvil' ? this.anvil(o.orbKind === 'completed_anvil') : this.pile(o.gold)));
+      group.add(marble ?? (shape === 'anvil' ? this.anvil(o.orbKind === 'completed_anvil') : this.pile(o.gold)));
       const from = new THREE.Vector3(o.fromX ?? at.x, 0.4, o.fromZ ?? at.z - 1.2);
       group.position.copy(from);
       this.scene.add(group);
@@ -190,6 +206,7 @@ export class LootOrbs {
 
   /** The first landed orb within `reach` of a point. */
   public near(x: number, z: number, reach: number): { id: string; x: number; z: number } | null {
+    if (this.away) return null;
     let best: { id: string; x: number; z: number } | null = null;
     let least = reach;
     for (const e of this.orbs.values()) {
@@ -268,12 +285,14 @@ export class LootOrbs {
       i += 1;
       e.t += dt;
       const k = Math.min(1, e.t / THROW);
+      e.group.visible = !this.away;
       e.group.position.lerpVectors(e.from, e.at, k);
       e.group.position.y = HEIGHT + Math.sin(k * Math.PI) * 1.9;
       if (e.marble) {
         if (k >= 1) e.group.position.y += Math.sin(this.elapsed * 2.4 + i) * 0.05;
         e.marble.quaternion.copy(camera.quaternion);
         e.marble.material.uniforms.uTime.value = this.elapsed + i;
+        e.marble.material.uniforms.uFilm.value = this.film ? 1 : 0;
       }
       if (k >= 1 && !e.landed) {
         e.landed = true;
@@ -300,7 +319,7 @@ export class LootOrbs {
     }
     this.bits = [];
     for (const t of [this.mark, this.star, ...this.icons.values()]) t.dispose();
-    for (const g of [this.plane, this.tile, this.pillar, this.coin, this.ball, this.stand, this.cushion]) g.dispose();
+    for (const g of [this.plane, this.pillar, this.coin, this.ball, this.stand, this.cushion]) g.dispose();
     this.coinMat.dispose();
   }
 
@@ -319,6 +338,8 @@ export class LootOrbs {
           uBody: { value: look.body },
           uPrism: { value: look.prism },
           uMark: { value: this.mark },
+          uFilm: { value: this.film ? 1 : 0 },
+          uDeep: { value: look.deep ?? 0 },
         },
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,
@@ -344,22 +365,6 @@ export class LootOrbs {
     ball.rotation.z = 0.35;
     g.add(cushion, stand, ball);
     g.traverse((o) => { o.castShadow = true; });
-    return g;
-  }
-
-  private card(itemId: string): THREE.Group {
-    const g = new THREE.Group();
-    const url = ITEMS[itemId]?.iconUrl;
-    const flat = (map: THREE.Texture | null, color: string, size: number, lift: number): void => {
-      const m = new THREE.Mesh(this.tile, new THREE.MeshBasicMaterial({ map, color, transparent: true, toneMapped: false }));
-      m.rotation.x = -1.1;
-      m.scale.setScalar(size);
-      m.position.set(0, 0.42 - HEIGHT + lift * 0.45, lift * 0.9);
-      m.renderOrder = 3 + lift;
-      g.add(m);
-    };
-    flat(null, '#c79a45', 1.02, 0);
-    if (url) flat(this.icon(url), '#ffffff', 0.9, 0.02);
     return g;
   }
 

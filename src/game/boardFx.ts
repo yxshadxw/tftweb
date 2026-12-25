@@ -551,7 +551,8 @@ export class BoardFx {
     this.truckAge = 0;
   }
 
-  public openPortal(): void {
+  public openPortal(away: boolean): void {
+    this.portal.position.z = away ? 3.4 : -3.4;
     this.portalAge = 0;
   }
 

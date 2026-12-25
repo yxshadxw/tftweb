@@ -150,10 +150,13 @@
 .pl-notice small { font-size: 0.72em; }
 .pl-notice i { font-size: 0.75em; font-style: normal; color: #dfe8ee; }
 @keyframes noticeIn { from { opacity: 0; transform: translateX(2em); } }
-.pl-hp { display: block; min-width: 2.9em; padding: 0 0.75em 0 0.55em; font-size: 0.95em; font-weight: 500; line-height: 1.6em; text-align: center; background: #080e10; border: 0.13em solid var(--line); }
+.pl-hp { display: block; min-width: 3.3em; padding: 0 1.15em 0 0.5em; font-size: 0.95em; font-weight: 500; line-height: 1.6em; text-align: center; background: #080e10; border: 0.13em solid var(--line); }
 .pl-ring { position: relative; z-index: 1; flex: none; width: 3.75em; height: 3.75em; padding: 0.24em; border-radius: 50%; background: conic-gradient(from 180deg, var(--ring) var(--hp), #14181a 0); box-shadow: 0 0 0 0.12em #141817, 0 0 0 0.22em #6c5936, 0 0.2em 0.6em rgba(0, 0, 0, 0.6); --ring: #b9b2a2; }
 .pl-ring.foe { --ring: #e0483e; }
 .pl-ring.self { --ring: #f3cf4d; }
+.pl-row.hot .pl-ring::before { content: ''; position: absolute; z-index: -1; inset: -0.5em; border-radius: 50%; background: radial-gradient(circle, transparent 58%, #ffb52e 60%, rgba(255, 104, 20, 0.75) 66%, transparent 74%); animation: hotRing 1.1s ease-in-out infinite alternate; }
+@keyframes hotRing { to { transform: scale(1.09) rotate(14deg); filter: brightness(1.35); } }
+.pl-notice > svg { padding: 0.3em; color: #ff9a2e; border: 0; }
 .pl-ring > span { display: grid; place-items: center; width: 100%; height: 100%; overflow: hidden; border-radius: 50%; border: 0.18em solid #0b0f10; background: #1b2426; }
 .pl-ring img { width: 100%; height: 100%; object-fit: cover; }
 .pl-ring em { position: absolute; right: -0.55em; bottom: -0.45em; min-width: 1.65em; font-size: 0.86em; font-style: normal; font-weight: 600; line-height: 1.6em; text-align: center; background: #0d1416; border: 0.12em solid var(--line); border-radius: 50%; }
@@ -207,6 +210,10 @@
 .lock-badge { position: absolute; top: -0.45em; right: -0.45em; z-index: 2; width: 1.35em; height: 1.35em; }
 .tip-recipe { align-items: center; }
 .tip-builds { display: grid; gap: 0.25em; padding: 0.7em 1em 0.95em; border-top: 1px solid #2f3f41; }
+.tip-builds > div:hover { background: linear-gradient(90deg, rgba(255, 255, 255, 0.12), transparent); }
+.hud-tip:has(> .tip-side) { overflow: visible; }
+.unit-tip.tip-side { position: absolute; right: auto; left: calc(100% + 0.3em); top: auto; bottom: 0; width: 100%; transform: none; pointer-events: none; }
+.tip-hint { border-top: 1px solid #2f3f41; }
 .tip-builds > div { display: flex; align-items: center; gap: 0.45em; opacity: 0.72; }
 .tip-builds > .ready { opacity: 1; color: #ffe9a8; }
 .tip-builds img { width: 1.7em; height: 1.7em; }
@@ -256,6 +263,11 @@
 .shop-buttons button { display: flex; flex: 1; align-items: center; justify-content: space-between; min-height: 0; padding: 0 1em 0 0.75em; text-align: left; border: 0.17em solid var(--line); box-shadow: inset 0 0 0 1px #0a1213; }
 .shop-buttons button span { font-size: 1.05em; font-weight: 500; line-height: 1.25; white-space: nowrap; }
 .shop-buttons small { display: flex; align-items: center; gap: 0.25em; font-size: 0.95em; }
+.shop-hint { position: absolute; z-index: 5; left: 0; bottom: calc(100% + 0.6em); display: none; width: 14.5em; padding: 0.6em 0.8em; font-size: 1em; text-align: left; white-space: normal; color: #eef0ea; background: rgba(6, 16, 18, 0.96); border: 0.13em solid #6c5936; pointer-events: none; }
+.shop-hint b { display: block; padding-bottom: 0.4em; margin-bottom: 0.4em; font-weight: 500; font-size: 1.1em; border-bottom: 1px solid #2f3f41; }
+.shop-buttons > div { position: relative; display: flex; flex: 1; min-height: 0; }
+.shop-buttons > div > button { width: 100%; }
+.shop-buttons > div:hover > .shop-hint { display: block; }
 .shop-buttons em { margin: -1.2em -0.6em 0 auto; font-style: normal; font-weight: 600; }
 .shop-buttons svg:not(.up-ico) { width: 2.1em; height: 2.1em; }
 .shop-xp { background: linear-gradient(115deg, #0f3140 55%, #1a4f66 56%); }
@@ -275,7 +287,13 @@
 .shop-cards .shop-card.empty { display: grid; place-items: center; color: #101b1c; background: #060c0d; border: 0.12em solid #142022; animation: none; }
 .shop-card.empty svg { width: 3.4em; height: 3.4em; }
 .shop-cards .shop-card:not(.empty):not(.poor):hover { z-index: 3; filter: brightness(1.12); transform: translateY(-0.7em); transition: transform 0.1s; }
-.shop-cards .shop-card.poor { cursor: default; filter: grayscale(1) brightness(0.8); }
+.shop-cards .shop-card.poor { cursor: default; }
+.shop-card.poor .shop-art { filter: grayscale(1) brightness(0.8); }
+/* Champions the player already has: a pale frame with a sheen over the picture. */
+.shop-cards .shop-card.have { border-color: #c9d6d8; box-shadow: 0 0 0.6em rgba(214, 232, 236, 0.45); }
+.shop-card.have .shop-name { background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.3)); }
+.shop-card.have .shop-art { filter: brightness(1.12) contrast(0.92); }
+.shop-card.have.poor .shop-art { filter: grayscale(1) brightness(1.1) contrast(0.85); }
 .shop-cards .shop-card.upgrade { box-shadow: 0 0 0 1px #050808, 0 0 1.1em 0.15em #ffe08a; }
 .shop-art { position: absolute !important; inset: 0 0 1.75em; width: 100% !important; height: auto !important; }
 .shop-card::before { content: none; }

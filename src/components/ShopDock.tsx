@@ -153,14 +153,15 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
 
       <div className="shop-main">
         <div className="shop-buttons" data-testid="shop-buttons">
-          <button type="button" data-testid="buy-xp-btn" className="shop-xp" disabled={!canXp} onClick={onBuyXp} title="경험치 4 구매 (F)">
+          <div><button type="button" data-testid="buy-xp-btn" className="shop-xp" disabled={!canXp} onClick={onBuyXp}>
             <span>
               경험치 구매
               <small><StatIcon id="GOLD" />4</small>
             </span>
             <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3l9 9-3 2.500-6-6-6 6L3 12zM12 11l6 6-2.500 2.500L12 16l-3.500 3.500L6 17z" fill="currentColor" /></svg>
           </button>
-          <button type="button" data-testid="reroll-btn" className="shop-roll" disabled={!canRoll} onClick={onReroll} title="새로고침 [D]: 상점을 새로고침해서 새로운 챔피언을 만나 보세요.">
+          <span className="shop-hint" role="tooltip"><b>경험치 구매 [F]</b>경험치 4를 구매합니다. 레벨이 오르면 전장에 챔피언을 더 놓을 수 있습니다.</span></div>
+          <div><button type="button" data-testid="reroll-btn" className="shop-roll" disabled={!canRoll} onClick={onReroll}>
             <span>
               새로고침
               <small><StatIcon id="GOLD" />{hud.freeRerolls > 0 ? 0 : 2}</small>
@@ -171,6 +172,7 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
               <path d="M21.500 2.500v8h-8z" fill="currentColor" />
             </svg>
           </button>
+          <span className="shop-hint" role="tooltip"><b>새로고침 [D]</b>상점을 새로고침해서 새로운 챔피언을 만나 보세요.</span></div>
         </div>
 
         <div className="shop-cards">
@@ -205,7 +207,7 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
                 }}
                 onPointerEnter={(e) => e.pointerType === 'mouse' && setHover({ champId: def.id, slot: slot.slotIndex })}
                 onPointerLeave={() => setHover(null)}
-                className={`shop-card ${poor ? 'poor' : ''} ${upgrade ? 'upgrade' : ''}`}
+                className={`shop-card ${poor ? 'poor' : ''} ${owned > 0 ? 'have' : ''} ${upgrade ? 'upgrade' : ''}`}
                 style={{ '--tier': TIER_COLORS[def.cost] ?? '#6e7d8a', '--bar': COST_BAR[def.cost] ?? '#56636b', animationDelay: `${slot.slotIndex * 40}ms` } as CSSProperties}
               >
                 <ChampionPortrait champId={def.id} variant="splash" className="shop-art" />

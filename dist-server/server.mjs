@@ -2199,7 +2199,7 @@ for (const raw of RAW_ITEMS) {
   } : text;
   const statLine = live ? describeItemStatLine(parsed) : "";
   const comp = raw.composition.length === 2 ? [raw.composition[0], raw.composition[1]] : void 0;
-  const fullDesc = raw.desc.replace(/\n+/g, " / ").replace(/\s+/g, " ").trim();
+  const fullDesc = raw.desc.replace(/증가\?/g, "\uC99D\uAC00").replace(/\n+/g, " / ").replace(/\s+/g, " ").trim();
   ITEMS[raw.apiName] = {
     id: raw.apiName,
     name: raw.name,

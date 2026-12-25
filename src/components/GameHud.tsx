@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, ChevronUp, Clock, ScrollText, Settings, Swords, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, Clock, Flame, ScrollText, Settings, Swords, Users, X } from 'lucide-react';
 import { CHAMPIONS, COMPLETED_ITEM_IDS, ITEMS, MAGNETIC_REMOVER_ID, TACTICIAN_AVATAR, TRAITS, getRoundIconUrl } from '../game/data';
 import { combineItems } from '../game/rules';
 import type { ChampionDamageEntry, GameHudSnapshot, ItemId, PlayerSummary } from '../game/types';
@@ -171,12 +171,12 @@ function PlayersRail({ hud, onScout }: { hud: GameHudSnapshot; onScout: (id: str
                 type="button"
                 onClick={() => onScout(p.isHuman ? null : p.id)}
                 title={`${p.name} · ${p.level}레벨 · 체력 ${p.hp}`}
-                className={`pl-row ${p.isHuman ? 'self' : ''} ${p.eliminated ? 'out' : ''} ${hud.scoutingId === p.id ? 'viewing' : ''}`}
+                className={`pl-row ${p.isHuman ? 'self' : ''} ${p.eliminated ? 'out' : p.streak >= 3 ? 'hot' : ''} ${hud.scoutingId === p.id ? 'viewing' : ''}`}
               >
                 {notice ? (
                   <span className="pl-notice">
-                    <ChampionPortrait champId={notice.champId} />
-                    <span><small>{p.name}</small>{CHAMPIONS[notice.champId]?.name}<i>{'★'.repeat(notice.star)}</i></span>
+                    {notice.champId ? <ChampionPortrait champId={notice.champId} /> : <Flame />}
+                    <span><small>{p.name}</small>{notice.champId ? CHAMPIONS[notice.champId]?.name : '연승'}<i>{notice.champId ? '★'.repeat(notice.star ?? 1) : `${notice.wins}승!`}</i></span>
                   </span>
                 ) : !p.isHuman && <span className="pl-name">{p.name}</span>}
                 <span className="pl-tag">
@@ -253,7 +253,7 @@ function HudBook({ hud, onClose }: { hud: GameHudSnapshot; onClose: () => void }
 
 const RACK_ROWS = 10;
 const TRAIT_ROWS = 9;
-type Tip = { kind: 'trait' | 'quest' | 'item' | 'augment'; id: string; x: number; y: number };
+type Tip = { kind: 'trait' | 'quest' | 'item' | 'recipe' | 'augment'; id: string; x: number; y: number };
 
 export function GameHud(props: GameHudProps) {
   const { hud, onDragEquipItem, getUnitAtScreenPoint, onItemDragHover, onSelectItem } = props;
@@ -417,6 +417,10 @@ export function GameHud(props: GameHudProps) {
                 className={`${selected ? 'selected' : ''} ${fits ? 'fits' : ''} ${dragging ? 'dragging' : ''}`}
                 aria-label={def?.name ?? '빈 칸'}
                 {...(def ? tipOn('item', def.id) : {})}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (def) setTip((t) => (t ? { ...t, kind: 'recipe' } : t));
+                }}
                 onPointerDown={(e) => {
                   if (!def || e.button !== 0) return;
                   e.preventDefault();
@@ -511,7 +515,8 @@ export function GameHud(props: GameHudProps) {
           onPointerLeave={() => setTip(null)}
         >
           {tip.kind === 'trait' && TRAITS[tip.id] && <TraitTip id={tip.id} hud={hud} onFlipRecord={props.onFlipRecord} />}
-          {tip.kind === 'item' && <ItemTip id={tip.id} bench={hud.itemBench} />}
+          {tip.kind === 'item' && <ItemTip id={tip.id} bench={hud.itemBench} brief />}
+          {tip.kind === 'recipe' && <ItemTip id={tip.id} bench={hud.itemBench} />}
           {augment && (
             <>
               <div className="tip-head">{augment.iconUrl && <img src={augment.iconUrl} alt="" referrerPolicy="no-referrer" className="tip-trait" />}<span>{augment.name}</span></div>

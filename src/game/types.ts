@@ -308,6 +308,8 @@ export interface PlayerSummary {
   avatarColor: string;
   avatarUrl?: string;
   boardUnits: OwnedUnit[];
+  /** What an AI player keeps on the bench. */
+  benchUnits?: OwnedUnit[];
 }
 
 export interface CombatUnitSnapshot {
@@ -558,7 +560,9 @@ export interface GameHudSnapshot {
   /** Player ids in the order the draft lets them go. */
   carouselOrder: string[];
   /** Cards over the player list: somebody else just fielded an upgraded champion. */
-  upgradeNotices: Array<{ playerId: string; champId: string; star: number }>;
+  upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number }>;
+  /** 0 is the own arena; away fights are held on the opponent's. */
+  arenaTheme: number;
   isPveRound: boolean;
   roundResult: RoundResultSummary | null;
   aiFill: boolean;

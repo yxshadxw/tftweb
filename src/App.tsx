@@ -183,10 +183,10 @@ export default function App() {
       onRoundMissiles: (from, won, damage) => scene.playRoundMissiles(from, won, damage),
       onOpponentTactician: (visible) => scene.showOpponentTactician(visible),
       onBoardStage: (stage) => scene.setBoardStage(stage),
-      onPortal: () => scene.openPortal(),
+      onPortal: (away) => scene.openPortal(away),
       onTruck: () => scene.driveTruck(),
       onSyncPlanning: (pu, eu) => scene.syncPlanningUnits(pu, eu),
-      onSyncBench: (pu) => scene.syncPlanningUnits(pu, [], true),
+      onSyncBench: (pu, eu) => scene.syncPlanningUnits(pu, eu, true),
       onSyncCombat: (cu) => scene.syncCombatUnits(cu),
       onRemoveUnit: (uid) => scene.removeUnitVisual(uid),
       onSyncCarousel: (offers) => scene.syncCarousel(offers),
@@ -313,6 +313,7 @@ export default function App() {
     const selfPlayer = hud.players.find((p) => p.isHuman);
     sceneRef.current.setTacticianLabel(hud.playerName, selfPlayer?.hp ?? 100, hud.level);
     sceneRef.current.setInterestGold(hud.gold);
+    sceneRef.current.setArenaTheme(hud.arenaTheme);
     sceneRef.current.setStagePlayers(hud.players.filter((p) => !p.eliminated).map((p) => ({ id: p.id, name: p.name, hp: p.hp, level: p.level, isHuman: !!p.isHuman })), hud.carouselOrder);
     const presenter = hud.encounter && Object.values(CHAMPIONS).find((c) => c.name === hud.encounter!.presenter);
     sceneRef.current.setGathering(hud.screen === 'playing' && hud.stageLabel === '1-1', presenter ? presenter.id : null);

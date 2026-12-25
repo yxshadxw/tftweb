@@ -84,6 +84,7 @@ import {
   rollShop,
   separateCombatActors,
   worldDistance,
+  BENCH_SIZE,
 } from './rules';
 import { findRow, rowValue } from './skillNumbers';
 import { ActiveTrait } from './types';
@@ -446,13 +447,13 @@ export interface EngineSceneBridge {
   onOpponentTactician?: (visible: boolean) => void;
   /** Unit count and trait stages drawn on the board floor. */
   onBoardStage?: (stage: BoardStage) => void;
-  /** The visiting team steps out of a portal as the fight begins. */
-  onPortal?: () => void;
+  /** The visiting team (the own one when away) steps out of a portal as the fight begins. */
+  onPortal?: (away: boolean) => void;
   /** Prismatic HEARTSTEEL: the truck crosses the board. */
   onTruck?: () => void;
   onSyncPlanning: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   /** Bench changes made while a fight is on screen; the fighting champions stay untouched. */
-  onSyncBench?: (playerUnits: OwnedUnit[]) => void;
+  onSyncBench?: (playerUnits: OwnedUnit[], enemyUnits: OwnedUnit[]) => void;
   onSyncCombat: (units: CombatUnitSnapshot[]) => void;
   onRemoveUnit: (uid: string) => void;
   onSyncCarousel: (offers: CarouselOffer[]) => void;
@@ -547,7 +548,8 @@ export class TftGameEngine {
   private players: PlayerSummary[] = [];
   private lostRounds = new Set<string>();
   private fightMarks: Record<string, FightMark> = {};
-  private upgradeNotices: Array<{ playerId: string; champId: string; star: number; in: number; left: number }> = [];
+  private upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number; in: number; left: number }> = [];
+  private away = false;
   private scoutingId: string | null = null;
 
   private combatActors: SimCombatActor[] = [];
@@ -2395,7 +2397,7 @@ export class TftGameEngine {
 
   /** Every unit drawn from the shared pool: mine (board and bench) and living opponents' boards. */
   private pooledUnits(): Array<Pick<OwnedUnit, 'champId' | 'star'>> {
-    return [...this.units, ...this.players.filter((p) => !p.isHuman && !p.eliminated).flatMap((p) => p.boardUnits)];
+    return [...this.units, ...this.players.filter((p) => !p.isHuman && !p.eliminated).flatMap((p) => [...p.boardUnits, ...(p.benchUnits ?? [])])];
   }
 
   /**
@@ -2404,8 +2406,9 @@ export class TftGameEngine {
    */
   private redrawBotBoards(bots: PlayerSummary[], stage: number, rng: () => number): void {
     const before = new Map(bots.map((p) => [p.id, new Map(p.boardUnits.map((u) => [u.champId, u.star]))]));
-    for (const p of bots) p.boardUnits = [];
+    for (const p of bots) p.boardUnits = p.benchUnits = [];
     for (const p of bots) p.boardUnits = generateAiBoard(stage, rng, p.level, this.mpRoomCode ? [] : this.pooledUnits());
+    for (const p of bots) p.benchUnits = this.botBench(p, stage, rng);
     // The best new upgrade of a few of them is announced over the player list, one after another.
     this.upgradeNotices = bots
       .filter((p) => !p.eliminated)
@@ -2415,6 +2418,27 @@ export class TftGameEngine {
       })
       .slice(0, 4)
       .map((n, i) => ({ ...n, in: 4 + i * 3 }));
+  }
+
+  /** Spare copies of what it plays, and a few champions it is still thinking about. */
+  private botBench(p: PlayerSummary, stage: number, rng: () => number): OwnedUnit[] {
+    if (stage < 2) return [];
+    const copies = p.boardUnits.filter((u) => u.star < 3 && (CHAMPIONS[u.champId]?.cost ?? 9) <= 4).map((u) => u.champId);
+    const others = Object.values(CHAMPIONS).filter((c) => !c.isPvE && !UNLOCKABLE_IDS.has(c.id) && c.cost >= 1 && c.cost <= Math.min(4, stage)).map((c) => c.id);
+    return Array.from({ length: Math.min(BENCH_SIZE, 1 + Math.floor(rng() * (1 + stage))) }, (_, i) => {
+      const from = copies.length > 0 && rng() < 0.6 ? copies : others;
+      return { uid: `botbench_${p.id}_${i}`, champId: from[Math.floor(rng() * from.length)], star: 1 as const, location: 'bench' as const, col: 0, row: 0, benchIndex: i, items: [] };
+    });
+  }
+
+  private enemyBench(): OwnedUnit[] {
+    if (ROUND_SCHEDULE[this.scheduleIndex]?.type !== 'pvp') return [];
+    return this.players.find((p) => p.id === this.currentEnemyId)?.benchUnits ?? [];
+  }
+
+  /** Long winning streaks are announced over the player list. */
+  private announceStreak(p: PlayerSummary): void {
+    if (p.streak >= 5 && !p.isHuman) this.upgradeNotices.push({ playerId: p.id, wins: p.streak, in: 0.2, left: 3.5 });
   }
 
   private setFightMarks(mark: FightMark | null): void {
@@ -4072,6 +4096,8 @@ export class TftGameEngine {
     this.spellNumbers.clear();
     this.timerSec = 30;
     this.setFightMarks('busy');
+    this.away = schedEntry.type === 'pvp' && Math.random() < 0.5;
+    this.bridge?.onSyncBench?.(this.units.filter((u) => u.location === 'bench'), this.enemyBench());
     this.timerTotalSec = 32;
     this.regenTickTimer = 0;
     this.combatDealt = 0;
@@ -4088,7 +4114,7 @@ export class TftGameEngine {
     this.bridge?.onSyncCombat(this.toCombatSnapshots());
     audio.roundStart();
     this.bridge?.onOpponentTactician?.(schedEntry.type === 'pvp');
-    if (schedEntry.type === 'pvp' || schedEntry.label === '1-2') this.bridge?.onPortal?.();
+    if (schedEntry.type === 'pvp' || schedEntry.label === '1-2') this.bridge?.onPortal?.(this.away);
     this.pushBoardStage();
     this.lastFight = {
       opponent: this.currentEnemyName,
@@ -9293,6 +9319,7 @@ export class TftGameEngine {
         } else {
           this.fightMarks[p.id] = 'won';
           p.streak = p.streak <= 0 ? 1 : p.streak + 1;
+          this.announceStreak(p);
         }
         if (p.hp <= 0) {
           p.hp = 0;
@@ -9320,6 +9347,7 @@ export class TftGameEngine {
         this.fightMarks[winner.id] = 'won';
         this.fightMarks[loser.id] = 'lost';
         winner.streak = winner.streak <= 0 ? 1 : winner.streak + 1;
+        this.announceStreak(winner);
         const surv = Math.max(1, Math.min(winner.level, 2 + Math.floor(botRng() * Math.min(5, curStage + 1))));
         loser.hp = Math.max(0, loser.hp - calcRoundPlayerDamage(curStage, surv));
         loser.streak = loser.streak >= 0 ? -1 : loser.streak - 1;
@@ -10942,7 +10970,7 @@ export class TftGameEngine {
   private pushScenePlanning(): void {
     // Never reset the scene to planning while a fight is being simulated: only the bench may change.
     if (this.isFighting()) {
-      this.bridge?.onSyncBench?.(this.units.filter((u) => u.location === 'bench'));
+      this.bridge?.onSyncBench?.(this.units.filter((u) => u.location === 'bench'), this.enemyBench());
       return;
     }
     const board = this.units.filter((u) => u.location === 'board');
@@ -11245,7 +11273,8 @@ export class TftGameEngine {
       players: sortedPlayers,
       fightMarks: { ...this.fightMarks },
       carouselOrder: this.phase === 'carousel' ? this.getCarouselReleaseOrder().map((p) => p.id) : [],
-      upgradeNotices: this.upgradeNotices.filter((n) => n.in <= 0).map(({ playerId, champId, star }) => ({ playerId, champId, star })),
+      upgradeNotices: this.upgradeNotices.filter((n) => n.in <= 0).map(({ playerId, champId, star, wins }) => ({ playerId, champId, star, wins })),
+      arenaTheme: this.away && (this.phase === 'combat' || this.phase === 'resolution') ? 1 + (hashSeed(this.currentEnemyId) % 4) : 0,
       scoutingId: this.scoutingId,
       scoutingName: scoutingTarget?.name ?? null,
       lootOrbCount: this.lootOrbs.filter((o) => !o.collected).length,

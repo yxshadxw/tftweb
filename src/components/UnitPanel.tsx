@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { Lock, Magnet, Trash2 } from 'lucide-react';
-import { CHAMPIONS, COMPLETED_ITEM_IDS, ITEMS, MAGNETIC_REMOVER_ID, ROLE_LABEL, ROLE_RULE, TIER_COLORS, TRAITS } from '../game/data';
+import { CHAMPIONS, ITEMS, MAGNETIC_REMOVER_ID, ROLE_LABEL, ROLE_RULE, TIER_COLORS, TRAITS } from '../game/data';
 import { findRow, rowValue, skillRows, type SkillRow, type SkillStats } from '../game/skillNumbers';
+import { combineItems } from '../game/rules';
 import { SKILL_TEXT } from '../game/skillText';
 import type { GameHudSnapshot } from '../game/types';
 import { ChampionPortrait } from './ChampionPortrait';
@@ -185,10 +186,20 @@ export function LockBadge({ open }: { open: boolean }) {
 }
 
 /** Item name, stats, text and recipe; a component also lists what it builds into. */
-export function ItemTip({ id, bench }: { id: string; bench?: string[] }) {
+/** The live recipe list always runs in this order. */
+const RECIPE_ORDER = ['NeedlesslyLargeRod', 'RecurveBow', 'BFSword', 'SparringGloves', 'TearOfTheGoddess', 'GiantsBelt', 'ChainVest', 'NegatronCloak', 'Spatula', 'FryingPan'];
+
+/** `brief` leaves the recipes to a right click, as on the live item bench. */
+export function ItemTip({ id, bench, brief }: { id: string; bench?: string[]; brief?: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
   const it = ITEMS[id];
   if (!it) return null;
-  const builds = it.isComponent ? COMPLETED_ITEM_IDS.filter((c) => ITEMS[c]?.recipe?.includes(id)) : [];
+  const builds = it.isComponent
+    ? RECIPE_ORDER.flatMap((part) => {
+        const made = combineItems(id, `DA_Component_${part}`);
+        return made ? [made] : [];
+      })
+    : [];
   const img = (item: string) => (
     <span title={ITEMS[item]?.name}>{ITEMS[item]?.iconUrl && <img src={ITEMS[item].iconUrl} alt="" referrerPolicy="no-referrer" />}</span>
   );
@@ -207,19 +218,22 @@ export function ItemTip({ id, bench }: { id: string; bench?: string[] }) {
           {img(it.recipe[0])}<b>+</b>{img(it.recipe[1])}
         </div>
       )}
-      {builds.length > 0 && (
+      {brief && builds.length > 0 && <div className="tip-body tip-hint"><p>오른쪽 클릭으로 조합표 확인</p></div>}
+      {!brief && builds.length > 0 && (
         <div className="tip-builds" data-testid="selected-item-recipes">
           {builds.map((c) => {
             const [x, y] = ITEMS[c].recipe!;
             const other = x === id ? y : x;
             return (
-              <div key={c} className={bench && bench.filter((b) => b === other).length > (other === id ? 1 : 0) ? 'ready' : ''}>
-                {img(other)}{img(c)}<i>{ITEMS[c].name}</i>
+              <div key={c} onPointerEnter={() => setOpen(c)} onPointerLeave={() => setOpen(null)} className={bench && bench.filter((b) => b === other).length > (other === id ? 1 : 0) ? 'ready' : ''}>
+                <b>+</b>{img(other)}<b>›</b>{img(c)}<i>{ITEMS[c].name}</i>
+                
               </div>
             );
           })}
         </div>
       )}
+      {open && <div className="unit-tip tip-side"><ItemTip id={open} /></div>}
     </>
   );
 }

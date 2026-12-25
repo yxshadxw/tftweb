@@ -301,6 +301,15 @@ interface ParticleState {
   color: THREE.Color;
 }
 
+/** Meadow, violet dusk, snow, autumn, moonlit water. */
+const ARENA_THEMES: Array<{ hue: number; sat: number; light: number; floor?: string }> = [
+  { hue: 0, sat: 1, light: 1 },
+  { hue: 185, sat: 0.95, light: 0.95 },
+  { hue: 110, sat: 0.28, light: 1.08 },
+  { hue: -62, sat: 1.15, light: 0.95, floor: 'sepia(0.75) saturate(1.7) brightness(0.85)' },
+  { hue: 115, sat: 1.05, light: 0.72 },
+];
+
 export class TftArenaScene {
   private container: HTMLDivElement;
   private hudOverlayEl: HTMLDivElement;
@@ -526,7 +535,14 @@ export class TftArenaScene {
     this.scene.add(rimCyan);
 
     // Build the classic low-profile TFT board and surrounding benches.
+    const before = this.scene.children.length;
     this.buildArenaEnvironment();
+    for (const part of this.scene.children.slice(before)) {
+      part.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() === 0) this.arenaMats.set(m, m.color.clone());
+      });
+    }
 
     // Hover hex highlight ring
     const hoverGeo = new THREE.RingGeometry(HEX_RADIUS * 0.78, HEX_RADIUS * 0.96, 6);
@@ -1370,6 +1386,49 @@ export class TftArenaScene {
     this.stage.seat(players, this.tactician);
   }
 
+  private arenaMats = new Map<THREE.MeshStandardMaterial, THREE.Color>();
+  private arenaTheme = 0;
+  private themeFloors = new Map<number, THREE.Texture>();
+
+  /** Repaints the arena: 0 is the own meadow, the others belong to the opponents. */
+  public setArenaTheme(theme: number): void {
+    if (theme === this.arenaTheme) return;
+    this.arenaTheme = theme;
+    const look = ARENA_THEMES[theme] ?? ARENA_THEMES[0];
+    const paint = (to: THREE.Color, from: THREE.Color) => {
+      const hsl = { h: 0, s: 0, l: 0 };
+      from.getHSL(hsl);
+      return to.setHSL((hsl.h + look.hue / 360 + 1) % 1, Math.min(1, hsl.s * look.sat), Math.min(1, hsl.l * look.light));
+    };
+    const own = this.textures.stageAlbedo;
+    for (const [m, color] of this.arenaMats) {
+      if (this.interestOrbsPlayer.some((o) => o.material === m)) continue;
+      if (m.map === own || [...this.themeFloors.values()].includes(m.map!)) m.map = theme ? this.themeFloor(theme) : own;
+      else paint(m.color, color);
+    }
+    paint(this.scene.background as THREE.Color, new THREE.Color('#1d2e1e'));
+    paint((this.scene.fog as THREE.FogExp2).color, new THREE.Color('#223320'));
+  }
+
+  private themeFloor(theme: number): THREE.Texture {
+    let tex = this.themeFloors.get(theme);
+    if (!tex) {
+      const look = ARENA_THEMES[theme];
+      const src = this.textures.stageAlbedo.image as HTMLCanvasElement;
+      const canvas = document.createElement('canvas');
+      canvas.width = src.width;
+      canvas.height = src.height;
+      const g = canvas.getContext('2d')!;
+      g.filter = look.floor ?? `hue-rotate(${look.hue}deg) saturate(${look.sat}) brightness(${look.light})`;
+      g.drawImage(src, 0, 0);
+      tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = this.textures.stageAlbedo.colorSpace;
+      tex.anisotropy = this.textures.stageAlbedo.anisotropy;
+      this.themeFloors.set(theme, tex);
+    }
+    return tex;
+  }
+
   public setBoardStage(stage: BoardStage): void {
     this.boardFx.setStage(stage);
   }
@@ -1378,8 +1437,8 @@ export class TftArenaScene {
     this.boardFx.driveTruck();
   }
 
-  public openPortal(): void {
-    this.boardFx.openPortal();
+  public openPortal(away = false): void {
+    this.boardFx.openPortal(away);
   }
 
   public setCarouselRunTarget(offerId: string | null): void {
@@ -1799,7 +1858,7 @@ export class TftArenaScene {
     enemyUnits.forEach((u) => upsert(u, 'enemy'));
 
     for (const [uid, entry] of this.unitVisuals) {
-      if (benchOnly && (entry.location !== 'bench' || entry.team !== 'player')) continue;
+      if (benchOnly && entry.location !== 'bench') continue;
       if (!aliveIds.has(uid)) {
         this.removeUnitVisual(uid);
       }
@@ -3745,6 +3804,7 @@ export class TftArenaScene {
     this.lootOrbs.dispose();
     this.skillFx.dispose();
     this.boardFx.dispose();
+    for (const t of this.themeFloors.values()) t.dispose();
     this.textures.dispose();
     this.composer?.dispose();
     this.bloomPass?.dispose();

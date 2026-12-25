@@ -10,7 +10,7 @@ type Rarity = LootOrb['rarity'];
 // Grey, blue and gold follow Set 19 footage; prismatic is the same marble in its own colours.
 const LOOK: Record<Rarity, { dark: string; mid: string; glow: string; body: number; prism: number; halo?: string; sheen?: number; size?: number }> = {
   common: { dark: '#2a323b', mid: '#5d6a76', glow: '#f4f8ff', body: 0.5, prism: 0 },
-  blue: { dark: '#1b2596', mid: '#2c7dff', glow: '#4ff2ff', body: 1, prism: 0 },
+  blue: { dark: '#1b2596', mid: '#1f8dff', glow: '#4ff2ff', body: 1, prism: 0, size: 1.2 },
   gold: { dark: '#8a2c08', mid: '#ff9200', glow: '#ffd800', body: 1, prism: 0, halo: '#ff8410', sheen: 1, size: 1.5 },
   prismatic: { dark: '#3f1c9c', mid: '#d47bff', glow: '#ffffff', body: 1, prism: 1, size: 1.5 },
 };
@@ -53,15 +53,22 @@ void main() {
   vec3 mid = mix(uMid, rainbow, uPrism);
   vec3 col = mix(uDark, mid, arms * 0.85) + uGlow * edge * 0.28;
   col *= 0.86 + 0.24 * vP.y;
+  // Prismatic marbles (Set 19 footage): violet in the middle, pink to the left, orange below, mint above.
+  vec3 pool = mix(vec3(0.33, 0.13, 0.80), vec3(0.93, 0.27, 0.62), smoothstep(0.0, 0.8, dot(vP, vec2(-0.85, 0.2)) + 0.18 * s));
+  pool = mix(pool, vec3(1.0, 0.42, 0.14), smoothstep(0.1, 0.8, -vP.y + 0.15 * s));
+  pool = mix(pool, vec3(0.24, 0.86, 0.60), smoothstep(0.3, 0.95, vP.y + 0.15 * s));
+  col = mix(col, pool + 0.12 * arms, uPrism);
   // Gold marbles shimmer pink at the top left and mint along the edge.
   col = mix(col, vec3(0.8, 0.2, 0.5), uSheen * 0.38 * smoothstep(0.05, 0.85, dot(vP, vec2(-0.62, 0.78))));
   col = mix(col, vec3(0.55, 1.0, 0.72), uSheen * 0.75 * pow(max(0.0, sin(a * 1.5 + 2.2 + uTime * 0.4)), 14.0) * smoothstep(0.55, 0.85, r));
   vec2 m = vP / 1.24 + 0.5;
   float mark = m.x > 0.0 && m.x < 1.0 && m.y > 0.0 && m.y < 1.0 ? texture2D(uMark, m).a : 0.0;
   col = mix(col, uGlow, mark);
-  vec3 ring = mix(uGlow, rainbow, uPrism * 0.6);
+  vec3 ring = uGlow;
   col = mix(col, ring, clamp(rim + step(0.98, r), 0.0, 1.0));
-  col = mix(col, uHalo, smoothstep(0.98, 1.12, r));
+  // Its halo runs from cyan at the top left to yellow at the bottom right.
+  vec3 halo2 = mix(uHalo, mix(vec3(0.35, 0.95, 1.0), vec3(1.0, 0.93, 0.35), smoothstep(-0.9, 0.9, dot(vP, vec2(0.7, -0.7)))), uPrism);
+  col = mix(col, halo2, smoothstep(0.98, 1.12, r));
   gl_FragColor = vec4(col, clamp(max(max(body * max(uBody, mark), rim), halo * (0.75 + 0.25 * uSheen)), 0.0, 1.0));
 }
 `;
@@ -91,11 +98,11 @@ interface OrbEntry {
 }
 
 /** What lies on the board: a lone anvil and plain gold are not wrapped in an orb. */
-export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds'>): 'orb' | 'anvil' | 'gold' {
+export function lootShape(o: Pick<LootOrb, 'orbKind' | 'gold' | 'itemId' | 'itemIds' | 'champId' | 'champIds' | 'anvils'>): 'orb' | 'anvil' | 'gold' {
   const items = (o.itemIds?.length ?? 0) + (o.itemId ? 1 : 0);
   const champs = (o.champIds?.length ?? 0) + (o.champId ? 1 : 0);
   if ((o.orbKind === 'component_anvil' || o.orbKind === 'completed_anvil') && items === 1 && champs === 0 && o.gold === 0) return 'anvil';
-  return items === 0 && champs === 0 && o.gold > 0 ? 'gold' : 'orb';
+  return items === 0 && champs === 0 && !o.anvils && o.gold > 0 ? 'gold' : 'orb';
 }
 
 interface Bit {

@@ -24,6 +24,11 @@ interface GameHudProps {
   onBlingOffer: (cashOut: boolean) => void;
 }
 
+/** A figure on a pedestal: the stage, and the opening round. */
+const StageFigure = () => (
+  <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="5" r="3" fill="currentColor" /><path d="M4.500 9.500h11l-2 4h3l1.500 4H2l1.500-4h3z" fill="currentColor" /></svg>
+);
+
 /** Top centre: round, the stage's rounds, clock and the draining bar. */
 function StageBar({ hud }: { hud: GameHudSnapshot }) {
   const left = Math.max(0, Math.min(100, (hud.timerSec / Math.max(1, hud.timerTotalSec)) * 100));
@@ -31,13 +36,13 @@ function StageBar({ hud }: { hud: GameHudSnapshot }) {
     <div className="stage-bar">
       <div className="stage-plate">
         <span className="stage-label" data-testid="stage-label">
-          <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="5" r="3" fill="currentColor" /><path d="M4.500 9.500h11l-2 4h3l1.500 4H2l1.500-4h3z" fill="currentColor" /></svg>
+          <StageFigure />
           {hud.stageLabel}
         </span>
         <span className="stage-rounds">
           {hud.scheduleInStage.map((r) => (
-            <i key={r.label} title={r.label} className={`${r.current ? 'now' : r.done ? 'done' : ''} ${r.type}`}>
-              <img src={getRoundIconUrl(r.label, r.type)} alt={r.label} referrerPolicy="no-referrer" />
+            <i key={r.label} title={r.label} className={`${r.current ? 'now' : r.done ? 'done' : ''} ${r.lost ? 'lost' : ''} ${r.type}`}>
+              {r.type === 'opening' ? <StageFigure /> : <img src={getRoundIconUrl(r.label, r.type, r.augment)} alt={r.label} referrerPolicy="no-referrer" />}
             </i>
           ))}
         </span>
@@ -158,7 +163,8 @@ function PlayersRail({ hud, onScout }: { hud: GameHudSnapshot; onScout: (id: str
       {tab === 'players' ? (
         <div className="pl-list">
           {hud.players.map((p) => {
-            const against = !p.isHuman && !hud.isPveRound && hud.phase !== 'carousel' && p.name === hud.currentOpponentName;
+            const mark = p.eliminated ? undefined : hud.fightMarks[p.id];
+            const notice = hud.upgradeNotices.find((n) => n.playerId === p.id);
             return (
               <button
                 key={p.id}
@@ -167,12 +173,17 @@ function PlayersRail({ hud, onScout }: { hud: GameHudSnapshot; onScout: (id: str
                 title={`${p.name} · ${p.level}레벨 · 체력 ${p.hp}`}
                 className={`pl-row ${p.isHuman ? 'self' : ''} ${p.eliminated ? 'out' : ''} ${hud.scoutingId === p.id ? 'viewing' : ''}`}
               >
-                {!p.isHuman && <span className="pl-name">{p.name}</span>}
+                {notice ? (
+                  <span className="pl-notice">
+                    <ChampionPortrait champId={notice.champId} />
+                    <span><small>{p.name}</small>{CHAMPIONS[notice.champId]?.name}<i>{'★'.repeat(notice.star)}</i></span>
+                  </span>
+                ) : !p.isHuman && <span className="pl-name">{p.name}</span>}
                 <span className="pl-tag">
                   <b className="pl-hp">{p.eliminated ? 0 : p.hp}</b>
-                  {against && <Swords size="0.850em" />}
+                  {mark && <i className={`pl-mark ${mark}`}>{mark === 'maybe' ? <Swords size="0.850em" /> : mark === 'busy' ? '•••' : mark === 'won' ? '✓' : '✕'}</i>}
                 </span>
-                <Avatar p={p} hpClass={p.isHuman ? 'self' : against ? 'foe' : 'other'} />
+                <Avatar p={p} hpClass={p.isHuman ? 'self' : 'foe'} />
               </button>
             );
           })}
@@ -367,7 +378,7 @@ export function GameHud(props: GameHudProps) {
   const traitRows = allTraits ? hud.activeTraits : hud.activeTraits.slice(0, TRAIT_ROWS);
   const hidden = hud.activeTraits.length - TRAIT_ROWS;
   const quest = tip?.kind === 'quest' ? hud.quests.find((q) => q.id === tip.id) : undefined;
-  const augment = tip?.kind === 'augment' ? hud.augments.find((a) => a.id === tip.id) : undefined;
+  const augment = tip?.kind === 'augment' ? [...hud.augments, ...hud.enemyAugments].find((a) => a.id === tip.id) : undefined;
 
   return (
     <div className={`game-hud phase-${hud.phase}`}>
@@ -380,13 +391,13 @@ export function GameHud(props: GameHudProps) {
         <button type="button" tabIndex={-1} onClick={(e) => { e.currentTarget.blur(); props.onPause(); }} aria-label="설정" title="설정"><Settings size="1.500em" /></button>
       </div>
 
-      {hud.augments.length > 0 && (
-        <div className="aug-chip" data-testid="augment-chip">
-          {hud.augments.map((a) => (
+      {hud.phase !== 'carousel' && ([['', hud.augments], ['foe', hud.enemyAugments]] as const).map(([side, list]) => list.length > 0 && (
+        <div key={side} className={`aug-chip ${side}`} data-testid={side ? 'enemy-augment-chip' : 'augment-chip'}>
+          {list.map((a) => (
             <span key={a.id} {...tipOn('augment', a.id)}>{a.iconUrl ? <img src={a.iconUrl} alt={a.name} referrerPolicy="no-referrer" /> : '✦'}</span>
           ))}
         </div>
-      )}
+      ))}
 
       <div className="left-rail">
         <div className="rack" style={{ '--cols': columns } as React.CSSProperties}>

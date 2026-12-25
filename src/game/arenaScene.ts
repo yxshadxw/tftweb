@@ -1,3 +1,4 @@
+import { CentralStage, STAGE_X, type StageGuest, type StagePlayer } from './centralStage';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -188,6 +189,7 @@ interface UnitVisualEntry {
   hidden?: boolean;
   giant?: boolean;
   gilded?: boolean;
+  statue?: boolean;
   wasGilded?: boolean;
   lift?: number;
   sizeMul?: number;
@@ -336,7 +338,12 @@ export class TftArenaScene {
 
   private carouselGroup: THREE.Group;
   private carouselSwirl: THREE.Group | null = null;
-  private carouselUnits: Array<{ offerId: string; rig: ChampionRig; itemMesh: THREE.Object3D; angle: number }> = [];
+  private carouselUnits: Array<{ offerId: string; rig: ChampionRig; itemMesh: THREE.Object3D; angle: number; owner?: StageGuest; caught?: boolean }> = [];
+  private carouselRing = new THREE.Group();
+  private carouselKey = '';
+  /** The shared stage of 1-1 and of the draft rounds. */
+  private stage!: CentralStage;
+  private gathering = false;
   private carouselActive = false;
   private carouselRunTargetId: string | null = null;
   private opponentTactician: THREE.Group | null = null;
@@ -572,6 +579,9 @@ export class TftArenaScene {
     this.carouselGroup = this.buildCarouselDais();
     this.carouselGroup.visible = false;
     this.scene.add(this.carouselGroup);
+    this.scene.add(this.carouselRing);
+    this.stage = new CentralStage(this.textures.contactShadow, this.hudOverlayEl);
+    this.scene.add(this.stage.group);
 
     // Tactician (Little Legend)
     this.tactician = buildTacticianRig(this.textures.contactShadow);
@@ -1307,22 +1317,57 @@ export class TftArenaScene {
     this.currentPhase = phase;
     this.isTitleScreen = isTitle;
     this.carouselActive = phase === 'carousel' && !isTitle;
-    const showCarousel = this.carouselActive || isTitle;
-    this.carouselGroup.visible = showCarousel;
+    this.carouselGroup.visible = isTitle;
+    this.carouselRing.visible = this.carouselActive;
     if (this.carouselActive && !wasCarousel) {
-      // Real TFT: at the carousel the Tactician runs onto the shared island with everyone else.
       this.carouselRunTargetId = null;
-      this.tactician.position.set(0, 0, 0);
-      this.tacticianTarget.set(0, 0, 0);
-    } else if (!this.carouselActive && wasCarousel && !isTitle) {
+      this.enterStage();
+    } else if (!this.carouselActive && wasCarousel) {
       this.carouselRunTargetId = null;
-      this.tacticianTarget.set(-7.7, 0, 2.9);
-      // Restore all alive board/bench units when returning from the carousel zone.
-      for (const u of this.unitVisuals.values()) {
-        if (u.alive) u.rig.root.visible = true;
-      }
+      this.leaveStage();
     }
     // Keep invisible hit targets active in every phase; the reference arena has no visible hex grid.
+  }
+
+  private get onStage(): boolean {
+    return this.carouselActive || this.gathering;
+  }
+
+  private enterStage(): void {
+    this.stage.reset(this.carouselActive);
+    this.stage.show(true);
+    this.tactician.position.copy(this.stage.homeOfHuman);
+    this.tactician.rotation.y = Math.PI;
+    this.tacticianTarget.copy(this.stage.homeOfHuman);
+    this.stageCut = true;
+  }
+
+  private leaveStage(): void {
+    if (this.onStage) return;
+    this.stage.show(false);
+    this.tacticianTarget.set(-7.7, 0, 2.9);
+    this.tactician.position.copy(this.tacticianTarget);
+    this.stageCut = true;
+    for (const u of this.unitVisuals.values()) if (u.alive) u.rig.root.visible = true;
+  }
+  /** The camera jumps between the arena and the stage. */
+  private stageCut = false;
+
+  /** 1-1: everyone gathers around the champion that opens the show. */
+  public setGathering(on: boolean, presenterId: string | null): void {
+    if (on) this.stage.present(presenterId, (id) => buildChampionRig(id, 1, 'player', this.textures.contactShadow).root);
+    if (this.gathering === on) return;
+    this.gathering = on;
+    if (on) this.enterStage();
+    else {
+      this.stage.present(null, () => new THREE.Group());
+      this.leaveStage();
+    }
+  }
+
+  public setStagePlayers(players: StagePlayer[], draftOrder: string[]): void {
+    this.stage.draft(draftOrder);
+    this.stage.seat(players, this.tactician);
   }
 
   public setBoardStage(stage: BoardStage): void {
@@ -1537,10 +1582,15 @@ export class TftArenaScene {
   }
 
   public syncCarousel(offers: CarouselOffer[]): void {
-    // Clear previous carousel units
+    const key = offers.map((o) => `${o.id}:${o.champId}:${o.itemId}`).join('|');
+    if (key === this.carouselKey && (offers.some((o) => o.taken) || !this.carouselUnits.some((cu) => cu.owner))) {
+      for (const o of offers) if (o.taken) this.claimCarouselUnit(o.id, o.takenBy ?? '');
+      return;
+    }
+    this.carouselKey = key;
     for (const cu of this.carouselUnits) {
-      this.carouselGroup.remove(cu.rig.root);
-      this.carouselGroup.remove(cu.itemMesh);
+      this.carouselRing.remove(cu.rig.root);
+      this.carouselRing.remove(cu.itemMesh);
     }
     this.carouselUnits = [];
 
@@ -1552,26 +1602,25 @@ export class TftArenaScene {
       rig.root.traverse((ch) => {
         ch.userData = { kind: 'carousel', offerId: offer.id };
       });
-      // Golden pick halo under each rotating champion.
-      const haloGeo = new THREE.RingGeometry(0.62, 0.9, 24);
+      // A thin ring in the colour of the champion's cost.
+      const haloGeo = new THREE.RingGeometry(1.0, 1.1, 40);
       haloGeo.rotateX(-Math.PI / 2);
       const halo = new THREE.Mesh(
         haloGeo,
         new THREE.MeshBasicMaterial({
-          color: '#ffd452',
+          color: ['#8d94a0', '#28b35a', '#2f7de0', '#c23fe0', '#f0b030'][Math.min(5, Math.max(1, CHAMPIONS[offer.champId]?.cost ?? 1)) - 1],
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.95,
           side: THREE.DoubleSide,
           depthWrite: false,
-          blending: THREE.AdditiveBlending,
         }),
       );
       halo.position.y = 0.06;
       halo.userData = { kind: 'carousel', offerId: offer.id };
       rig.root.add(halo);
       const radius = 3.9;
-      rig.root.position.set(Math.cos(angle) * radius, 0.08, Math.sin(angle) * radius);
-      this.carouselGroup.add(rig.root);
+      rig.root.position.set(STAGE_X + Math.cos(angle) * radius, 0.08, Math.sin(angle) * radius);
+      this.carouselRing.add(rig.root);
 
       const it = ITEMS[offer.itemId];
       const itemGroup = new THREE.Group();
@@ -1630,8 +1679,8 @@ export class TftArenaScene {
         frame.visible = false;
         itemGroup.add(borderPlate, innerBg, sprite);
       }
-      itemGroup.position.set(Math.cos(angle) * radius, 2.35, Math.sin(angle) * radius);
-      this.carouselGroup.add(itemGroup);
+      itemGroup.position.set(STAGE_X + Math.cos(angle) * radius, 2.35, Math.sin(angle) * radius);
+      this.carouselRing.add(itemGroup);
 
       this.carouselUnits.push({ offerId: offer.id, rig, itemMesh: itemGroup, angle });
     });
@@ -1821,6 +1870,7 @@ export class TftArenaScene {
       entry.lying = u.lying;
       entry.giant = u.giant;
       entry.gilded = u.gilded;
+      entry.statue = u.statue;
       if (entry.hidden && !u.hidden) {
         // Jumps down from the truck.
         entry.rig.root.visible = true;
@@ -1849,6 +1899,9 @@ export class TftArenaScene {
       if (entry.shieldMat && (entry.shieldMat.uniforms.uFill.value > 0) !== !!u.songShield) {
         entry.shieldMat.uniforms.uFill.value = u.songShield ? 0.42 : 0;
         (entry.shieldMat.uniforms.uColor.value as THREE.Color).set(u.songShield ? '#a80f45' : '#cfeaff');
+      }
+      if (entry.shieldMat && !u.songShield) (entry.shieldMat.uniforms.uColor.value as THREE.Color).set(u.goldShield ? '#ffab2e' : '#cfeaff');
+      if (entry.shieldMat && (entry.shieldMat.blending === THREE.NormalBlending) !== !!u.songShield) {
         entry.shieldMat.blending = u.songShield ? THREE.NormalBlending : THREE.AdditiveBlending;
         entry.shieldMat.needsUpdate = true;
       }
@@ -2165,43 +2218,20 @@ export class TftArenaScene {
     this.suckAnims.push(funnelAnim);
   }
 
-  /** Carousel pick: the champion (and its held item) is sucked out of the ring into the Tactician. */
+  /** Draft pick: the champion leaves the circle and follows whoever took it back to their panel. */
   public playCarouselSuck(offerId: string): void {
-    const idx = this.carouselUnits.findIndex((cu) => cu.offerId === offerId);
-    if (idx === -1) return;
-    const cu = this.carouselUnits[idx];
-    this.carouselUnits.splice(idx, 1);
+    this.claimCarouselUnit(offerId, null);
+    this.tacticianTarget.copy(this.stage.homeOfHuman);
+  }
 
-    const pull = (obj: THREE.Object3D, isItem: boolean) => {
-      this.scene.attach(obj);
-      obj.rotation.z = 0;
-      const from = obj.position.clone();
-      const anim: SuckAnim = {
-        obj,
-        t: 0,
-        duration: isItem ? 0.56 : 0.5,
-        from,
-        toX: 0,
-        toZ: 0,
-        toY: 1.1,
-        followTactician: true,
-        spiral: isItem ? 1.0 : 0.7,
-        arc: isItem ? 1.1 : 0.65,
-        spin: isItem ? 16 : 10,
-        startScale: isItem ? 1 : Math.min(1.35, cu.rig.baseScale * 1.15),
-        endScale: isItem ? 0.08 : cu.rig.baseScale * 0.03,
-        color: isItem ? '#ffd452' : '#b78cff',
-        onDone: isItem
-          ? undefined
-          : () => {
-              this.spawnBurst(this.tactician.position.x, 1.2, this.tactician.position.z, '#ffd452', 20);
-              this.spawnRing(this.tactician.position.x, this.tactician.position.z, '#ffe6a3', 2.2);
-            },
-      };
-      this.suckAnims.push(anim);
-    };
-    pull(cu.rig.root, false);
-    pull(cu.itemMesh, true);
+  /** `name` null is the player themself. */
+  private claimCarouselUnit(offerId: string, name: string | null): void {
+    const cu = this.carouselUnits.find((x) => x.offerId === offerId);
+    if (!cu || cu.owner) return;
+    cu.owner = this.stage.guests.find((g) => (name === null ? g.isHuman : g.name === name));
+    if (!cu.owner) return;
+    if (cu.owner.isHuman) cu.caught = true;
+    else cu.owner.prey = cu.rig.root;
   }
 
   public openLootOrb(orbId: string, items: string[], gold: number): void {
@@ -2401,7 +2431,7 @@ export class TftArenaScene {
     itemRow.style.alignItems = 'center';
     itemRow.style.gap = '2px';
     itemRow.style.marginTop = '2px';
-    itemRow.style.paddingLeft = def?.isPvE ? '0' : '12px';
+    itemRow.style.paddingLeft = '12px';
     itemRow.style.minHeight = '14px';
 
     const stars = document.createElement('div');
@@ -2412,7 +2442,7 @@ export class TftArenaScene {
     stars.style.letterSpacing = '-0.05em';
     stars.style.textShadow = '0 1px 2px rgba(0,0,0,0.95)';
     stars.style.color = entry.star >= 4 ? '#1e1606' : '#fff8e0';
-    stars.textContent = def?.isPvE ? '' : '★'.repeat(entry.star);
+    stars.textContent = '★'.repeat(entry.star);
 
 
     const hpRow = document.createElement('div');
@@ -2421,12 +2451,12 @@ export class TftArenaScene {
     hpRow.style.gap = '0px';
 
     stars.style.flexShrink = '0';
-    stars.style.minWidth = def?.isPvE ? '0' : '13px';
-    stars.style.height = def?.isPvE ? '0' : '13px';
-    stars.style.display = def?.isPvE ? 'none' : 'flex';
+    stars.style.minWidth = '13px';
+    stars.style.height = '13px';
+    stars.style.display = 'flex';
     stars.style.alignItems = 'center';
     stars.style.justifyContent = 'center';
-    stars.style.padding = def?.isPvE ? '0' : '0 2px';
+    stars.style.padding = '0 2px';
     stars.style.background =
       entry.star >= 4
         ? 'linear-gradient(135deg, #f4f0ff, #b78cff 35%, #6ff3ff 65%, #ffe066)'
@@ -2509,8 +2539,8 @@ export class TftArenaScene {
   private updateDomBarStars(entry: UnitVisualEntry): void {
     if (!entry.domStars) return;
     const def = CHAMPIONS[entry.champId];
-    entry.domStars.textContent = def?.isPvE ? '' : '★'.repeat(entry.star);
-    entry.domStars.style.display = def?.isPvE ? 'none' : 'flex';
+    entry.domStars.textContent = '★'.repeat(entry.star);
+    entry.domStars.style.display = 'flex';
     entry.domStars.style.color = entry.star >= 4 ? '#1e1606' : '#fff8e0';
     entry.domStars.style.background =
       entry.star >= 4
@@ -2608,7 +2638,7 @@ export class TftArenaScene {
 
     // 1. Carousel: clicking a champion makes the Tactician run over; the champion is grabbed on touch.
     if (this.carouselActive) {
-      const hits = this._raycaster.intersectObjects(this.carouselGroup.children, true);
+      const hits = this._raycaster.intersectObjects(this.carouselRing.children, true);
       for (const h of hits) {
         if (h.object.userData?.kind === 'carousel' && h.object.userData.offerId) {
           this.callbacks.onCarouselTarget(h.object.userData.offerId);
@@ -2617,6 +2647,8 @@ export class TftArenaScene {
       }
       return;
     }
+
+    if (this.gathering) return;
 
     // 3. Unit picking / dragging / item equipping
     const unitRoots = Array.from(this.unitVisuals.values())
@@ -2967,10 +2999,9 @@ export class TftArenaScene {
       const a = this.elapsed * 0.16;
       this._camPos.set(Math.sin(a) * 21.5, 15.5, Math.cos(a) * 20.5);
       this._camLook.set(0, 0.4, 0);
-    } else if (this.carouselActive) {
-      // Shared draft: move the camera smoothly into the dedicated carousel island view.
-      this._camPos.set(0, 11.2, 10.6);
-      this._camLook.set(0, 0.85, 0);
+    } else if (this.onStage) {
+      this._camPos.set(STAGE_X, 21.5, 21);
+      this._camLook.set(STAGE_X, 0, 2.6);
     } else if (this.cameraPreset === 'close') {
       // Closer action framing that still keeps the player's bench above the Shop Dock.
       this._camPos.set(0, 15.2, 16.8);
@@ -2993,11 +3024,13 @@ export class TftArenaScene {
     }
 
     const k = 1 - Math.exp(-5.5 * dt);
-    this.camera.position.lerp(this._camPos, k);
+    if (this.stageCut) this.camera.position.copy(this._camPos);
+    else this.camera.position.lerp(this._camPos, k);
+    this.stageCut = false;
     this.camera.lookAt(this._camLook);
 
-    // Shared draft hides the board units so the carousel island is the focus.
-    if (this.carouselActive) {
+    this.stage.update(dt, this.elapsed);
+    if (this.onStage) {
       for (const u of this.unitVisuals.values()) {
         if (u.rig.root.visible) u.rig.root.visible = false;
       }
@@ -3064,20 +3097,42 @@ export class TftArenaScene {
     // 2. Rotate Carousel portal champions facing forward along the circle tangent
     if (this.carouselGroup.visible) {
       if (this.carouselSwirl) this.carouselSwirl.rotation.y += dt * 1.7;
+    }
+    if (this.carouselRing.visible) {
       const rot = this.elapsed * 0.55;
       const radius = 3.9;
       for (const cu of this.carouselUnits) {
-        const a = cu.angle + rot;
-        const bob = Math.abs(Math.sin(this.elapsed * 4.2 + cu.angle * 2)) * 0.14;
-        cu.rig.root.position.set(Math.cos(a) * radius, 0.08 + bob, Math.sin(a) * radius);
-        cu.rig.root.rotation.y = -a;
-        cu.rig.root.rotation.z = Math.sin(this.elapsed * 4.2 + cu.angle * 2) * 0.04;
-        cu.itemMesh.position.set(
-          Math.cos(a) * radius,
-          2.25 + Math.sin(this.elapsed * 3 + cu.angle) * 0.14,
-          Math.sin(a) * radius,
-        );
-        cu.itemMesh.rotation.y += dt * 2.2;
+        const root = cu.rig.root;
+        const g = cu.owner;
+        if (g && !cu.caught) {
+          const x = g.rig.position.x + (g.isHuman ? 0 : STAGE_X);
+          if (Math.hypot(root.position.x - x, root.position.z - g.rig.position.z) < 1.1) {
+            cu.caught = true;
+            g.prey = null;
+          }
+        }
+        if (g && cu.caught) {
+          // At the owner's heels, all the way home.
+          const x = g.rig.position.x + (g.isHuman ? 0 : STAGE_X);
+          const dx = x - root.position.x;
+          const dz = g.rig.position.z - root.position.z;
+          const gap = Math.hypot(dx, dz);
+          if (gap > 1.5) {
+            const step = Math.min(gap - 1.5, dt * 11);
+            root.position.x += (dx / gap) * step;
+            root.position.z += (dz / gap) * step;
+            root.rotation.y = Math.atan2(dx, dz);
+          }
+          root.position.y = 0.08;
+          root.rotation.z = 0;
+        } else {
+          const a = cu.angle + rot;
+          root.position.set(STAGE_X + Math.cos(a) * radius, 0.08 + Math.abs(Math.sin(this.elapsed * 4.2 + cu.angle * 2)) * 0.1, Math.sin(a) * radius);
+          root.rotation.y = -a;
+          root.rotation.z = Math.sin(this.elapsed * 4.2 + cu.angle * 2) * 0.04;
+        }
+        // The item stands upright over its head.
+        cu.itemMesh.position.set(root.position.x, 2.75, root.position.z);
       }
     }
 
@@ -3145,7 +3200,7 @@ export class TftArenaScene {
       }
 
       // The Tactician bursts any orb it walks over.
-      if (!this.isTitleScreen && !this.carouselActive) {
+      if (!this.isTitleScreen && !this.onStage) {
         const orb = this.lootOrbs.near(this.tactician.position.x, this.tactician.position.z, 1);
         if (orb) this.callbacks.onPickupOrb(orb.id);
       }
@@ -3383,9 +3438,9 @@ export class TftArenaScene {
       }
 
       // Zhonya's Paradox, footage: the whole champion is bright gold and fights on.
-      if (u.gilded && u.alive) {
+      if ((u.gilded || u.statue) && u.alive) {
         u.wasGilded = true;
-        u.rig.setGilded(true);
+        u.rig.setGilded(true, u.statue);
         continue;
       }
       if (u.wasGilded) {
@@ -3579,7 +3634,8 @@ export class TftArenaScene {
     // Use cached overlay size: reading clientWidth every frame forces a layout reflow.
     const w = this.overlayW || window.innerWidth;
     const h = this.overlayH || window.innerHeight;
-    const showBars = !this.isTitleScreen && !this.carouselActive;
+    const showBars = !this.isTitleScreen && !this.onStage;
+    this.stage.layout(this.camera, w, h);
 
     for (const u of this.unitVisuals.values()) {
       if (!u.domBar) continue;
@@ -3636,7 +3692,7 @@ export class TftArenaScene {
     }
 
     // Update Tactician floating nameplate & green HP bar
-    if (!showBars) {
+    if (this.isTitleScreen) {
       this.tacticianDomBar.style.display = 'none';
     } else {
       this._vec3.set(this.tactician.position.x, this.tactician.position.y + 1.9, this.tactician.position.z).project(this.camera);
@@ -3677,6 +3733,7 @@ export class TftArenaScene {
     el.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.tacticianDomBar.remove();
+    this.stage.dispose();
     for (const u of this.unitVisuals.values()) {
       u.domBar?.remove();
     }

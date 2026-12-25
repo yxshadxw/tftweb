@@ -1,3 +1,4 @@
+import { CHAMPIONS } from './game/data';
 import { useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { InGameRoomBar, MultiplayerLobby } from './components/MultiplayerLobby';
@@ -5,7 +6,6 @@ import { AuthScreen } from './components/AuthScreen';
 import {
   AugmentModal,
   AnvilModal,
-  CarouselOverlay,
   GameOverModal,
   PauseModal,
   RotateHint,
@@ -313,6 +313,9 @@ export default function App() {
     const selfPlayer = hud.players.find((p) => p.isHuman);
     sceneRef.current.setTacticianLabel(hud.playerName, selfPlayer?.hp ?? 100, hud.level);
     sceneRef.current.setInterestGold(hud.gold);
+    sceneRef.current.setStagePlayers(hud.players.filter((p) => !p.eliminated).map((p) => ({ id: p.id, name: p.name, hp: p.hp, level: p.level, isHuman: !!p.isHuman })), hud.carouselOrder);
+    const presenter = hud.encounter && Object.values(CHAMPIONS).find((c) => c.name === hud.encounter!.presenter);
+    sceneRef.current.setGathering(hud.screen === 'playing' && hud.stageLabel === '1-1', presenter ? presenter.id : null);
   }, [hud]);
 
   // Multiplayer rooms own their AI-fill setting; restore the local solo setting on the title screen.
@@ -518,12 +521,7 @@ export default function App() {
             />
           )}
 
-          {hud.phase === 'carousel' && (
-            <CarouselOverlay
-              hud={hud}
-              onPickCarousel={(id) => engine.pickCarousel(id)}
-            />
-          )}
+          {hud.stageLabel === '1-1' && hud.encounter && <div className="game-hud show-text">{hud.encounter.desc}</div>}
 
           <ManagerHexSync show={hud.managerHexes} scene={sceneRef.current} />
 
@@ -541,7 +539,7 @@ export default function App() {
 
           {plannerOpen && <TeamPlanner hud={hud} onClose={() => setPlannerOpen(false)} />}
 
-          {hud.phase !== 'augment' && hud.phase !== 'carousel' && !hud.anvilChoice && !hud.record?.offer && <ShopDock
+          {hud.phase !== 'augment' && hud.phase !== 'carousel' && hud.stageLabel !== '1-1' && hud.stageLabel !== '1-2' && !hud.anvilChoice && !hud.record?.offer && <ShopDock
             onOpenPlanner={() => setPlannerOpen(true)}
             hud={hud}
             dragSell={dragSell}

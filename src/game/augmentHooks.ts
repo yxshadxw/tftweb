@@ -40,6 +40,9 @@ export interface AugmentStatBonus {
   manaRegen: number;
 }
 
+/** Fighters and assassins, the roles Fighter Flight is about. */
+export const isSkirmisher = (champId: string): boolean => ['fighter', 'reaper'].includes(CHAMPIONS[champId]?.role ?? '');
+
 /** Static combat stats one augment gives one unit. Player rows run from 4 (front) to 7 (back). */
 export function augmentStatBonus(
   augmentId: string,
@@ -78,9 +81,9 @@ export function augmentStatBonus(
     case 'DA_Jazz19_DigOnThis':
       return CHAMPIONS[unit.champId]?.traits.includes('재즈') ? { hpPct: 0.22, dmgAmp: 0.11 } : {};
     case 'DA_FighterFlight':
-      return (CHAMPIONS[unit.champId]?.range ?? 9) <= 1 ? { asPct: 0.1 } : {};
+      return isSkirmisher(unit.champId) ? { asPct: 0.1 } : {};
     case 'DA_FighterFlightII':
-      return (CHAMPIONS[unit.champId]?.range ?? 9) <= 1 ? { asPct: 0.18 } : {};
+      return isSkirmisher(unit.champId) ? { asPct: 0.18 } : {};
     case 'DA_ItsMeBaby':
       return unit.row === 7 && unit.col === 6 ? { dmgAmp: 0.15, asPct: 0.15 } : {};
     case 'DA_URF':

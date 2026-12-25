@@ -258,6 +258,8 @@ export interface ShopSlot {
   slotIndex: number;
   champId: string | null;
   purchased: boolean;
+  /** Good FOURtune sells 2-star champions. */
+  star?: 1 | 2 | 3;
 }
 
 export interface CarouselOffer {
@@ -285,8 +287,12 @@ export interface LootOrb {
   fromX?: number;
   fromZ?: number;
   orbKind?: 'component' | 'component_anvil' | 'completed_anvil' | 'orb';
+  /** Anvils inside, each opened when the orb is. */
+  anvils?: Array<'component' | 'completed' | 'artifact'>;
   collected: boolean;
 }
+
+export type FightMark = 'maybe' | 'busy' | 'won' | 'lost';
 
 export interface PlayerSummary {
   id: string;
@@ -307,12 +313,15 @@ export interface PlayerSummary {
 export interface CombatUnitSnapshot {
   /** K/DA's song shield is a dark crimson dome instead of the usual pale bubble. */
   songShield?: boolean;
+  /** Bloodthirster's shield is golden. */
+  goldShield?: boolean;
   /** Off the board for a moment (HEARTSTEEL riding in on their truck). */
   hidden?: boolean;
   /** True Damage's GIANTS: huge and made of blue light. */
   giant?: boolean;
   /** Untouchable and solid gold (Zhonya's Paradox). */
   gilded?: boolean;
+  statue?: boolean;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';
@@ -434,6 +443,8 @@ export interface GameHudSnapshot {
   scheduleInStage: Array<{
     label: string;
     type: 'opening' | 'carousel' | 'pve' | 'pvp';
+    augment?: boolean;
+    lost?: boolean;
     current: boolean;
     done: boolean;
   }>;
@@ -509,6 +520,8 @@ export interface GameHudSnapshot {
     lockedUntil?: string;
   } | null;
   augments: AugmentDef[];
+  /** The opponent's, shown at the far side while fighting them. */
+  enemyAugments: AugmentDef[];
   augmentChoices: AugmentDef[];
   /** Component Buffet: the four components on offer, or null. */
   anvilChoice: ItemId[] | null;
@@ -540,6 +553,12 @@ export interface GameHudSnapshot {
   roomName?: string | null;
   roomHumanCount?: number;
   currentOpponentName: string;
+  /** Mark under each player's health: a possible opponent, still fighting, or how the fight went. */
+  fightMarks: Record<string, FightMark>;
+  /** Player ids in the order the draft lets them go. */
+  carouselOrder: string[];
+  /** Cards over the player list: somebody else just fielded an upgraded champion. */
+  upgradeNotices: Array<{ playerId: string; champId: string; star: number }>;
   isPveRound: boolean;
   roundResult: RoundResultSummary | null;
   aiFill: boolean;

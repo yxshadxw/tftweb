@@ -61,6 +61,7 @@ function shopDockEqual(prev: ShopDockProps, next: ShopDockProps): boolean {
     (slot, i) =>
       a.shop[i].champId === slot.champId &&
       a.shop[i].purchased === slot.purchased &&
+      a.shop[i].star === slot.star &&
       (!slot.champId || a.ownedCounts[slot.champId] === b.ownedCounts[slot.champId]),
   );
 }
@@ -159,11 +160,12 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
             </span>
             <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3l9 9-3 2.500-6-6-6 6L3 12zM12 11l6 6-2.500 2.500L12 16l-3.500 3.500L6 17z" fill="currentColor" /></svg>
           </button>
-          <button type="button" data-testid="reroll-btn" className="shop-roll" disabled={!canRoll} onClick={onReroll} title="상점 새로고침 (D)">
+          <button type="button" data-testid="reroll-btn" className="shop-roll" disabled={!canRoll} onClick={onReroll} title="새로고침 [D]: 상점을 새로고침해서 새로운 챔피언을 만나 보세요.">
             <span>
               새로고침
-              {hud.freeRerolls > 0 ? <small data-testid="free-rerolls-value" className="free">무료 {hud.freeRerolls}</small> : <small><StatIcon id="GOLD" />2</small>}
+              <small><StatIcon id="GOLD" />{hud.freeRerolls > 0 ? 0 : 2}</small>
             </span>
+            {hud.freeRerolls > 0 && <em data-testid="free-rerolls-value">{hud.freeRerolls}</em>}
             <svg viewBox="0 0 24 24" aria-hidden>
               <path d="M18.500 7A8.500 8.500 0 1 0 20.500 13" fill="none" stroke="currentColor" strokeWidth="3" />
               <path d="M21.500 2.500v8h-8z" fill="currentColor" />
@@ -188,14 +190,15 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
               );
             }
             const owned = hud.ownedCounts[def.id] ?? 0;
-            const upgrade = owned >= 8 ? 3 : owned % 3 === 2 ? 2 : 0;
-            const poor = hud.gold < def.cost;
+            const upgrade = slot.star ? slot.star : owned >= 8 ? 3 : owned % 3 === 2 ? 2 : 0;
+            const price = def.cost * 3 ** ((slot.star ?? 1) - 1);
+            const poor = hud.gold < price;
             return (
               <button
                 key={`${slot.slotIndex}_${slot.champId}`}
                 type="button"
                 data-testid={`shop-slot-${slot.slotIndex}`}
-                aria-label={`${def.name} 구매, ${def.cost}골드`}
+                aria-label={`${def.name}${slot.star ? ` ${slot.star}성` : ''} 구매, ${price}골드`}
                 aria-disabled={poor}
                 onClick={() => {
                   if (!poor) onBuySlot(slot.slotIndex);
@@ -220,7 +223,7 @@ export const ShopDock = memo(function ShopDock({ hud, dragSell, onBuyXp, onRerol
                 </span>
                 <span className="shop-name">
                   <span>{def.name}</span>
-                  <span><StatIcon id="GOLD" />{def.cost}</span>
+                  <span><StatIcon id="GOLD" />{price}</span>
                 </span>
               </button>
             );

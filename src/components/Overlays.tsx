@@ -47,34 +47,16 @@ export function FullscreenButton({ className = '', label = false }: { className?
   );
 }
 
-interface CarouselOverlayProps {
-  hud: GameHudSnapshot;
-  onPickCarousel: (offerId: string) => void;
-}
-
-export function CarouselOverlay({ hud }: CarouselOverlayProps) {
-  const waiting = hud.carouselReleaseIn > 0;
-  return (
-    <div className="carousel-note" data-testid="carousel-order-status">
-      {hud.carouselOrderText ?? (waiting ? `${Math.ceil(hud.carouselReleaseIn)}초 후 출전` : '챔피언을 선택하세요')}
-    </div>
-  );
-}
-
 interface AugmentModalProps {
   hud: GameHudSnapshot;
   onChooseAugment: (augmentId: string) => void;
   onRerollAugment?: (slotIndex?: number) => void;
 }
 
-/** Stage-speaker frame around an augment card; drawn here, tinted by tier. */
-function AugmentFrame({ tier }: { tier: AugmentDef['tier'] }) {
-  const id = `aug-${tier}`;
-  const [hi, mid, lo, glow] = tier === 'prismatic'
-    ? ['#f3ecff', '#a78bf0', '#3a2a86', '#8f6cff']
-    : tier === 'gold'
-      ? ['#fff0c0', '#d9a544', '#5e3f12', '#ffc44d']
-      : ['#f4f8fb', '#9fb0bd', '#3d4a55', '#b8cbd8'];
+/** Stage-speaker frame around an augment card, drawn here. It is the same violet crystal for every tier: the icon carries the tier's colour. */
+function AugmentFrame() {
+  const id = 'aug-frame';
+  const [hi, mid, lo, glow] = ['#f3ecff', '#a78bf0', '#3a2a86', '#8f6cff'];
   const speaker = (x: number, y: number, r: number) => (
     <g key={`${x}_${y}`}>
       <circle cx={x} cy={y} r={r} fill="#0a0818" stroke={hi} strokeWidth="1.600" />
@@ -85,7 +67,7 @@ function AugmentFrame({ tier }: { tier: AugmentDef['tier'] }) {
   const half = (
     <>
       <path d="M4 66L20 48 34 18 44 10l6 30-4 46-2 48-24-4L2 112z" fill={`url(#${id})`} stroke={hi} strokeWidth="1" />
-      <path d="M34 18l10-8 6 30-8 20zM2 112l18 18 24 4-10-22z" fill={tier === 'prismatic' ? `url(#${id}-rainbow)` : hi} opacity="0.75" />
+      <path d="M34 18l10-8 6 30-8 20zM2 112l18 18 24 4-10-22z" fill={`url(#${id}-rainbow)`} opacity="0.75" />
       <path d="M12 232l14-8 4 60 8 28 34 14-6 10-36-8-22-24z" fill={`url(#${id})`} stroke={hi} strokeWidth="1" />
       <path d="M50 330l50 10v8l-44-6z" fill={hi} opacity="0.7" />
       {speaker(24, 84, 15)}
@@ -123,7 +105,7 @@ export function AugmentModal({ hud, onChooseAugment, onRerollAugment }: AugmentM
   if (folded) return <div className="aug-layer folded">{fold}</div>;
   return (
     <div className={`aug-layer ${hud.augmentChoices[0]?.tier ?? ''}`} data-testid="augment-modal">
-      <h2 className="phase-plate teal still"><b>하나 선택</b></h2>
+      <h2 className="aug-title">하나 선택</h2>
       <div className="aug-cards">
         {hud.augmentChoices.map((aug, i) => {
           const rerolls = hud.augmentSlotRerolls?.[i] ?? 0;
@@ -131,7 +113,7 @@ export function AugmentModal({ hud, onChooseAugment, onRerollAugment }: AugmentM
           return (
             <div key={`${i}-${aug.id}`} className={`aug-slot ${aug.tier}`}>
               <button type="button" className="aug-card" onClick={() => onChooseAugment(aug.id)} aria-label={`${aug.name} 증강 선택`}>
-                <AugmentFrame tier={aug.tier} />
+                <AugmentFrame />
                 <span className="aug-icon">{aug.iconUrl ? <img src={aug.iconUrl} alt="" referrerPolicy="no-referrer" /> : '✦'}</span>
                 <span className="aug-text">
                   <b>{aug.name}</b>

@@ -558,15 +558,18 @@ export class BoardFx {
   private paintCount(): void {
     const g = this.countCanvas.getContext('2d');
     if (!g) return;
-    const lit = this.countFlash > 0;
+    // Blue while there is room for more, dark once the team is full.
+    const [fielded, cap] = this.countKey.split('/').map(Number);
+    const lit = fielded < cap;
     g.clearRect(0, 0, 1024, 256);
     g.fillStyle = lit ? '#4aa8ff' : '#15120c';
-    // Crown mark, then the count.
-    g.beginPath();
-    for (const [x, y] of [[90, 72], [140, 112], [185, 52], [230, 112], [280, 72], [262, 204], [214, 204], [205, 158], [165, 158], [156, 204], [108, 204]]) g.lineTo(x, y);
-    g.closePath();
-    g.fill();
-    g.font = '900 210px "Arial Black", Arial, sans-serif';
+    // Helmet mark, then the count.
+    g.save();
+    g.translate(60, 22);
+    g.scale(10.5, 9.2);
+    g.fill(new Path2D('M12 2C6.500 2 4 6 4 10.500c0 4 .8 7.500 3.500 11.500l2.700-1.500.4-8.200L7 10.400l.6-1.600L11 10v3l1 1 1-1v-3l3.400-1.200.6 1.600-3.600 1.900.4 8.200 2.700 1.500C19.200 18 20 14.500 20 10.500 20 6 17.500 2 12 2z'));
+    g.restore();
+    g.font = 'italic 600 215px "Noto Sans KR", "Segoe UI", sans-serif';
     g.textBaseline = 'middle';
     g.fillText(this.countKey, 325, 138, 680);
     this.countTexture.needsUpdate = true;
@@ -578,7 +581,7 @@ export class BoardFx {
       this.countFlash -= dt;
       if (this.countFlash <= 0) this.paintCount();
     }
-    this.countMesh.material.opacity = this.countFlash > 0 ? 0.95 : 0.62;
+    this.countMesh.material.opacity = this.countFlash > 0 ? 0.95 : 0.66;
 
     if (this.portalAge >= 0) {
       this.portalAge += dt;

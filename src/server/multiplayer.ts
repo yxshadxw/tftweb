@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { IncomingMessage, Server as HttpServer } from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { CAROUSEL_RELEASE_STEP_SEC, ROUND_SCHEDULE, generateRandomCarouselOffers, getLiveTimelineState } from '../game/data';
+import { carouselReleaseDelay, ROUND_SCHEDULE, generateRandomCarouselOffers, getLiveTimelineState } from '../game/data';
 import type {
   CarouselOffer,
   MultiplayerChatMessage,
@@ -824,7 +824,7 @@ export class MultiplayerRoomServer {
       const order = [...room.players.filter((p) => !p.eliminated)].sort((a, b) => a.hp - b.hp);
       const idx = order.findIndex((p) => p.id === player.id);
       const elapsedInRound = tl.totalSec - tl.remainingSec;
-      if (idx >= 0 && elapsedInRound + 0.35 < idx * CAROUSEL_RELEASE_STEP_SEC) {
+      if (idx >= 0 && elapsedInRound + 0.35 < carouselReleaseDelay(idx)) {
         this.send(meta.ws, { type: 'carousel:rejected', offerId });
         return;
       }

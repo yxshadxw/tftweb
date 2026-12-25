@@ -1847,6 +1847,17 @@ CHAMPIONS.pve_minion = {
   spellPower: 85,
   damageType: "physical"
 };
+CHAMPIONS.pve_caster = {
+  ...CHAMPIONS.pve_minion,
+  id: "pve_caster",
+  apiName: "sru_chaosminionranged",
+  name: "\uC6D0\uAC70\uB9AC \uBBF8\uB2C8\uC5B8",
+  hp: 250,
+  ad: 28,
+  armor: 0,
+  mr: 0,
+  range: 3
+};
 CHAMPIONS.pve_krug = {
   id: "pve_krug",
   apiName: "sru_krug",
@@ -2669,7 +2680,7 @@ var PARSED_AUGMENTS = SET19_RAW.augments.map((raw) => {
   return {
     id: raw.apiName,
     name: raw.name,
-    desc: (raw.apiName === "PrecisionandGrace" ? raw.desc.replace("?\uCD08", "4\uCD08").replace("?%", "30%") : raw.desc).replace(/\n+/g, " ").trim(),
+    desc: (raw.apiName === "PrecisionandGrace" ? raw.desc.replace("?\uCD08", "4\uCD08").replace("?%", "30%") : raw.desc).replace(/최대: \?\//g, "\uCD5C\uB300: ").replace(/\n+/g, " ").trim(),
     iconUrl: proxiedImgUrl(DDRAGON_TFT_AUGMENT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     tier,
     category: raw.category,
@@ -2718,59 +2729,60 @@ var AI_NAMES = [
   }
 ];
 var ROUND_SCHEDULE = [
-  { stage: 1, round: 1, label: "1-1", type: "opening", durationSec: 14 },
-  { stage: 1, round: 2, label: "1-2", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uBB34\uB9AC", durationSec: 25 },
-  { stage: 1, round: 3, label: "1-3", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uC815\uCC30\uB300", durationSec: 25 },
-  { stage: 1, round: 4, label: "1-4", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uC218\uD638\uB300", durationSec: 25 },
-  { stage: 2, round: 1, label: "2-1", type: "pvp", augmentBefore: "prismatic", durationSec: 28 },
-  { stage: 2, round: 2, label: "2-2", type: "pvp", durationSec: 28 },
-  { stage: 2, round: 3, label: "2-3", type: "pvp", durationSec: 28 },
-  { stage: 2, round: 4, label: "2-4", type: "carousel", durationSec: 14 },
-  { stage: 2, round: 5, label: "2-5", type: "pvp", durationSec: 28 },
-  { stage: 2, round: 6, label: "2-6", type: "pvp", durationSec: 28 },
-  { stage: 2, round: 7, label: "2-7", type: "pve", pveName: "\uB3CC\uAC70\uBD81", durationSec: 25 },
-  { stage: 3, round: 1, label: "3-1", type: "pvp", durationSec: 28 },
-  { stage: 3, round: 2, label: "3-2", type: "pvp", augmentBefore: "prismatic", durationSec: 28 },
-  { stage: 3, round: 3, label: "3-3", type: "pvp", durationSec: 28 },
-  { stage: 3, round: 4, label: "3-4", type: "carousel", durationSec: 14 },
-  { stage: 3, round: 5, label: "3-5", type: "pvp", durationSec: 28 },
-  { stage: 3, round: 6, label: "3-6", type: "pvp", durationSec: 28 },
-  { stage: 3, round: 7, label: "3-7", type: "pve", pveName: "\uC5B4\uC2A4\uB984 \uB291\uB300", durationSec: 25 },
-  { stage: 4, round: 1, label: "4-1", type: "pvp", durationSec: 28 },
-  { stage: 4, round: 2, label: "4-2", type: "pvp", augmentBefore: "prismatic", durationSec: 28 },
-  { stage: 4, round: 3, label: "4-3", type: "pvp", durationSec: 28 },
-  { stage: 4, round: 4, label: "4-4", type: "carousel", durationSec: 14 },
-  { stage: 4, round: 5, label: "4-5", type: "pvp", durationSec: 28 },
-  { stage: 4, round: 6, label: "4-6", type: "pvp", durationSec: 28 },
-  { stage: 4, round: 7, label: "4-7", type: "pve", pveName: "\uCE7C\uB0A0\uBD80\uB9AC", durationSec: 25 },
+  { stage: 1, round: 1, label: "1-1", type: "opening", durationSec: 18 },
+  { stage: 1, round: 2, label: "1-2", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uBB34\uB9AC", durationSec: 5 },
+  { stage: 1, round: 3, label: "1-3", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uC815\uCC30\uB300", durationSec: 15 },
+  { stage: 1, round: 4, label: "1-4", type: "pve", pveName: "\uBBF8\uB2C8\uC5B8 \uC218\uD638\uB300", durationSec: 20 },
+  { stage: 2, round: 1, label: "2-1", type: "pvp", augmentBefore: "prismatic", durationSec: 50 },
+  { stage: 2, round: 2, label: "2-2", type: "pvp", durationSec: 30 },
+  { stage: 2, round: 3, label: "2-3", type: "pvp", durationSec: 30 },
+  { stage: 2, round: 4, label: "2-4", type: "carousel", durationSec: 20 },
+  { stage: 2, round: 5, label: "2-5", type: "pvp", durationSec: 30 },
+  { stage: 2, round: 6, label: "2-6", type: "pvp", durationSec: 30 },
+  { stage: 2, round: 7, label: "2-7", type: "pve", pveName: "\uB3CC\uAC70\uBD81", durationSec: 30 },
+  { stage: 3, round: 1, label: "3-1", type: "pvp", durationSec: 30 },
+  { stage: 3, round: 2, label: "3-2", type: "pvp", augmentBefore: "prismatic", durationSec: 50 },
+  { stage: 3, round: 3, label: "3-3", type: "pvp", durationSec: 30 },
+  { stage: 3, round: 4, label: "3-4", type: "carousel", durationSec: 20 },
+  { stage: 3, round: 5, label: "3-5", type: "pvp", durationSec: 30 },
+  { stage: 3, round: 6, label: "3-6", type: "pvp", durationSec: 30 },
+  { stage: 3, round: 7, label: "3-7", type: "pve", pveName: "\uC5B4\uC2A4\uB984 \uB291\uB300", durationSec: 30 },
+  { stage: 4, round: 1, label: "4-1", type: "pvp", durationSec: 30 },
+  { stage: 4, round: 2, label: "4-2", type: "pvp", augmentBefore: "prismatic", durationSec: 50 },
+  { stage: 4, round: 3, label: "4-3", type: "pvp", durationSec: 30 },
+  { stage: 4, round: 4, label: "4-4", type: "carousel", durationSec: 20 },
+  { stage: 4, round: 5, label: "4-5", type: "pvp", durationSec: 30 },
+  { stage: 4, round: 6, label: "4-6", type: "pvp", durationSec: 30 },
+  { stage: 4, round: 7, label: "4-7", type: "pve", pveName: "\uCE7C\uB0A0\uBD80\uB9AC", durationSec: 30 },
   { stage: 5, round: 1, label: "5-1", type: "pvp", durationSec: 30 },
   { stage: 5, round: 2, label: "5-2", type: "pvp", durationSec: 30 },
   { stage: 5, round: 3, label: "5-3", type: "pvp", durationSec: 30 },
-  { stage: 5, round: 4, label: "5-4", type: "carousel", durationSec: 14 },
+  { stage: 5, round: 4, label: "5-4", type: "carousel", durationSec: 20 },
   { stage: 5, round: 5, label: "5-5", type: "pvp", durationSec: 30 },
   { stage: 5, round: 6, label: "5-6", type: "pvp", durationSec: 30 },
-  { stage: 5, round: 7, label: "5-7", type: "pve", pveName: "\uB4DC\uB808\uC774\uD06C", durationSec: 26 },
+  { stage: 5, round: 7, label: "5-7", type: "pve", pveName: "\uB4DC\uB808\uC774\uD06C", durationSec: 30 },
   { stage: 6, round: 1, label: "6-1", type: "pvp", durationSec: 30 },
   { stage: 6, round: 2, label: "6-2", type: "pvp", durationSec: 30 },
   { stage: 6, round: 3, label: "6-3", type: "pvp", durationSec: 30 },
-  { stage: 6, round: 4, label: "6-4", type: "carousel", durationSec: 14 },
+  { stage: 6, round: 4, label: "6-4", type: "carousel", durationSec: 20 },
   { stage: 6, round: 5, label: "6-5", type: "pvp", durationSec: 30 },
   { stage: 6, round: 6, label: "6-6", type: "pvp", durationSec: 30 },
-  { stage: 6, round: 7, label: "6-7", type: "pve", pveName: "\uC804\uB839", durationSec: 26 },
-  { stage: 7, round: 1, label: "7-1", type: "pvp", durationSec: 32 },
-  { stage: 7, round: 2, label: "7-2", type: "pvp", durationSec: 32 },
-  { stage: 7, round: 3, label: "7-3", type: "pvp", durationSec: 32 },
-  { stage: 7, round: 4, label: "7-4", type: "carousel", durationSec: 14 },
-  { stage: 7, round: 5, label: "7-5", type: "pvp", durationSec: 32 },
-  { stage: 7, round: 6, label: "7-6", type: "pvp", durationSec: 32 },
-  { stage: 7, round: 7, label: "7-7", type: "pve", pveName: "\uC804\uB839", durationSec: 28 }
+  { stage: 6, round: 7, label: "6-7", type: "pve", pveName: "\uC804\uB839", durationSec: 30 },
+  { stage: 7, round: 1, label: "7-1", type: "pvp", durationSec: 30 },
+  { stage: 7, round: 2, label: "7-2", type: "pvp", durationSec: 30 },
+  { stage: 7, round: 3, label: "7-3", type: "pvp", durationSec: 30 },
+  { stage: 7, round: 4, label: "7-4", type: "carousel", durationSec: 20 },
+  { stage: 7, round: 5, label: "7-5", type: "pvp", durationSec: 30 },
+  { stage: 7, round: 6, label: "7-6", type: "pvp", durationSec: 30 },
+  { stage: 7, round: 7, label: "7-7", type: "pve", pveName: "\uC804\uB839", durationSec: 30 }
 ];
 var PRISMATIC_TOUR_TRAITS = /* @__PURE__ */ new Set(["K/DA", "\uD39C\uD0C0\uD0AC", "HEARTSTEEL", "True Damage", "Ionic Spark"]);
 var PRISMATIC_TOUR_MEMBER_IDS = Object.values(CHAMPIONS).filter((c) => !c.isPvE && c.cost === 1 && c.traits.some((t) => PRISMATIC_TOUR_TRAITS.has(t))).map((c) => c.id);
 var LIVE_CAROUSEL_SEC = 14;
-var LIVE_OPENING_SEC = 14;
-var LIVE_COMBAT_SEC = 24;
-var CAROUSEL_RELEASE_STEP_SEC = 1.6;
+var LIVE_OPENING_SEC = 18;
+var LIVE_COMBAT_SEC = 30;
+var CAROUSEL_RELEASE_STEP_SEC = 3.2;
+var carouselReleaseDelay = (place) => Math.floor(place / 2) * CAROUSEL_RELEASE_STEP_SEC;
 function getLiveTimelineState(elapsedSec) {
   let t = 0;
   for (let i = 0; i < ROUND_SCHEDULE.length; i++) {
@@ -3706,7 +3718,7 @@ var MultiplayerRoomServer = class {
       const order = [...room.players.filter((p) => !p.eliminated)].sort((a, b) => a.hp - b.hp);
       const idx = order.findIndex((p) => p.id === player.id);
       const elapsedInRound = tl.totalSec - tl.remainingSec;
-      if (idx >= 0 && elapsedInRound + 0.35 < idx * CAROUSEL_RELEASE_STEP_SEC) {
+      if (idx >= 0 && elapsedInRound + 0.35 < carouselReleaseDelay(idx)) {
         this.send(meta.ws, { type: "carousel:rejected", offerId });
         return;
       }

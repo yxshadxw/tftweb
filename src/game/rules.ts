@@ -9,8 +9,11 @@ import {
   FRYING_PAN_ID,
   ITEMS,
   ITEM_RECIPES,
+  ITEM_REMOVER_EXTRA_ID,
   LESSER_DUPLICATOR_ID,
   MAGNETIC_REMOVER_ID,
+  MASTERWORK_UPGRADE_ID,
+  RADIANT_LUCKY_CHEST_ID,
   REFORGER_ID,
   SHOP_ODDS,
   SPATULA_ID,
@@ -1227,6 +1230,7 @@ export interface PveLootSpec {
   champId?: string;
   champIds?: string[];
   orbKind?: LootOrb['orbKind'];
+  anvils?: LootOrb['anvils'];
 }
 
 interface StageLootCombo {
@@ -1341,12 +1345,14 @@ export function generatePveLootPlan(
     if (stage <= 2) {
       if (r < 0.48) return { rarity: 'common', gold: 0, champIds: champsOfCost(1, 2) };
       if (r < 0.94) return { rarity: 'common', gold: 0, champIds: champsOfCost(2, 1) };
-      if (r < 0.98) return { rarity: 'common', gold: 3 };
+      if (r < 0.97) return { rarity: 'common', gold: 2, itemIds: [REFORGER_ID] };
+      if (r < 0.98) return { rarity: 'common', gold: 2, itemIds: [ITEM_REMOVER_EXTRA_ID] };
       return { rarity: 'common', gold: 0, itemIds: [LESSER_DUPLICATOR_ID] };
     }
     if (r < 0.49) return { rarity: 'common', gold: 0, champIds: champsOfCost(3, 1) };
     if (r < 0.94) return { rarity: 'common', gold: 1, champIds: champsOfCost(2, 1) };
-    if (r < 0.98) return { rarity: 'common', gold: 4 };
+    if (r < 0.97) return { rarity: 'common', gold: 3, itemIds: [REFORGER_ID] };
+    if (r < 0.98) return { rarity: 'common', gold: 3, itemIds: [ITEM_REMOVER_EXTRA_ID] };
     return { rarity: 'common', gold: 0, itemIds: [LESSER_DUPLICATOR_ID] };
   };
   const rollBlue = (): PveLootSpec => {
@@ -1356,12 +1362,12 @@ export function generatePveLootPlan(
       if (r < 0.64) return { rarity: 'blue', gold: 3, champIds: champsOfCost(3, 1) };
       if (r < 0.95) return { rarity: 'blue', gold: 0, champIds: champsOfCost(2, 3) };
       if (r < 0.97) return { rarity: 'blue', gold: 0, champIds: champsOfCost(2, 2), itemIds: [LESSER_DUPLICATOR_ID] };
-      if (r < 0.99) return { rarity: 'blue', gold: 6 };
+      if (r < 0.99) return { rarity: 'blue', gold: 6, itemIds: [REFORGER_ID] };
       return { rarity: 'blue', gold: 0, champIds: champsOfCost(3, 1), itemIds: [CHAMPION_DUPLICATOR_ID] };
     }
     if (r < 0.49) return { rarity: 'blue', gold: 4, champIds: champsOfCost(4, 1) };
     if (r < 0.96) return { rarity: 'blue', gold: 2, champIds: champsOfCost(3, 2) };
-    if (r < 0.99) return { rarity: 'blue', gold: 8 };
+    if (r < 0.99) return { rarity: 'blue', gold: 8, itemIds: [REFORGER_ID] };
     return { rarity: 'blue', gold: 3, itemIds: [CHAMPION_DUPLICATOR_ID] };
   };
   const rollGold = (): PveLootSpec => {
@@ -1369,33 +1375,35 @@ export function generatePveLootPlan(
     if (stage <= 3) {
       if (r < 0.2) return { rarity: 'gold', gold: 15 };
       if (r < 0.38) return completedAnvil();
-      if (r < 0.53) return { rarity: 'gold', gold: 4, itemIds: [SPATULA_ID] };
+      if (r < 0.53) return { rarity: 'gold', gold: 4, itemIds: [pick([SPATULA_ID, FRYING_PAN_ID]), REFORGER_ID] };
       if (r < 0.68) return { rarity: 'gold', gold: 6, champIds: champsOfCost(4, 2) };
-      if (r < 0.81) return { rarity: 'gold', gold: 4, champIds: champsOfCost(3, 2) };
-      if (r < 0.91) return { rarity: 'gold', gold: 4, itemIds: ['DA_ThiefsGloves'] };
+      if (r < 0.81) return { rarity: 'gold', gold: 2, champIds: champsOfCost(3, 4) };
+      if (r < 0.91) return { rarity: 'gold', gold: 1, itemIds: ['DA_ThiefsGloves'] };
       if (r < 0.94) return { rarity: 'gold', gold: 6, itemIds: [CHAMPION_DUPLICATOR_ID] };
       if (r < 0.97) return { rarity: 'gold', gold: 2, itemIds: [CHAMPION_DUPLICATOR_ID, LESSER_DUPLICATOR_ID] };
-      return { rarity: 'gold', gold: 5, champIds: champsOfCost(3, 3) };
+      return { rarity: 'gold', gold: 5, champIds: Array(3).fill(champsOfCost(3, 1)[0]).filter(Boolean) };
     }
     if (r < 0.21) return { rarity: 'gold', gold: 13, champIds: champsOfCost(5, 1) };
-    if (r < 0.42) return { rarity: 'gold', gold: 2, itemIds: [comp(), comp()], orbKind: 'component_anvil' };
+    if (r < 0.42) return { rarity: 'gold', gold: 2, anvils: ['component', 'component'] };
     if (r < 0.58) return { rarity: 'gold', gold: 10, champIds: champsOfCost(4, 2) };
-    if (r < 0.74) return { ...completedAnvil(), gold: 2 };
+    if (r < 0.74) return { rarity: 'gold', gold: 2, anvils: ['completed'] };
     if (r < 0.85) return { rarity: 'gold', gold: 3, itemIds: ['DA_ThiefsGloves'] };
-    if (r < 0.903) return { rarity: 'gold', gold: 1, itemIds: [pick([SPATULA_ID, FRYING_PAN_ID]), comp()], orbKind: 'component_anvil' };
+    if (r < 0.903) return { rarity: 'gold', gold: 1, itemIds: [pick([SPATULA_ID, FRYING_PAN_ID]), REFORGER_ID], anvils: ['component'] };
     if (r < 0.956) return { rarity: 'gold', gold: 8, itemIds: [CHAMPION_DUPLICATOR_ID] };
     return { rarity: 'gold', gold: 7, champIds: champsOfCost(5, 2) };
   };
-  const rollPrismatic = (): PveLootSpec => {
-    const r = rng();
-    if (r < 0.15) return { rarity: 'prismatic', gold: 0, itemIds: [completed(), completed()], orbKind: 'completed_anvil' };
-    if (r < 0.30) return { rarity: 'prismatic', gold: 0, itemIds: [completed(), comp()], orbKind: 'component_anvil' };
-    if (r < 0.45) return { rarity: 'prismatic', gold: 24, itemIds: [completed()], orbKind: 'completed_anvil' };
-    if (r < 0.60) return { rarity: 'prismatic', gold: 18, itemIds: [completed(), comp(), SPATULA_ID], orbKind: 'completed_anvil' };
-    if (r < 0.75) return { rarity: 'prismatic', gold: 10, itemIds: [completed(), completed()] };
-    if (r < 0.90) return { rarity: 'prismatic', gold: 18, itemIds: [completed(), comp(), FRYING_PAN_ID], orbKind: 'completed_anvil' };
-    return { rarity: 'prismatic', gold: 25, itemIds: [completed(), completed()], orbKind: 'completed_anvil' };
-  };
+  // Seven equally likely sets, each worth 40 gold.
+  const rollPrismatic = (): PveLootSpec =>
+    pick<PveLootSpec>([
+      { rarity: 'prismatic', gold: 10, itemIds: [RADIANT_LUCKY_CHEST_ID] },
+      { rarity: 'prismatic', gold: 25, itemIds: [ITEM_REMOVER_EXTRA_ID], anvils: ['artifact'] },
+      // The published table says 24 upgrades here, which cannot be worth 40 gold next to "24 gold and one upgrade"; two can.
+      { rarity: 'prismatic', gold: 0, itemIds: [MASTERWORK_UPGRADE_ID, MASTERWORK_UPGRADE_ID, ITEM_REMOVER_EXTRA_ID], anvils: ['component'] },
+      { rarity: 'prismatic', gold: 24, itemIds: [MASTERWORK_UPGRADE_ID] },
+      { rarity: 'prismatic', gold: 18, itemIds: [REFORGER_ID, FRYING_PAN_ID], anvils: ['completed', 'component'] },
+      { rarity: 'prismatic', gold: 0, itemIds: [ITEM_REMOVER_EXTRA_ID], anvils: ['artifact', 'artifact'] },
+      { rarity: 'prismatic', gold: 18, itemIds: [REFORGER_ID, SPATULA_ID], anvils: ['completed', 'component'] },
+    ]);
 
   const rounds: PveLootSpec[][] = Array.from({ length: Math.max(1, pveRoundsInStage) }, () => []);
   if (stage <= 4) {

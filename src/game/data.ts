@@ -61,13 +61,13 @@ export const AUGMENT_CARD_BG_URL = proxiedImgUrl(
 
 const CD_STAGE_ICON_BASE = 'https://raw.communitydragon.org/latest/game/assets/ux/tft/stageicons/';
 const roundIconCache = new Map<string, string>();
-export function getRoundIconUrl(label: string, type: 'opening' | 'carousel' | 'pve' | 'pvp'): string {
+export function getRoundIconUrl(label: string, type: 'opening' | 'carousel' | 'pve' | 'pvp', augment = false): string {
   const key = `${type}:${label}`;
   const cached = roundIconCache.get(key);
   if (cached) return cached;
   let file = 'announce_icon_combat.png';
   if (type === 'carousel') file = 'draftcurrent.png';
-  else if (type === 'opening') file = 'augment_current.png';
+  else if (augment) file = 'augment_current.png';
   else if (type === 'pve') {
     const stage = Number(label.split('-')[0]) || 1;
     file =
@@ -551,6 +551,18 @@ CHAMPIONS.pve_minion = {
   spellKind: 'shield_slam',
   spellPower: 85,
   damageType: 'physical',
+};
+
+CHAMPIONS.pve_caster = {
+  ...CHAMPIONS.pve_minion,
+  id: 'pve_caster',
+  apiName: 'sru_chaosminionranged',
+  name: '원거리 미니언',
+  hp: 250,
+  ad: 28,
+  armor: 0,
+  mr: 0,
+  range: 3,
 };
 
 CHAMPIONS.pve_krug = {
@@ -1586,7 +1598,7 @@ const PARSED_AUGMENTS: AugmentDef[] = SET19_RAW.augments.map((raw) => {
   return {
     id: raw.apiName,
     name: raw.name,
-    desc: (raw.apiName === 'PrecisionandGrace' ? raw.desc.replace('?초', '4초').replace('?%', '30%') : raw.desc).replace(/\n+/g, ' ').trim(),
+    desc: (raw.apiName === 'PrecisionandGrace' ? raw.desc.replace('?초', '4초').replace('?%', '30%') : raw.desc).replace(/최대: \?\//g, '최대: ').replace(/\n+/g, ' ').trim(),
     iconUrl: proxiedImgUrl(DDRAGON_TFT_AUGMENT_IMAGES[raw.apiName.toLowerCase()] ?? raw.iconUrl),
     tier,
     category: raw.category,
@@ -1669,53 +1681,54 @@ export const AI_NAMES: Array<{ name: string; color: string; avatarUrl: string }>
 // - Stage 1 has 4 rounds: an opening round (Opening Encounter, NO carousel) + 3 PvE rounds.
 // - Every stage from stage 2 has 7 rounds: 3 PvP, carousel at x-4, 2 PvP, PvE at x-7.
 // - Augments are offered before 2-1, 3-2 and 4-2.
+// Stage 1 and 2-1 timed on the live client (Set 19); an augment round has one clock for the choice and the planning.
 export const ROUND_SCHEDULE: RoundScheduleEntry[] = [
-  { stage: 1, round: 1, label: '1-1', type: 'opening', durationSec: 14 },
-  { stage: 1, round: 2, label: '1-2', type: 'pve', pveName: '미니언 무리', durationSec: 25 },
-  { stage: 1, round: 3, label: '1-3', type: 'pve', pveName: '미니언 정찰대', durationSec: 25 },
-  { stage: 1, round: 4, label: '1-4', type: 'pve', pveName: '미니언 수호대', durationSec: 25 },
-  { stage: 2, round: 1, label: '2-1', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
-  { stage: 2, round: 2, label: '2-2', type: 'pvp', durationSec: 28 },
-  { stage: 2, round: 3, label: '2-3', type: 'pvp', durationSec: 28 },
-  { stage: 2, round: 4, label: '2-4', type: 'carousel', durationSec: 14 },
-  { stage: 2, round: 5, label: '2-5', type: 'pvp', durationSec: 28 },
-  { stage: 2, round: 6, label: '2-6', type: 'pvp', durationSec: 28 },
-  { stage: 2, round: 7, label: '2-7', type: 'pve', pveName: '돌거북', durationSec: 25 },
-  { stage: 3, round: 1, label: '3-1', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 2, label: '3-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
-  { stage: 3, round: 3, label: '3-3', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 4, label: '3-4', type: 'carousel', durationSec: 14 },
-  { stage: 3, round: 5, label: '3-5', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 6, label: '3-6', type: 'pvp', durationSec: 28 },
-  { stage: 3, round: 7, label: '3-7', type: 'pve', pveName: '어스름 늑대', durationSec: 25 },
-  { stage: 4, round: 1, label: '4-1', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 2, label: '4-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 28 },
-  { stage: 4, round: 3, label: '4-3', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 4, label: '4-4', type: 'carousel', durationSec: 14 },
-  { stage: 4, round: 5, label: '4-5', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 6, label: '4-6', type: 'pvp', durationSec: 28 },
-  { stage: 4, round: 7, label: '4-7', type: 'pve', pveName: '칼날부리', durationSec: 25 },
+  { stage: 1, round: 1, label: '1-1', type: 'opening', durationSec: 18 },
+  { stage: 1, round: 2, label: '1-2', type: 'pve', pveName: '미니언 무리', durationSec: 5 },
+  { stage: 1, round: 3, label: '1-3', type: 'pve', pveName: '미니언 정찰대', durationSec: 15 },
+  { stage: 1, round: 4, label: '1-4', type: 'pve', pveName: '미니언 수호대', durationSec: 20 },
+  { stage: 2, round: 1, label: '2-1', type: 'pvp', augmentBefore: 'prismatic', durationSec: 50 },
+  { stage: 2, round: 2, label: '2-2', type: 'pvp', durationSec: 30 },
+  { stage: 2, round: 3, label: '2-3', type: 'pvp', durationSec: 30 },
+  { stage: 2, round: 4, label: '2-4', type: 'carousel', durationSec: 20 },
+  { stage: 2, round: 5, label: '2-5', type: 'pvp', durationSec: 30 },
+  { stage: 2, round: 6, label: '2-6', type: 'pvp', durationSec: 30 },
+  { stage: 2, round: 7, label: '2-7', type: 'pve', pveName: '돌거북', durationSec: 30 },
+  { stage: 3, round: 1, label: '3-1', type: 'pvp', durationSec: 30 },
+  { stage: 3, round: 2, label: '3-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 50 },
+  { stage: 3, round: 3, label: '3-3', type: 'pvp', durationSec: 30 },
+  { stage: 3, round: 4, label: '3-4', type: 'carousel', durationSec: 20 },
+  { stage: 3, round: 5, label: '3-5', type: 'pvp', durationSec: 30 },
+  { stage: 3, round: 6, label: '3-6', type: 'pvp', durationSec: 30 },
+  { stage: 3, round: 7, label: '3-7', type: 'pve', pveName: '어스름 늑대', durationSec: 30 },
+  { stage: 4, round: 1, label: '4-1', type: 'pvp', durationSec: 30 },
+  { stage: 4, round: 2, label: '4-2', type: 'pvp', augmentBefore: 'prismatic', durationSec: 50 },
+  { stage: 4, round: 3, label: '4-3', type: 'pvp', durationSec: 30 },
+  { stage: 4, round: 4, label: '4-4', type: 'carousel', durationSec: 20 },
+  { stage: 4, round: 5, label: '4-5', type: 'pvp', durationSec: 30 },
+  { stage: 4, round: 6, label: '4-6', type: 'pvp', durationSec: 30 },
+  { stage: 4, round: 7, label: '4-7', type: 'pve', pveName: '칼날부리', durationSec: 30 },
   { stage: 5, round: 1, label: '5-1', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 2, label: '5-2', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 3, label: '5-3', type: 'pvp', durationSec: 30 },
-  { stage: 5, round: 4, label: '5-4', type: 'carousel', durationSec: 14 },
+  { stage: 5, round: 4, label: '5-4', type: 'carousel', durationSec: 20 },
   { stage: 5, round: 5, label: '5-5', type: 'pvp', durationSec: 30 },
   { stage: 5, round: 6, label: '5-6', type: 'pvp', durationSec: 30 },
-  { stage: 5, round: 7, label: '5-7', type: 'pve', pveName: '드레이크', durationSec: 26 },
+  { stage: 5, round: 7, label: '5-7', type: 'pve', pveName: '드레이크', durationSec: 30 },
   { stage: 6, round: 1, label: '6-1', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 2, label: '6-2', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 3, label: '6-3', type: 'pvp', durationSec: 30 },
-  { stage: 6, round: 4, label: '6-4', type: 'carousel', durationSec: 14 },
+  { stage: 6, round: 4, label: '6-4', type: 'carousel', durationSec: 20 },
   { stage: 6, round: 5, label: '6-5', type: 'pvp', durationSec: 30 },
   { stage: 6, round: 6, label: '6-6', type: 'pvp', durationSec: 30 },
-  { stage: 6, round: 7, label: '6-7', type: 'pve', pveName: '전령', durationSec: 26 },
-  { stage: 7, round: 1, label: '7-1', type: 'pvp', durationSec: 32 },
-  { stage: 7, round: 2, label: '7-2', type: 'pvp', durationSec: 32 },
-  { stage: 7, round: 3, label: '7-3', type: 'pvp', durationSec: 32 },
-  { stage: 7, round: 4, label: '7-4', type: 'carousel', durationSec: 14 },
-  { stage: 7, round: 5, label: '7-5', type: 'pvp', durationSec: 32 },
-  { stage: 7, round: 6, label: '7-6', type: 'pvp', durationSec: 32 },
-  { stage: 7, round: 7, label: '7-7', type: 'pve', pveName: '전령', durationSec: 28 },
+  { stage: 6, round: 7, label: '6-7', type: 'pve', pveName: '전령', durationSec: 30 },
+  { stage: 7, round: 1, label: '7-1', type: 'pvp', durationSec: 30 },
+  { stage: 7, round: 2, label: '7-2', type: 'pvp', durationSec: 30 },
+  { stage: 7, round: 3, label: '7-3', type: 'pvp', durationSec: 30 },
+  { stage: 7, round: 4, label: '7-4', type: 'carousel', durationSec: 20 },
+  { stage: 7, round: 5, label: '7-5', type: 'pvp', durationSec: 30 },
+  { stage: 7, round: 6, label: '7-6', type: 'pvp', durationSec: 30 },
+  { stage: 7, round: 7, label: '7-7', type: 'pve', pveName: '전령', durationSec: 30 },
 ];
 
 // 1-cost champions that belong to the five Prismatic Tour headline bands.
@@ -1966,9 +1979,11 @@ export function getEncounterStartingChampions(
 // countdown from a single server timestamp (`startedAt`).
 // ---------------------------------------------------------------------------
 export const LIVE_CAROUSEL_SEC = 14;
-export const LIVE_OPENING_SEC = 14;
-export const LIVE_COMBAT_SEC = 24;
-export const CAROUSEL_RELEASE_STEP_SEC = 1.6;
+export const LIVE_OPENING_SEC = 18;
+export const LIVE_COMBAT_SEC = 30;
+/** The draft lets two players go at a time, lowest health first. */
+export const CAROUSEL_RELEASE_STEP_SEC = 3.2;
+export const carouselReleaseDelay = (place: number) => Math.floor(place / 2) * CAROUSEL_RELEASE_STEP_SEC;
 
 export interface LiveTimelineState {
   index: number;

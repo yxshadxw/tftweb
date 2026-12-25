@@ -101,6 +101,7 @@ export const MODELVIEWER_SET19_MAP: Readonly<Record<string, string>> = {
   seraphinesuperstar: 'tft19_seraphine_kdaalloutindie',
   // PvE units present in src/game/data.ts
   sru_chaosminionmelee: 'tft19_chaosminionmelee_base0',
+  sru_chaosminionranged: 'tft19_chaosminionranged_base0',
   sru_krug: 'tft19_krug_base0',
   sru_voidspawn: 'tft19_tft_voidspawn_base',
   // Trait summons and stage props

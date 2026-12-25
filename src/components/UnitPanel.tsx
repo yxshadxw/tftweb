@@ -190,7 +190,7 @@ export function LockBadge({ open }: { open: boolean }) {
 const RECIPE_ORDER = ['NeedlesslyLargeRod', 'RecurveBow', 'BFSword', 'SparringGloves', 'TearOfTheGoddess', 'GiantsBelt', 'ChainVest', 'NegatronCloak', 'Spatula', 'FryingPan'];
 
 /** `brief` leaves the recipes to a right click, as on the live item bench. */
-export function ItemTip({ id, bench, brief }: { id: string; bench?: string[]; brief?: boolean }) {
+export function ItemTip({ id, bench, brief, holders }: { id: string; bench?: string[]; brief?: boolean; holders?: string[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const it = ITEMS[id];
   if (!it) return null;
@@ -205,7 +205,7 @@ export function ItemTip({ id, bench, brief }: { id: string; bench?: string[]; br
   );
   return (
     <>
-      <div className="tip-head">
+      <div className="tip-head item-head">
         {it.iconUrl && <img src={it.iconUrl} alt="" referrerPolicy="no-referrer" className="tip-icon" />}
         <span>
           {it.name}
@@ -218,6 +218,11 @@ export function ItemTip({ id, bench, brief }: { id: string; bench?: string[]; br
           {img(it.recipe[0])}<b>+</b>{img(it.recipe[1])}
         </div>
       )}
+      {holders && holders.length > 0 && (
+        <div className="tip-champs tip-holders">
+          {holders.map((c, i) => <span key={i} title={CHAMPIONS[c]?.name}><ChampionPortrait champId={c} /></span>)}
+        </div>
+      )}
       {brief && builds.length > 0 && <div className="tip-body tip-hint"><p>오른쪽 클릭으로 조합표 확인</p></div>}
       {!brief && builds.length > 0 && (
         <div className="tip-builds" data-testid="selected-item-recipes">
@@ -227,7 +232,6 @@ export function ItemTip({ id, bench, brief }: { id: string; bench?: string[]; br
             return (
               <div key={c} onPointerEnter={() => setOpen(c)} onPointerLeave={() => setOpen(null)} className={bench && bench.filter((b) => b === other).length > (other === id ? 1 : 0) ? 'ready' : ''}>
                 <b>+</b>{img(other)}<b>›</b>{img(c)}<i>{ITEMS[c].name}</i>
-                
               </div>
             );
           })}

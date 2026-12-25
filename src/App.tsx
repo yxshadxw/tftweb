@@ -527,7 +527,7 @@ export default function App() {
           <ManagerHexSync show={hud.managerHexes} scene={sceneRef.current} />
 
           {hud.anvilChoice && hud.phase !== 'augment' && (
-            <AnvilModal choices={hud.anvilChoice} onChoose={(id) => engine.chooseAnvil(id)} />
+            <AnvilModal left={hud.anvilLeft} choices={hud.anvilChoice} onChoose={(id) => engine.chooseAnvil(id)} />
           )}
 
           {hud.phase === 'augment' && (

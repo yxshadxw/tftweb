@@ -487,6 +487,9 @@ const OWN_HEAL = new Set(
 );
 const OWN_SHIELD = new Set('Braum Galio Rell Taric Tibbers'.split(' ').map((n) => `DA_${n}19`));
 
+/** Time to pick from an item choice, read off the live bar. */
+const ANVIL_SECONDS = 30;
+
 export class TftGameEngine {
   private onHudUpdate: (snap: GameHudSnapshot) => void;
   private bridge: EngineSceneBridge | null = null;
@@ -550,6 +553,8 @@ export class TftGameEngine {
   private fightMarks: Record<string, FightMark> = {};
   private upgradeNotices: Array<{ playerId: string; champId?: string; star?: number; wins?: number; in: number; left: number }> = [];
   private away = false;
+  private anvilOffer?: ItemId[];
+  private anvilLeft = ANVIL_SECONDS;
   private scoutingId: string | null = null;
 
   private combatActors: SimCombatActor[] = [];
@@ -3298,7 +3303,7 @@ export class TftGameEngine {
       const boardCap = this.boardCap(unit);
       const slotsAfter = boardCount + countTeamSlots([unit]) - (occupant ? countTeamSlots([occupant]) : 0);
       if (unit.location === 'bench' && slotsAfter > boardCap) {
-        this.showToast(`최대 배치 수(${boardCap}명)에 도달했습니다. XP 구매(F)로 확장하세요.`);
+        this.showToast('최대 팀 규모를 초과할 수 없습니다. 팀 규모를 늘리려면 XP를 구매하세요!');
         this.pushScenePlanning();
         return;
       }
@@ -5088,6 +5093,16 @@ export class TftGameEngine {
         this.hudDirty = true;
       }
     }
+    // An item choice left open picks for itself.
+    const offer = this.phase === 'carousel' ? undefined : this.quest.anvils[0];
+    if (offer) {
+      if (offer !== this.anvilOffer) this.anvilLeft = ANVIL_SECONDS;
+      const shown = Math.ceil(this.anvilLeft);
+      this.anvilLeft -= dt;
+      if (Math.ceil(this.anvilLeft) !== shown) this.hudDirty = true;
+      if (this.anvilLeft <= 0) this.chooseAnvil(offer[Math.floor(Math.random() * offer.length)]);
+    }
+    this.anvilOffer = offer;
     for (const n of this.upgradeNotices) {
       const [wait, left] = [n.in, n.left];
       if (n.in > 0) n.in -= dt;
@@ -11050,7 +11065,9 @@ export class TftGameEngine {
     const activeTraits = computeActiveTraits(scoutingTargetPreview ? scoutingTargetPreview.boardUnits : boardUnits);
 
     const ownedCounts: Record<string, number> = {};
+    const itemHolders: Record<ItemId, string[]> = {};
     for (const u of this.units) {
+      for (const id of new Set(u.items)) (itemHolders[id] ??= []).push(u.champId);
       ownedCounts[u.champId] = (ownedCounts[u.champId] ?? 0) + (u.star === 1 ? 1 : u.star === 2 ? 3 : u.star === 3 ? 9 : 27);
     }
 
@@ -11255,6 +11272,8 @@ export class TftGameEngine {
       freeRerolls: this.freeRerolls,
       shop: this.shop,
       ownedCounts,
+      itemHolders,
+      anvilLeft: Math.ceil(this.anvilLeft),
       activeTraits,
       itemBench: [...this.itemBench],
       anvilChoice: this.phase === 'carousel' ? null : this.quest.anvils[0] ?? null,

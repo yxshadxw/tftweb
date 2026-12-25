@@ -515,7 +515,7 @@ export function GameHud(props: GameHudProps) {
           onPointerLeave={() => setTip(null)}
         >
           {tip.kind === 'trait' && TRAITS[tip.id] && <TraitTip id={tip.id} hud={hud} onFlipRecord={props.onFlipRecord} />}
-          {tip.kind === 'item' && <ItemTip id={tip.id} bench={hud.itemBench} brief />}
+          {tip.kind === 'item' && <ItemTip id={tip.id} bench={hud.itemBench} holders={hud.itemHolders[tip.id]} brief />}
           {tip.kind === 'recipe' && <ItemTip id={tip.id} bench={hud.itemBench} />}
           {augment && (
             <>

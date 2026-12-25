@@ -269,12 +269,13 @@ export function RotateHint() {
 }
 
 /** Item choice in the shop's place: one card per item under a gold frame. */
-export function AnvilModal({ choices, onChoose }: { choices: string[]; onChoose: (id: string) => void }) {
+export function AnvilModal({ choices, left, onChoose }: { choices: string[]; left: number; onChoose: (id: string) => void }) {
   const [hover, setHover] = useState<string | null>(null);
   return (
     <div className="choose-panel" data-testid="anvil">
-      {hover && <div className="unit-tip shop-tip"><ItemTip id={hover} /></div>}
+      {hover && <div className="unit-tip shop-tip"><ItemTip id={hover} brief /></div>}
       <header><b>하나 선택</b></header>
+      <span className="choose-time"><i><em style={{ width: `${Math.min(100, (left / 30) * 100)}%` }} /></i>{Math.max(0, left)}</span>
       <div>
         {choices.map((id) => (
           <button key={id} type="button" onClick={() => onChoose(id)} onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(id)} onPointerLeave={() => setHover(null)}>

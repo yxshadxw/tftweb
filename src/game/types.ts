@@ -472,6 +472,10 @@ export interface GameHudSnapshot {
   freeRerolls: number;
   shop: ShopSlot[];
   ownedCounts: Record<string, number>;
+  /** Champions on the own team by the items they wear. */
+  itemHolders: Record<ItemId, string[]>;
+  /** Seconds left to pick from the open item choice. */
+  anvilLeft: number;
   activeTraits: ActiveTrait[];
   itemBench: ItemId[];
   selectedItemIndex: number | null;

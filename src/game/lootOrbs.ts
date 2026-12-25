@@ -231,8 +231,13 @@ export class LootOrbs {
       const a = (i / coins) * 6.28 + Math.random();
       const land = new THREE.Vector3(at.x + Math.cos(a) * (0.5 + Math.random() * 0.6), 0.14, at.z + Math.sin(a) * (0.5 + Math.random() * 0.6));
       const spin = 8 + Math.random() * 8;
+      let down = false;
       this.add(c, 0.95 + i * 0.04, (k) => {
         const up = Math.min(1, k / 0.5);
+        if (k >= 0.5 && !down) {
+          down = true;
+          this.shaft(land);
+        }
         if (k < 0.5) c.position.lerpVectors(at, land, up).setY(at.y + (0.14 - at.y) * up + Math.sin(up * Math.PI) * 1.3);
         else if (k > 0.65) c.position.lerpVectors(land, tactician.position, ((k - 0.65) / 0.35) ** 2).add(new THREE.Vector3(0, 0.6 * ((k - 0.65) / 0.35), 0));
         c.rotation.set(k < 0.5 ? k * spin : 0, k * 4, k < 0.5 ? k * spin * 0.7 : 0);
@@ -356,14 +361,7 @@ export class LootOrbs {
 
   /** A yellow shaft of light and a few gold sparks where the orb comes to rest. */
   private land(at: THREE.Vector3): void {
-    const mat = new THREE.MeshBasicMaterial({ color: '#ffe11f', transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-    const shaft = new THREE.Mesh(this.pillar, mat);
-    shaft.renderOrder = 7;
-    this.add(shaft, 0.45, (k) => {
-      shaft.position.set(at.x, 3.1, at.z);
-      shaft.scale.set(1 - k * 0.85, 1, 1 - k * 0.85);
-      mat.opacity = 1 - k * k;
-    });
+    this.shaft(at);
     for (let i = 0; i < 9; i++) {
       const s = this.sprite(this.star, '#ffd84a', 0.2);
       const a = Math.random() * 6.28;
@@ -373,6 +371,17 @@ export class LootOrbs {
         s.scale.setScalar(0.24 * (1 - k));
       });
     }
+  }
+
+  private shaft(at: THREE.Vector3): void {
+    const mat = new THREE.MeshBasicMaterial({ color: '#ffe11f', transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const shaft = new THREE.Mesh(this.pillar, mat);
+    shaft.renderOrder = 7;
+    this.add(shaft, 0.45, (k) => {
+      shaft.position.set(at.x, 3.1, at.z);
+      shaft.scale.set(1 - k * 0.85, 1, 1 - k * 0.85);
+      mat.opacity = 1 - k * k;
+    });
   }
 
   private sprite(map: THREE.Texture | null, color: string, size: number): THREE.Sprite {

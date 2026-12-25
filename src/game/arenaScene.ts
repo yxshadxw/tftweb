@@ -187,6 +187,8 @@ void main() {
 interface UnitVisualEntry {
   hidden?: boolean;
   giant?: boolean;
+  gilded?: boolean;
+  wasGilded?: boolean;
   lift?: number;
   sizeMul?: number;
   lying?: boolean;
@@ -1678,6 +1680,7 @@ export class TftArenaScene {
         existing.sizeMul = 1;
         existing.hidden = false;
         existing.giant = false;
+        existing.gilded = false;
         existing.lying = false;
         existing.launchT = undefined;
         if (existing.heroRing) {
@@ -1817,6 +1820,7 @@ export class TftArenaScene {
       entry.sizeMul = u.sizeMul ?? 1;
       entry.lying = u.lying;
       entry.giant = u.giant;
+      entry.gilded = u.gilded;
       if (entry.hidden && !u.hidden) {
         // Jumps down from the truck.
         entry.rig.root.visible = true;
@@ -2368,16 +2372,13 @@ export class TftArenaScene {
     const sy = (-this._vec3.y * 0.5 + 0.5) * h;
 
     const el = document.createElement('div');
-    el.className = `dmg-pop${isCrit ? ' dmg-pop-crit' : ''} font-num font-bold pointer-events-none`;
+    el.className = `dmg-pop${isCrit ? ' dmg-pop-crit' : ''} pointer-events-none`;
     el.style.position = 'absolute';
     el.style.left = `${sx}px`;
     el.style.top = `${sy}px`;
     el.style.color = color;
-    el.style.fontSize = isCrit ? '23px' : '14px';
+    el.style.fontSize = isCrit ? '25px' : '17px';
     el.style.letterSpacing = isCrit ? '-0.5px' : '';
-    el.style.textShadow = isCrit
-      ? '0 2px 6px rgba(0,0,0,0.96), 0 0 12px rgba(0,0,0,0.6)'
-      : '0 2px 5px rgba(0,0,0,0.92)';
     el.textContent = text;
     this.hudOverlayEl.appendChild(el);
     window.setTimeout(() => {
@@ -3381,6 +3382,17 @@ export class TftArenaScene {
         u.flashApplied = false;
       }
 
+      // Zhonya's Paradox, footage: the whole champion is bright gold and fights on.
+      if (u.gilded && u.alive) {
+        u.wasGilded = true;
+        u.rig.setGilded(true);
+        continue;
+      }
+      if (u.wasGilded) {
+        u.wasGilded = false;
+        u.rig.setGilded(false);
+      }
+
       // Item targeting: every friendly champion that can receive the held/dragged item glows clearly (ring + 3D model!).
       const isHoveredForItem = this.itemDragHoverUid === u.uid;
       const canReceiveItem =
@@ -3388,8 +3400,7 @@ export class TftArenaScene {
         !this.isTitleScreen &&
         !this.carouselActive &&
         u.team === 'player' &&
-        u.alive &&
-        (this.currentPhase !== 'combat' || u.location !== 'board');
+        u.alive;
       if (canReceiveItem) {
         this.ensureItemTargetGlow(u);
         if (!u.itemGlowActive) {

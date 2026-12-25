@@ -311,6 +311,8 @@ export interface CombatUnitSnapshot {
   hidden?: boolean;
   /** True Damage's GIANTS: huge and made of blue light. */
   giant?: boolean;
+  /** Untouchable and solid gold (Zhonya's Paradox). */
+  gilded?: boolean;
   uid: string;
   champId: string;
   team: 'player' | 'enemy';

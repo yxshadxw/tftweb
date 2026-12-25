@@ -34,6 +34,8 @@ export interface ChampionRig {
   updateCast: (dt: number) => boolean;
   setFlash: (amount: number) => void;
   setTint: (hex: number, intensity: number) => void;
+  /** Turns the whole model to solid gold and back. */
+  setGilded: (on: boolean) => void;
 }
 
 const ANIM_CLIP_PATTERNS: Record<ChampionAnimState, RegExp> = {
@@ -676,6 +678,19 @@ export function buildChampionRig(
           }
         }
       }
+    },
+    setGilded: (on: boolean) => {
+      for (const m of rig.hasRealModel ? realHitMats : hitFlashMats) {
+        if (on === (m.userData.plainColor !== undefined)) continue;
+        if (on) {
+          m.userData.plainColor = m.color.getHex();
+          m.color.setHex(0x9a8030);
+        } else {
+          m.color.setHex(m.userData.plainColor);
+          delete m.userData.plainColor;
+        }
+      }
+      rig.setTint(on ? 0xe0a000 : 0, on ? 1 : 0);
     },
     setTint: (hex: number, intensity: number) => {
       const list = rig.hasRealModel ? realHitMats : hitFlashMats;

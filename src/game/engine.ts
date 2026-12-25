@@ -531,6 +531,8 @@ export class TftGameEngine {
   /** Tier of every augment round so far; the whole lobby shares it. */
   private augmentTiers: AugmentTier[] = [];
   private matchSeed = Math.random();
+  /** What the opponent of this fight has taken. */
+  private enemyAugments: AugmentDef[] = [];
   private lootOrbs: LootOrb[] = [];
   /** Monsters slain this fight, and how much of the round's loot they have dropped. */
   private pveSlain = 0;
@@ -3840,13 +3842,13 @@ export class TftGameEngine {
     const stage = ROUND_SCHEDULE[this.scheduleIndex]?.stage ?? 1;
     const playerLevelCtx = this.level;
     const enemyLevelCtx = Math.max(1, stage + 1);
-    const enemyAugments = this.botAugments(this.currentEnemyId);
+    this.enemyAugments = this.botAugments(this.currentEnemyId);
     this.combatActors = [
       ...pBoard.map((u) =>
         this.spawnCombatActor(u, 'player', pTraits, this.augments, pBoard, playerLevelCtx, this.playerHp),
       ),
       ...this.currentEnemyUnits.map((u) =>
-        this.spawnCombatActor(u, 'enemy', eTraits, enemyAugments, this.currentEnemyUnits, enemyLevelCtx, 100),
+        this.spawnCombatActor(u, 'enemy', eTraits, this.enemyAugments, this.currentEnemyUnits, enemyLevelCtx, 100),
       ),
     ];
 
@@ -3888,7 +3890,7 @@ export class TftGameEngine {
           }),
         };
         const cloneTraits = rakan.team === 'player' ? pTraits : eTraits;
-        const cloneAugs = rakan.team === 'player' ? this.augments : [];
+        const cloneAugs = rakan.team === 'player' ? this.augments : this.enemyAugments;
         const cloneLvl = rakan.team === 'player' ? playerLevelCtx : enemyLevelCtx;
         const cloneHpCtx = rakan.team === 'player' ? this.playerHp : 100;
         const cloneActor = this.spawnCombatActor(cloneUnit, rakan.team, cloneTraits, cloneAugs, sourceBoard, cloneLvl, cloneHpCtx);
@@ -3936,8 +3938,9 @@ export class TftGameEngine {
     this.captivatedSince = {};
     this.placeInstruments('player', pBoard);
     this.placeInstruments('enemy', this.currentEnemyUnits);
-    if (this.hasAugment('DA_GlassCannon_Silver') || this.hasAugment('DA_GlassCannon_Gold')) {
-      for (const a of this.combatActors) if (a.team === 'player' && a.row >= 7) a.hp = Math.round(a.maxHp * 0.8);
+    for (const a of this.combatActors) {
+      if (a.row !== (a.team === 'player' ? 7 : 0)) continue;
+      if (this.teamHas(a.team, 'DA_GlassCannon_Silver') || this.teamHas(a.team, 'DA_GlassCannon_Gold')) a.hp = Math.round(a.maxHp * 0.8);
     }
     this.spawnTrainingBots();
     this.applyGrowthBonuses();
@@ -4574,7 +4577,7 @@ export class TftGameEngine {
       malzaharInstruments: team === 'player' ? this.malzaharInstruments : 0,
       heartsteelBonus: team === 'player' ? this.heartsteelBonus(u, boardUnits) : 0,
     });
-    const hasPlayerAug = (id: string): boolean => team === 'player' && augs.some((a) => a.id === id);
+    const hasAug = (id: string): boolean => augs.some((a) => a.id === id);
     const excessShieldCap = augs.reduce((sum, a) => sum + (a.effects.excessHealShield ?? 0), 0);
     const pos = hexToWorld(u.col, u.row);
     const traitsOfUnit = getUnitTraits(combatUnit);
@@ -4788,17 +4791,17 @@ export class TftGameEngine {
       soulStacks: 0,
       soulTimer: 0,
       soulMaxed: false,
-      hasSoulAwakening: hasPlayerAug('DA_SoulAwakening'),
+      hasSoulAwakening: hasAug('DA_SoulAwakening'),
       electroHits: 0,
       electroCd: 0,
-      electroTier: hasPlayerAug('DA_ElectrochargeII') ? 2 : hasPlayerAug('DA_ElectrochargeI') ? 1 : 0,
+      electroTier: hasAug('DA_ElectrochargeII') ? 2 : hasAug('DA_ElectrochargeI') ? 1 : 0,
       ascensionDone: false,
-      hasPlotArmor: hasPlayerAug('DA_PlotArmor'),
+      hasPlotArmor: hasAug('DA_PlotArmor'),
       plotArmorTriggered: false,
       excessShieldCap,
       focusedFireTimer: 0,
       focusedFireStacks: 0,
-      hasFocusedFire: hasPlayerAug('DA_FocusedFire'),
+      hasFocusedFire: hasAug('DA_FocusedFire'),
       sonaTimer: 0,
       nidaleeCougar: false,
       collabHits: 0,
@@ -4920,6 +4923,7 @@ export class TftGameEngine {
       lift: this.isMounted(a) ? 1.15 : 0,
       hidden: this.isRidingTruck(a),
       giant: !!a.giant,
+      gilded: a.zhonyaUsed && a.invulnTimer > 0,
       sizeMul: a.giant ? 1.55 : this.isMounted(a) ? 0.9 : a.hero ? 1.18 : a.dragon ? 1.35 : 1,
       lying: a.hero === 'Renekton' && !!a.heroWaiting,
       launched: !!a.launched,
@@ -8119,8 +8123,8 @@ export class TftGameEngine {
       if (this.hasAugment('DA_Renegade19_HighRolling') && killer.traits.includes('무법자') && Math.random() < killer.critChance) {
         this.gold += Math.random() < killer.critChance ? 2 : 1;
       }
-      if (this.hasAugment('DA_PrecisionandGrace')) killer.baseAs *= 1.05;
     }
+    if (killer && killer.team !== dead.team && this.teamHas(killer.team, 'PrecisionandGrace')) killer.baseAs *= 1.05;
     if (killer?.team === 'player' && dead.team === 'enemy') {
       if (this.hasAugment('DA_Pilfer') && !this.pilferId && STANDARD_CHAMPION_IDS.includes(dead.champId)) this.pilferId = dead.champId;
       if (this.hasAugment('DA_DemonVision19_Deathbringer') && (killer.traits.includes('락') || killer.champId === INFERNAL_IDOL_ID)) this.rockTakedowns += 1;
@@ -8675,6 +8679,7 @@ export class TftGameEngine {
       if (target.items.includes('DA_Artifact_ZhonyasParadox') && !target.zhonyaUsed && ratio <= 0.4) {
         target.zhonyaUsed = true;
         target.invulnTimer = Math.max(target.invulnTimer, 3);
+        target.untargetableTimer = Math.max(target.untargetableTimer, 3);
         target.stunTimer = 0;
         target.delayedDmg = 0;
         this.bridge?.onVfx({ kind: 'spell', champId: 'fx_zhonya', fromX: target.x, fromZ: target.z, toX: target.x, toZ: target.z, color: '#ffd36b' });
@@ -9236,10 +9241,13 @@ export class TftGameEngine {
   }
 
   // Set 19 default augment tier odds (TFT Flow, patch 19.1): 1st, 2nd, 3rd augment.
-  /** Augments the bots pick from: those whose whole effect is on the champions' stats. */
+  /** Augments the bots pick from: those that work entirely inside the fight. */
   private static readonly BOT_AUGMENTS = [
     'DA_CelestialBlessingI', 'DA_CelestialBlessingII', 'DA_CelestialBlessingIII', 'DA_GiantAndMighty', 'DA_TonsOfStatsI', 'DA_TonsOfStatsII',
     'DA_JeweledLotus_I', 'DA_JeweledLotus_II', 'DA_HoldTheLine', 'DA_VerticalityI', 'DA_VerticalityII', 'DA_VerticalityIII',
+    'DA_SoulAwakening', 'DA_ElectrochargeI', 'DA_ElectrochargeII', 'DA_PlotArmor', 'DA_FocusedFire', 'DA_GlassCannon_Silver', 'DA_GlassCannon_Gold',
+    'DA_FindYourCenter', 'DA_CyberneticImplants_Gold', 'DA_CyberneticUplink_Gold', 'DA_CryMeARiver', 'DA_ThatsThatEspresso', 'DA_GildedSteel',
+    'DA_LegionOfThrees', 'DA_19_RareCollection', 'PrecisionandGrace', 'DA_FighterFlight', 'DA_FighterFlightII', 'DA_BaronsLair', 'DA_ArcaneViktory',
     'DA_MakeshiftArmorI', 'DA_MakeshiftArmorII', 'DA_StrangeDuet', 'DA_StrangeDuetII', 'DA_StrangeDuetIII', 'DA_GroupHugI', 'DA_GroupHugII',
   ];
 
@@ -9308,6 +9316,10 @@ export class TftGameEngine {
       cap -= this.units.filter((u) => (u.location === 'board' || u === placing) && u.items.includes('DA_Artifact_MogulsMail')).length;
     }
     return cap;
+  }
+
+  private teamHas(team: 'player' | 'enemy', id: string): boolean {
+    return (team === 'player' ? this.augments : this.enemyAugments).some((a) => a.id === id);
   }
 
   private hasAugment(id: string): boolean {
@@ -9839,12 +9851,12 @@ export class TftGameEngine {
         this.applyDamage(tower, f, f.maxHp * 0.05, 'true', { isSkill: true, echo: true });
       }
     }
-    if (this.hasAugment('DA_FighterFlight') || this.hasAugment('DA_FighterFlightII')) {
-      const boost = this.hasAugment('DA_FighterFlightII') ? 1.18 : 1.1;
-      for (const a of allies) if (a.hp < a.maxHp * 0.5 && !this.rageActors.has(a.uid) && (CHAMPIONS[a.champId]?.range ?? 9) <= 1) {
-        this.rageActors.add(a.uid);
-        a.baseAs *= boost;
-      }
+    for (const a of this.combatActors) {
+      if (!a.alive || a.hp >= a.maxHp * 0.5 || this.rageActors.has(a.uid) || (CHAMPIONS[a.champId]?.range ?? 9) > 1) continue;
+      const boost = this.teamHas(a.team, 'DA_FighterFlightII') ? 1.18 : this.teamHas(a.team, 'DA_FighterFlight') ? 1.1 : 1;
+      if (boost === 1) continue;
+      this.rageActors.add(a.uid);
+      a.baseAs *= boost;
     }
   }
 
@@ -10257,17 +10269,19 @@ export class TftGameEngine {
     this.tickQuestTimers(dt);
     const crossed = (at: number) => this.combatElapsed >= at && this.combatElapsed - dt < at;
     const allies = this.combatActors.filter((a) => a.alive && a.team === 'player');
-    if (crossed(12)) {
-      for (const a of allies) {
-        if (this.hasAugment('DA_CryMeARiver')) a.manaRegen += 2;
-        if (this.hasAugment('DA_ThatsThatEspresso')) a.baseAs *= 1.18;
+    const second = this.combatElapsed > 8 && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt);
+    const stun = crossed(8) || crossed(18);
+    for (const a of this.combatActors) {
+      if (!a.alive) continue;
+      if (crossed(12)) {
+        if (this.teamHas(a.team, 'DA_CryMeARiver')) a.manaRegen += 2;
+        if (this.teamHas(a.team, 'DA_ThatsThatEspresso')) a.baseAs *= 1.18;
       }
-    }
-    if (this.hasAugment('DA_BaronsLair') && this.combatElapsed > 8 && Math.floor(this.combatElapsed) > Math.floor(this.combatElapsed - dt)) {
-      for (const a of allies) {
+      if (second && this.teamHas(a.team, 'DA_BaronsLair')) {
         a.adPct += 0.04;
         a.apPct += 0.04;
       }
+      if (stun && this.teamHas(a.team === 'player' ? 'enemy' : 'player', 'DA_ArcaneViktory')) this.applyStun(null, a, 1.5);
     }
     const every = (period: number) => Math.floor(this.combatElapsed / period) > Math.floor((this.combatElapsed - dt) / period);
     if (this.hasAugment('DA_HeartOfSteel') && every(10) && allies.some((a) => a.items.some((i) => i.startsWith('DA_SteadfastHeart')))) {
@@ -10291,9 +10305,6 @@ export class TftGameEngine {
       const source = sparks[0] ?? allies[0];
       const foes = this.combatActors.filter((a) => a.alive && a.team === 'enemy').sort((a, b) => b.hp - a.hp).slice(0, 3);
       if (source) for (const foe of foes) this.applyDamage(source, foe, foe.maxHp * (0.05 + 0.01 * sparks.length), 'magic', { isSkill: true, echo: true });
-    }
-    if (this.hasAugment('DA_ArcaneViktory') && (crossed(8) || crossed(18))) {
-      for (const foe of this.combatActors) if (foe.alive && foe.team === 'enemy') this.applyStun(null, foe, 1.5);
     }
   }
 

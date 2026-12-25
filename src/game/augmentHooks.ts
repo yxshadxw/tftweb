@@ -77,7 +77,7 @@ export function augmentStatBonus(
     }
     case 'DA_Jazz19_DigOnThis':
       return CHAMPIONS[unit.champId]?.traits.includes('재즈') ? { hpPct: 0.22, dmgAmp: 0.11 } : {};
-    case 'DA_PrecisionandGrace':
+    case 'PrecisionandGrace':
       return { asPct: 0.2 };
     case 'DA_FighterFlight':
       return (CHAMPIONS[unit.champId]?.range ?? 9) <= 1 ? { asPct: 0.1 } : {};

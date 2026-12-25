@@ -2495,9 +2495,10 @@ export const LOOKS: Record<string, Look> = {
   fx_witsend: (f, c) => f.glow(c.to, '#a86bff', 0.8, 0.18),
   fx_goth: (f, c) => { f.drain(c.from, c.to, '#8a3ad0', 0.5); },
   fx_execute: (f, c) => { for (const o of [0.8, -0.8]) f.slash(c.to, face(c), '#e0202a', 1.8, o, 0.3); f.dust(c.to, '#3a0a10', 4, 0.8); },
-  fx_horizon: (f, c) => { f.pillar(c.to, '#ffd86a', 0.5, 7, 0.35); f.burst(c.to, '#ffe08a', 1.7); },
+  // The item text says a thunderbolt; its exact look could not be singled out in footage.
+  fx_horizon: (f, c) => { f.pillar(c.to, '#ffd86a', 0.3, 7, 0.25); for (const dx of [-0.5, 0.35]) f.lightning({ x: c.to.x + dx, z: c.to.z - 1.6 }, c.to, '#fff0b0', 0.3); f.burst(c.to, '#ffe08a', 1.7); },
   fx_titan: (f, c) => { f.brush(c.to, '#ff9a2e', 1.5, 0.6, 1.1, 0.3); f.rise(c.to, '#ffc46a', 'glow', 6, 0.8); },
-  fx_zhonya: (f, c) => { f.bubble(c.to, '#ffc93a', 1.4, 3); f.hover(c.to, '#ffc21a', 'shard', 2.6, 3, 1); f.ring(c.to, '#ffd86a', 1.5, 0.5); f.rise(c.to, '#ffe9a0', 'star', 5, 0.8); },
+  fx_zhonya: (f, c) => { f.burst(c.to, '#ffe25a', 1.6, 0.3); f.rise(c.to, '#ffe9a0', 'star', 6, 0.8); },
   fx_statue: (f, c) => { f.slam(c.to, '#cfd6e6', 2.4, '#b8bcc8'); f.scatter(c.to, 'rock', '#c8ccd8', 6, 1.6, 0.35, 0.6); f.quake(0.15); },
   fx_void: (f, c) => { f.explosion(c.to, '#7a3ad8', '#e8d0ff', 3); f.dust(c.to, '#3a1a5a', 8, 2.4, 0.8); },
   fx_growth: (f, c) => { f.ring(c.to, '#7be08a', 1.4, 0.45); f.rise(c.to, '#8dff9a', 'glow', 5, 0.8); },

@@ -12,9 +12,10 @@
   --tft-crimson: #e05252;
   --tft-ivory: #eee6d4;
   --tft-muted: #aaa18f;
-  --font-display: 'Cinzel', 'Noto Sans KR', serif;
-  --font-sans: 'Noto Sans KR', sans-serif;
-  --font-mono: 'JetBrains Mono', 'Noto Sans KR', monospace;
+  /* After the Korean client: flared serif figures and titles, humanist sans for everything else. */
+  --font-display: 'Vollkorn', 'Noto Sans KR', serif;
+  --font-sans: 'Source Sans 3', 'Noto Sans KR', sans-serif;
+  --font-mono: 'Source Sans 3', 'Noto Sans KR', sans-serif;
 }
 
 * {
@@ -448,6 +449,9 @@ body {
 }
 
 .dmg-pop {
+  font: 900 17px/1 var(--font-sans);
+  -webkit-text-stroke: 3px rgba(8, 12, 18, 0.9);
+  paint-order: stroke fill;
   animation: floatDmg 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 

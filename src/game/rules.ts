@@ -957,6 +957,8 @@ export function computeUnitStats(
   }
 
   // ---- Augments ----
+  // Augments count rows from the player's side; the enemy's board is the same one turned around.
+  const ownSide = (u: OwnedUnit): OwnedUnit => (ctx.unitSide === 'enemy' ? { ...u, col: 6 - u.col, row: 7 - u.row } : u);
   for (const aug of augments) {
     const e = aug.effects;
     if (e.hp) flatHp += e.hp;
@@ -977,7 +979,7 @@ export function computeUnitStats(
     if (e.trueDmgBonus) trueDmgBonus += e.trueDmgBonus;
     if (e.precision) precision = true;
     if (e.teamSize) teamSize += e.teamSize;
-    const bonus = augmentStatBonus(aug.id, unit, teamUnits, UNLOCKABLE_IDS);
+    const bonus = augmentStatBonus(aug.id, ownSide(unit), teamUnits.map(ownSide), UNLOCKABLE_IDS);
     flatHp += bonus.flatHp ?? 0;
     hpPct += bonus.hpPct ?? 0;
     adPct += bonus.adPct ?? 0;
